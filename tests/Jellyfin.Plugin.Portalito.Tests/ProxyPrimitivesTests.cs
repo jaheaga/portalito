@@ -288,6 +288,23 @@ public class ProxyUrlSignerTests
     }
 
     [Fact]
+    public void An_image_url_keeps_verifying_after_its_expiry_but_still_rejects_tampering()
+    {
+        var (signer, clock) = Create();
+        const string upstream = "https://cdn.test/public/images/a.jpg";
+        var q = Query(signer.ImageUrl(upstream, TimeSpan.FromDays(30)));
+        var e = long.Parse(q["e"]);
+
+        // Jellyfin fetches a saved poster URL whenever a client first shows the title, maybe months later.
+        clock.Now = T0.AddDays(400);
+
+        Assert.True(signer.VerifyImage(upstream, e, q["s"]));
+        Assert.False(signer.VerifyImage("https://cdn.test/public/images/b.jpg", e, q["s"]));
+        Assert.False(signer.VerifyImage(upstream, e + 1, q["s"]));
+        Assert.False(signer.VerifyImage(upstream, e, null));
+    }
+
+    [Fact]
     public void Expired_urls_are_rejected()
     {
         var (signer, clock) = Create();

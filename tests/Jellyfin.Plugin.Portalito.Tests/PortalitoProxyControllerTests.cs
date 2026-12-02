@@ -366,6 +366,21 @@ public class PortalitoProxyControllerTests
     }
 
     [Fact]
+    public async Task Image_whose_url_expired_long_ago_is_still_served()
+    {
+        _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 9 }) };
+        const string poster = "https://cdn.test/public/images/a";
+        var (e, s) = Params(_signer.ImageUrl(poster, TimeSpan.FromDays(30)));
+        _clock.Now = _clock.Now.AddDays(120);
+
+        var result = await _controller.Image(poster, e, s, default);
+
+        Assert.IsType<EmptyResult>(result);
+        Assert.Equal(200, _controller.Response.StatusCode);
+        Assert.Equal(new byte[] { 9 }, _body.ToArray());
+    }
+
+    [Fact]
     public async Task Image_url_that_was_not_signed_is_forbidden()
     {
         var (e, s) = Params(_signer.ImageUrl("https://cdn.test/poster.jpg", TimeSpan.FromDays(1)));

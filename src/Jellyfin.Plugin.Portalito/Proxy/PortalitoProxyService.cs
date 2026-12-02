@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using Jellyfin.Plugin.Portalito.Crypto;
 using Jellyfin.Plugin.Portalito.Portal;
@@ -53,6 +54,14 @@ public sealed partial class PortalitoProxyService
 
     // Remembers, per channel, which CDN last served a good playlist, so failover starts from it next time.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _lastGoodCdn = new(StringComparer.Ordinal);
+
+    /// <summary>How many hosts that served an image are remembered per image store, and so tried when a poster's host is gone.</summary>
+    internal const int ImageHostsRemembered = 3;
+
+    // Hosts that recently served an image, per image store (a URL's first path segment), newest first. The portal's
+    // JSON names several CDN hosts for one image store and retires them without notice: a retired host no longer
+    // resolves at all, while the same path still serves from the hosts that are alive.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string[]> _goodImageHosts = new(StringComparer.Ordinal);
 
     private readonly HttpClient _http;
     private readonly IStreamResolver _resolver;
@@ -423,6 +432,12 @@ public sealed partial class PortalitoProxyService
     /// confirmed live 2026-09-23 (<c>curl -I</c> on a poster URL with no headers at all returns 200). The caller
     /// streams the body and disposes the response; the controller normalizes the CDN's non-standard
     /// <c>image/jpg</c> Content-Type on the way out.
+    /// <para>
+    /// A poster whose host no longer resolves is asked, under the same path, of the hosts that recently served the same
+    /// image store (see <see cref="_goodImageHosts"/>): measured 2026-11-24, about half the posters of a fresh listing
+    /// named retired hosts, and each of those images served from a live host. Only a host that doesn't exist is
+    /// rerouted; one that answers, even with an error, is the answer.
+    /// </para>
     /// </summary>
     public async Task<HttpResponseMessage> OpenImageAsync(Uri upstream, CancellationToken cancellationToken)
     {
@@ -432,6 +447,80 @@ public sealed partial class PortalitoProxyService
             throw new ArgumentException("Image URL must be a public http(s) address.", nameof(upstream));
         }
 
+        try
+        {
+            var response = await SendImageAsync(upstream, cancellationToken).ConfigureAwait(false);
+            if (response.IsSuccessStatusCode)
+            {
+                RememberImageHost(upstream);
+            }
+
+            return response;
+        }
+        catch (HttpRequestException ex) when (IsUnknownHost(ex))
+        {
+            foreach (var authority in AlternateImageHosts(upstream))
+            {
+                var alternate = new Uri(authority + upstream.PathAndQuery);
+                HttpResponseMessage response;
+                try
+                {
+                    response = await SendImageAsync(alternate, cancellationToken).ConfigureAwait(false);
+                }
+                catch (HttpRequestException)
+                {
+                    continue;
+                }
+
+                if (response.IsSuccessStatusCode)
+                {
+                    RememberImageHost(alternate);
+                    return response;
+                }
+
+                response.Dispose();
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Whether a request failed because its host doesn't exist (DNS), as opposed to being down or refusing.</summary>
+    internal static bool IsUnknownHost(HttpRequestException ex)
+        => ex.HttpRequestError == HttpRequestError.NameResolutionError
+           || ex.InnerException is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData };
+
+    // The image store a URL belongs to: its first path segment ("public/" in /public/images/<id>). A host is only ever
+    // tried for paths of the store it served, so a poster path never goes to an unrelated host (TMDB, Wikimedia).
+    private static string ImageStore(Uri uri) => uri.Segments.Length > 2 ? uri.Segments[1] : string.Empty;
+
+    private void RememberImageHost(Uri uri)
+    {
+        var store = ImageStore(uri);
+        if (store.Length == 0)
+        {
+            return;
+        }
+
+        var authority = uri.GetLeftPart(UriPartial.Authority);
+        _goodImageHosts.AddOrUpdate(
+            store,
+            _ => new[] { authority },
+            (_, hosts) => hosts.Length > 0 && hosts[0] == authority
+                ? hosts
+                : hosts.Where(h => h != authority).Prepend(authority).Take(ImageHostsRemembered).ToArray());
+    }
+
+    private IEnumerable<string> AlternateImageHosts(Uri uri)
+    {
+        var authority = uri.GetLeftPart(UriPartial.Authority);
+        return ImageStore(uri) is { Length: > 0 } store && _goodImageHosts.TryGetValue(store, out var hosts)
+            ? hosts.Where(h => !string.Equals(h, authority, StringComparison.OrdinalIgnoreCase))
+            : Array.Empty<string>();
+    }
+
+    private async Task<HttpResponseMessage> SendImageAsync(Uri upstream, CancellationToken cancellationToken)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, upstream);
 
         // A descriptive User-Agent: some public image hosts (Wikimedia Commons, which backs many community channel

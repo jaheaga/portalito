@@ -154,8 +154,15 @@ public sealed class ProxyUrlSigner
     public bool VerifyVod(string contentId, string seriesId, long expiry, string? signature)
         => Verify(signature, expiry, "vod", contentId, seriesId);
 
+    /// <summary>
+    /// Checks an image URL's HMAC but not its expiry. Jellyfin saves a title's <c>ImageUrl</c> when its folder is first
+    /// listed and fetches it the first time a client shows the title -- maybe months later -- and it never asks the
+    /// channel again for an item that already has an image. An expired poster URL therefore 403s for good (measured:
+    /// nearly every saved title poster of an install a few months old). The HMAC still binds the URL to the one
+    /// upstream image it was signed for, so the endpoint is no more of an open relay than with the expiry.
+    /// </summary>
     public bool VerifyImage(string upstreamUrl, long expiry, string? signature)
-        => Verify(signature, expiry, "img", upstreamUrl);
+        => VerifyMac(signature, "img", expiry, upstreamUrl);
 
     private long ExpiryFor(TimeSpan validFor) => _clock.GetUtcNow().Add(validFor).ToUnixTimeSeconds();
 

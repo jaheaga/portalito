@@ -630,6 +630,75 @@ public class PortalitoProxyServiceTests
         Assert.Equal(new byte[] { 1, 2, 3 }, await response.Content.ReadAsByteArrayAsync());
     }
 
+    private static HttpResponseMessage Jpeg() => new(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 7 }) };
+
+    private static HttpRequestException UnknownHost(string host)
+        => new(HttpRequestError.NameResolutionError, $"Name or service not known ({host}:443)", new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.HostNotFound));
+
+    [Fact]
+    public async Task An_image_on_a_host_that_no_longer_resolves_is_fetched_from_a_host_that_served_the_same_store()
+    {
+        _upstream.Respond = r => r.Uri.Host == "gone.test" ? throw UnknownHost("gone.test") : Jpeg();
+        using (await _service.OpenImageAsync(new Uri("https://live.test/public/images/a"), default))
+        {
+        }
+
+        using var response = await _service.OpenImageAsync(new Uri("https://gone.test/public/images/b?size=262*370"), default);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            new[] { "https://live.test/public/images/a", "https://gone.test/public/images/b?size=262*370", "https://live.test/public/images/b?size=262*370" },
+            _upstream.Requests.Select(r => r.Uri.OriginalString));
+    }
+
+    [Fact]
+    public async Task The_most_recent_good_host_is_tried_first_and_a_dead_alternate_is_skipped()
+    {
+        var down = false;
+        _upstream.Respond = r => r.Uri.Host == "gone.test" || (down && r.Uri.Host == "new.test") ? throw UnknownHost(r.Uri.Host) : Jpeg();
+        using (await _service.OpenImageAsync(new Uri("https://old.test/public/images/a"), default))
+        {
+        }
+
+        using (await _service.OpenImageAsync(new Uri("https://new.test/public/images/a"), default))
+        {
+        }
+
+        down = true;
+        _upstream.Requests.Clear();
+
+        using var response = await _service.OpenImageAsync(new Uri("https://gone.test/public/images/b"), default);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(new[] { "gone.test", "new.test", "old.test" }, _upstream.Requests.Select(r => r.Uri.Host));
+    }
+
+    [Fact]
+    public async Task A_host_is_never_tried_for_another_stores_paths()
+    {
+        _upstream.Respond = r => r.Uri.Host == "gone.test" ? throw UnknownHost("gone.test") : Jpeg();
+        using (await _service.OpenImageAsync(new Uri("https://other.test/t/p/poster.jpg"), default))
+        {
+        }
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => _service.OpenImageAsync(new Uri("https://gone.test/public/images/b"), default));
+        Assert.Equal(2, _upstream.Requests.Count);
+    }
+
+    [Fact]
+    public async Task An_image_host_that_answers_even_with_an_error_is_not_rerouted()
+    {
+        _upstream.Respond = r => r.Uri.Host == "live.test" ? Jpeg() : new HttpResponseMessage(HttpStatusCode.NotFound);
+        using (await _service.OpenImageAsync(new Uri("https://live.test/public/images/a"), default))
+        {
+        }
+
+        using var response = await _service.OpenImageAsync(new Uri("https://down.test/public/images/b"), default);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(2, _upstream.Requests.Count);
+    }
+
     [Theory]
     [InlineData("file:///etc/passwd")]
     [InlineData("ftp://h.test/a.jpg")]

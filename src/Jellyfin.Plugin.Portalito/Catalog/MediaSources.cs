@@ -22,7 +22,8 @@ internal static class MediaSources
     /// How long a signed poster proxy URL stays valid. Unlike <see cref="UrlValidity"/> (regenerated on every
     /// playback request), an item's <c>ImageUrl</c> is set once when its folder is listed and then Jellyfin
     /// persists/reuses it on its own schedule -- a short expiry would start 403ing posters between browses. 30
-    /// days comfortably outlives the daily <c>DataVersion</c> cache-bust cadence.
+    /// days comfortably outlives the daily <c>DataVersion</c> cache-bust cadence. The <c>img</c> endpoint no longer
+    /// enforces it (see <see cref="Proxy.ProxyUrlSigner.VerifyImage"/>); it stays in the URL so saved URLs keep verifying.
     /// </summary>
     public static readonly TimeSpan ImageUrlValidity = TimeSpan.FromDays(30);
 

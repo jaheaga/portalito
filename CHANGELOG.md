@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Fixes title posters that stop loading.
+
+- **Saved poster URLs no longer expire.** Jellyfin keeps the poster URL a title was first listed with and only
+  fetches it when a client first shows the title, so after 30 days the signed URL answered 403 and the poster was
+  lost for good. The image endpoint now checks the URL's signature but not its age.
+- **Posters on retired CDN hosts load again.** The portal names several CDN hosts for the same images and retires
+  them without notice; a poster on a host that no longer resolves is now fetched, under the same path, from a host
+  that recently served one.
+
 ## 1.0.0.0 — 2026-12-02
 
 **Portalito 1.0** — the first stable release. Jellyfin's home screen now fills up like a streaming service, with rows of
