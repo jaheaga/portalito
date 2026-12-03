@@ -50,6 +50,9 @@ public sealed class LibraryCleaner
     /// </summary>
     public static bool CanClean(PluginConfiguration config) => !string.IsNullOrWhiteSpace(config.Hosts);
 
+    /// <summary>The users who get a "Para ti" library now (<see cref="ForYouAudience"/>): every plan that can remove libraries must know them.</summary>
+    public IReadOnlyList<ForYouUser> ForYouUsers() => ForYouAudience.Users(_users, _library);
+
     /// <summary>The plugin's library folders on the server: every library location holding a Novedades or category marker.</summary>
     public IReadOnlyList<ExistingLibrary> Existing()
     {
@@ -96,7 +99,7 @@ public sealed class LibraryCleaner
         await Gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            var stale = RecentLibraries.Stale(Existing(), RecentLibraries.Plan(config, _paths.DataPath));
+            var stale = RecentLibraries.Stale(Existing(), RecentLibraries.Plan(config, _paths.DataPath, ForYouUsers()));
             if (stale.Count == 0)
             {
                 return Array.Empty<string>();

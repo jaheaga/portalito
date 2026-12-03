@@ -76,7 +76,7 @@ public class PortalitoAdminController : ControllerBase
         // marker and folder, and title counts without loading the titles: the page polls this while a sync runs.
         var existing = _cleaner.Existing();
         var folders = _library.GetVirtualFolders();
-        var libraries = RecentLibraries.Plan(plugin.Configuration, _paths.DataPath).Select(p =>
+        var libraries = RecentLibraries.Plan(plugin.Configuration, _paths.DataPath, _cleaner.ForYouUsers()).Select(p =>
         {
             var match = p.Marker is { } marker && p.Root is { } root
                 ? existing.FirstOrDefault(e => e.MarkerFile == marker && RecentLibraries.SamePath(e.Location, root))
@@ -85,7 +85,9 @@ public class PortalitoAdminController : ControllerBase
             int? items = id is { } libraryId
                 ? _library.GetItemsResult(new InternalItemsQuery
                 {
-                    IncludeItemTypes = new[] { p.LiveFolder is not null ? BaseItemKind.Video : p.Shows ? BaseItemKind.Series : BaseItemKind.Movie },
+                    IncludeItemTypes = p.LiveFolder is not null ? new[] { BaseItemKind.Video }
+                        : p.ForUser is not null ? new[] { BaseItemKind.Movie, BaseItemKind.Series }
+                        : new[] { p.Shows ? BaseItemKind.Series : BaseItemKind.Movie },
                     AncestorIds = new[] { libraryId },
                     Recursive = true,
                     Limit = 0,
@@ -135,6 +137,50 @@ public class PortalitoAdminController : ControllerBase
     {
         _tasks.QueueScheduledTask<RecentSyncTask>();
         return NoContent();
+    }
+
+    /// <summary>
+    /// Gives a user's "Para ti" library a head start: their watch history from elsewhere (another server), as a JSON array
+    /// of <c>{tmdbId, isSeries, title, year, lastPlayed, favorite, finished}</c>, merged with what they watch here. An empty
+    /// array removes it. The "Para ti" refresh is queued right away.
+    /// </summary>
+    [HttpPost("ForYouSeeds")]
+    public async Task<IActionResult> ForYouSeeds([FromQuery] string user, CancellationToken cancellationToken)
+    {
+        if (_cleaner.ForYouUsers().FirstOrDefault(u => string.Equals(u.Name, user, StringComparison.OrdinalIgnoreCase)) is not { } who)
+        {
+            return NotFound($"No user called \"{user}\" gets a \"Para ti\" library (they must exist, be enabled and see the Portalito channel).");
+        }
+
+        string body;
+        using (var reader = new StreamReader(Request.Body))
+        {
+            body = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        IReadOnlyList<ForYouSeed> seeds;
+        try
+        {
+            seeds = ForYou.ParseImported(string.IsNullOrWhiteSpace(body) ? "[]" : body);
+        }
+        catch (System.Text.Json.JsonException ex)
+        {
+            return BadRequest("Not a JSON array of titles: " + ex.Message);
+        }
+
+        var path = ForYou.ImportedPath(_paths.DataPath, who.Id);
+        if (seeds.Count == 0)
+        {
+            System.IO.File.Delete(path);
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await System.IO.File.WriteAllTextAsync(path, ForYou.SerializeImported(seeds), cancellationToken).ConfigureAwait(false);
+        }
+
+        _tasks.QueueScheduledTask<ForYouSyncTask>();
+        return Ok(new { User = who.Name, Titles = seeds.Count });
     }
 
     /// <summary>The next time a daily trigger fires after <paramref name="now"/> (server-local), as UTC; null without one.</summary>

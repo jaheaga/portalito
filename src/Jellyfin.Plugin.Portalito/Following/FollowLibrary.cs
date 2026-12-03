@@ -16,7 +16,11 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// One library the plugin writes itself: its name and kind, the marker file that tells its folder is the plugin's,
 /// whether it's hidden from users' menus, and the item types whose internet metadata/image fetchers are turned off.
 /// </summary>
-public sealed record MirrorLibrarySpec(string Name, CollectionTypeOptions Type, string MarkerFile, bool Hidden, IReadOnlyList<string> ItemTypes);
+/// <remarks>
+/// A null <see cref="Type"/> is a mixed library (movies and series together). <see cref="OnlyFor"/> makes it one user's
+/// own: kept out of everyone else's library list and home rows (<c>MyMediaExcludes</c> and <c>LatestItemExcludes</c>).
+/// </remarks>
+public sealed record MirrorLibrarySpec(string Name, CollectionTypeOptions? Type, string MarkerFile, bool Hidden, IReadOnlyList<string> ItemTypes, Guid? OnlyFor = null);
 
 /// <summary>
 /// A library the plugin writes itself -- by default the "Portalito · Siguiendo" library: where its folder is, creating
@@ -225,7 +229,25 @@ public sealed class FollowLibrary
         {
             var dirty = false;
             var hidden = user.GetPreferenceValues<Guid>(PreferenceKind.MyMediaExcludes);
-            if (_spec.Hidden && !hidden.Contains(libraryId))
+            if (_spec.OnlyFor is { } owner)
+            {
+                // Someone else's "Para ti": out of this user's library list and home rows. The owner's own: in both.
+                var others = user.Id != owner;
+                dirty |= Exclude(user, PreferenceKind.MyMediaExcludes, libraryId, others);
+                dirty |= Exclude(user, PreferenceKind.LatestItemExcludes, libraryId, others);
+
+                // Its titles too (search, genres, people): each carries its owner's tag, blocked for everyone else.
+                var tags = user.GetPreference(PreferenceKind.BlockedTags);
+                var tag = OwnerTag(owner);
+                if (tags.Contains(tag, StringComparer.OrdinalIgnoreCase) != others)
+                {
+                    user.SetPreference(PreferenceKind.BlockedTags, others ? tags.Append(tag).ToArray() : tags.Where(t => !string.Equals(t, tag, StringComparison.OrdinalIgnoreCase)).ToArray());
+                    dirty = true;
+                }
+
+                hidden = user.GetPreferenceValues<Guid>(PreferenceKind.MyMediaExcludes);
+            }
+            else if (_spec.Hidden && !hidden.Contains(libraryId))
             {
                 user.SetPreference(PreferenceKind.MyMediaExcludes, hidden.Append(libraryId).ToArray());
                 dirty = true;
@@ -234,7 +256,7 @@ public sealed class FollowLibrary
             var seesChannel = user.HasPermission(PermissionKind.EnableAllChannels)
                               || user.GetPreferenceValues<Guid>(PreferenceKind.EnabledChannels).Contains(channelId);
             var folders = user.GetPreferenceValues<Guid>(PreferenceKind.EnabledFolders);
-            if (seesChannel && !user.HasPermission(PermissionKind.EnableAllFolders) && !folders.Contains(libraryId))
+            if (seesChannel && (_spec.OnlyFor is null || _spec.OnlyFor == user.Id) && !user.HasPermission(PermissionKind.EnableAllFolders) && !folders.Contains(libraryId))
             {
                 user.SetPreference(PreferenceKind.EnabledFolders, folders.Append(libraryId).ToArray());
                 dirty = true;
@@ -260,6 +282,22 @@ public sealed class FollowLibrary
         }
 
         return changed;
+    }
+
+    /// <summary>The tag a user's "Para ti" titles carry: <c>portalito-parati-&lt;user id&gt;</c>.</summary>
+    public static string OwnerTag(Guid owner) => "portalito-parati-" + owner.ToString("N", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Puts <paramref name="libraryId"/> in (or takes it out of) one of a user's exclusion lists; whether it changed.</summary>
+    private static bool Exclude(User user, PreferenceKind kind, Guid libraryId, bool excluded)
+    {
+        var list = user.GetPreferenceValues<Guid>(kind);
+        if (list.Contains(libraryId) == excluded)
+        {
+            return false;
+        }
+
+        user.SetPreference(kind, excluded ? list.Append(libraryId).ToArray() : list.Where(id => id != libraryId).ToArray());
+        return true;
     }
 
     /// <summary>

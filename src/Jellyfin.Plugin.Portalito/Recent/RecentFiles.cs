@@ -23,7 +23,8 @@ public sealed record RecentMovie(
     int? TmdbId = null,
     string? PosterFallbackUrl = null,
     int? Votes = null,
-    DateTime? Added = null);
+    DateTime? Added = null,
+    string? OwnerTag = null);
 
 /// <summary>
 /// The "Novedades · Películas" library's on-disk layout, as Jellyfin's movie resolver reads it: one folder per movie,
@@ -91,9 +92,17 @@ public static class RecentFiles
             FollowFiles.Optional("uniqueid", movie.TmdbId?.ToString(CultureInfo.InvariantCulture)) is { } tmdb ? WithType(tmdb, "tmdb") : null,
 
             // Users who can't open the Portalito channel have it blocked (FollowLibrary.HideAndShareAsync).
-            new XElement("tag", FollowFiles.HiddenTag));
+            new XElement("tag", FollowFiles.HiddenTag),
+
+            // A "Para ti" title: blocked for everyone but its owner (FollowLibrary.HideAndShareAsync), search included.
+            FollowFiles.Optional("tag", movie.OwnerTag));
         return FollowFiles.Serialize(root);
     }
+
+    /// <summary>Sets a movie folder's <c>dateadded</c> (its place in the row) without rewriting it; whether it changed.</summary>
+    public static bool RedateMovie(string movieDir, DateTime added)
+        => File.Exists(Path.Combine(movieDir, MovieStem + ".nfo"))
+           && SetDateAdded(Path.Combine(movieDir, MovieStem + ".nfo"), added.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
 
     /// <summary>
     /// Sets a mirrored show's date in its files without rewriting them: <c>tvshow.nfo</c> and every episode's NFO (the

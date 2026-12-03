@@ -305,6 +305,13 @@
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
+                            <input id="CleanHomeRowTitles" type="checkbox" is="emby-checkbox" />
+                            <span>Home rows titled by library name</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">&ldquo;Netflix&rdquo; instead of &ldquo;Recently Added in Netflix&rdquo;, for every library&rsquo;s row. Applies to browsers and apps that load this server&rsquo;s web client (not Wholphin, Android TV or Swiftfin); people may need to reload the page once.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
                             <input id="FollowLibraryEnabled" type="checkbox" is="emby-checkbox" />
                             <span>Next Up for series watched in the channel</span>
                         </label>
@@ -352,6 +359,11 @@
                         <label class="inputLabel inputLabelUnfocused" for="TmdbApiKey">TMDB API key</label>
                         <input id="TmdbApiKey" type="password" is="emby-input" autocomplete="new-password" aria-describedby="TmdbApiKey-desc" />
                         <div class="fieldDescription" id="TmdbApiKey-desc">Fills in synopses and posters the portal leaves blank, and powers the Destacado rows and the genre, series and platform libraries. Free at themoviedb.org.</div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="FanartApiKey">fanart.tv API key</label>
+                        <input id="FanartApiKey" type="password" is="emby-input" autocomplete="new-password" aria-describedby="FanartApiKey-desc" />
+                        <div class="fieldDescription" id="FanartApiKey-desc">High-resolution art for the &ldquo;Para ti&rdquo; rows (posters, landscape cards with the title, backgrounds, logos). Without it they use TMDB&rsquo;s in high resolution. A free personal key from fanart.tv.</div>
                     </div>
 
                     <label class="inputLabel" for="FeaturedRows">Destacado rows</label>
@@ -579,15 +591,15 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
-                ['TmdbApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
+                ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
                 ['XtreamBaseUrl', 'text'], ['XtreamUsername', 'text'], ['XtreamPassword', 'text'], ['PlaybackSource', 'select'], ['ShowIptvLiveTab', 'bool'],
                 ['ProxyBaseUrl', 'text']
             ].map(function (f) { return { id: f[0], type: f[1] }; });
             // The server's defaults for settings a blank import or a missing value falls back to.
-            var defaults = { PlaybackSource: 'PortalOnly', LibrariesEnabled: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
+            var defaults = { PlaybackSource: 'PortalOnly', LibrariesEnabled: true, CleanHomeRowTitles: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
 
             // The Novedades libraries' catalog pickers live inside their library cards (built below), so they're created
             // up front -- the registry needs them before the library list arrives. Plain selects styled like
@@ -786,6 +798,7 @@
 
             // ---- Libraries ----
             var groupInfo = {
+                ForYou: { title: 'Para ti', desc: 'One row per person, first of all: movies and series recommended from what they watched, shown only to them, as wide cards. People with little history get trending titles. Refreshed nightly and after someone finishes a title. Needs the TMDB key.' },
                 Novedades: { title: 'Novedades', desc: 'The best-rated recent releases of a catalog (last 30 days, up to 90 when the month is thin), refreshed daily. Pick the catalog each one reads.' },
                 Genres: { title: 'Movie genres', desc: 'Up to 150 well-known movies per genre that your portal has, newest first. Need the TMDB key.' },
                 Series: { title: 'Series', desc: 'Up to 150 series each, with every episode. Need the TMDB key.' },
@@ -794,16 +807,25 @@
             };
 
             function libraryBoxes() { return Array.prototype.slice.call(page.querySelectorAll('input[data-library]')); }
+            // "Para ti" all off also switches it off for people added later ("for-you" in DisabledLibraries).
+            var forYouGroupKey = 'for-you';
             function writeDisabled() {
                 var boxes = libraryBoxes();
+                var off = boxes.filter(function (b) { return !b.checked; }).map(function (b) { return b.getAttribute('data-library'); });
+                var forYou = boxes.filter(function (b) { return b.getAttribute('data-library-group') === 'ForYou'; });
+                if (forYou.length && forYou.every(function (b) { return !b.checked; })) { off.push(forYouGroupKey); }
                 el('DisabledLibraries').value = P.mergeDisabled(
                     el('DisabledLibraries').value,
-                    boxes.map(function (b) { return b.getAttribute('data-library'); }),
-                    boxes.filter(function (b) { return !b.checked; }).map(function (b) { return b.getAttribute('data-library'); }));
+                    boxes.map(function (b) { return b.getAttribute('data-library'); }).concat(forYou.length ? [forYouGroupKey] : []),
+                    off);
             }
             function applyDisabledToBoxes() {
                 var off = P.disabledKeys(el('DisabledLibraries').value);
-                libraryBoxes().forEach(function (box) { box.checked = off.indexOf(box.getAttribute('data-library').toLowerCase()) < 0; });
+                var forYouOff = off.indexOf(forYouGroupKey) >= 0;
+                libraryBoxes().forEach(function (box) {
+                    box.checked = off.indexOf(box.getAttribute('data-library').toLowerCase()) < 0
+                        && !(forYouOff && box.getAttribute('data-library-group') === 'ForYou');
+                });
                 syncGroupBoxes();
             }
             function syncGroupBoxes() {
@@ -865,10 +887,10 @@
                     var grid = document.createElement('div'); grid.className = 'ptl-libgrid';
                     libs.forEach(function (lib) {
                         var item = document.createElement('div'); item.className = 'ptl-lib';
-                        var box = checkbox(lib.Name.replace(/^Novedades · /, ''));
+                        var box = checkbox(lib.Name.replace(/^(Novedades|Para ti) · /, ''));
                         box.input.setAttribute('data-library', lib.Key);
                         box.input.setAttribute('data-library-group', group);
-                        box.input.checked = off.indexOf(lib.Key.toLowerCase()) < 0;
+                        box.input.checked = off.indexOf(lib.Key.toLowerCase()) < 0 && !(group === 'ForYou' && off.indexOf(forYouGroupKey) >= 0);
                         box.input.addEventListener('change', function () { writeDisabled(); syncGroupBoxes(); updateDirty(); });
                         item.appendChild(box.container);
                         if (novedadesCatalog[lib.Key]) {

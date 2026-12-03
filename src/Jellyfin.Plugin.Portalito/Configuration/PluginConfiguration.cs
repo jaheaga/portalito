@@ -189,6 +189,13 @@ public class PluginConfiguration : BasePluginConfiguration
     public string TmdbApiKey { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets a fanart.tv personal API key: with it, the "Para ti" libraries take their art from fanart.tv first
+    /// (1000x1500 posters, landscape cards with the title as art, 1920x1080 backgrounds, HD logos), else TMDB's in high
+    /// resolution. Empty by default (TMDB only).
+    /// </summary>
+    public string FanartApiKey { get; set; } = string.Empty;
+
+    /// <summary>
     /// The out-of-the-box "Destacado" rows: generic TMDB lists (no portal-specific value), so a fresh install with a TMDB
     /// key gets them without any setup. Owner decisions 2026-09-30 (the first 11) and 2026-10-01 (the platform rows: each
     /// platform's own series -- TMDB "network" -- most popular first, without kids/news/reality/talk shows and with at least
@@ -324,6 +331,14 @@ public class PluginConfiguration : BasePluginConfiguration
     /// removes them on save.
     /// </summary>
     public bool LibrariesEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the home screen's library rows are titled by the library's name alone
+    /// ("Netflix") instead of "Recently Added in Netflix": the plugin rewrites that one string in the web client's language
+    /// files as the server sends them (<see cref="Web.HomeTitlesMiddleware"/>). Every library's row, the server's own
+    /// included; only clients that load the server's web client (browsers, the mobile/desktop/TV-web apps). On by default.
+    /// </summary>
+    public bool CleanHomeRowTitles { get; set; } = true;
 
     /// <summary>
     /// Gets or sets the built-in home-screen libraries switched off, as their keys (<see cref="Recent.LibraryPresets"/>),

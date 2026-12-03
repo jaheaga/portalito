@@ -34,7 +34,10 @@ public sealed record MirrorShow(
     string? BackdropUrl = null,
     string? ThumbUrl = null,
     string? LogoUrl = null,
-    DateTime? Added = null);
+    DateTime? Added = null,
+    int? TmdbId = null,
+    string? TmdbPosterUrl = null,
+    string? OwnerTag = null);
 
 /// <summary>
 /// The "Siguiendo" library's on-disk layout, as Jellyfin's TV resolver reads it: <c>Show [ptl-id]/tvshow.nfo</c>, one
@@ -149,6 +152,7 @@ public static partial class FollowFiles
             // folder moved (renamed on the portal) lost all its progress. The show id doesn't change with the name.
             new XElement("uniqueid", new XAttribute("type", "Custom"), CustomId(show.ShowId)),
             Optional("tag", HiddenTag),
+            Optional("tag", show.OwnerTag),
             Optional("dateadded", DateAdded(show.Added)));
         return Serialize(root);
     }

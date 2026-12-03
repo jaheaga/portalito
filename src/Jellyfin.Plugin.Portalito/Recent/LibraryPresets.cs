@@ -3,6 +3,9 @@ namespace Jellyfin.Plugin.Portalito.Recent;
 /// <summary>The groups the config page shows the home-screen libraries in, in home-screen order.</summary>
 public enum LibraryGroup
 {
+    /// <summary>"Para ti": one library per user, recommended from what they watched, first of all (key <c>for-you-&lt;user id&gt;</c>).</summary>
+    ForYou,
+
     /// <summary>The three ranked "Novedades" libraries, each fed by a portal catalog.</summary>
     Novedades,
 

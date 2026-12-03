@@ -24,7 +24,8 @@ public sealed record CategoryLibrary(string RowLabel, string Name, Metadata.Feat
 /// <see cref="Marker"/> and <see cref="Root"/> say which library on the server is this one (null only for an entry that
 /// can never be one of ours, e.g. a custom row named like a built-in library); <see cref="Spec"/> is null while its kind
 /// isn't known (an unknown or mixed row). A Novedades library reads <see cref="Catalog"/>, a live one the channel's
-/// "TV en vivo" folder <see cref="LiveFolder"/>, any other one <see cref="Row"/>.
+/// "TV en vivo" folder <see cref="LiveFolder"/>, a "Para ti" one the watch history of <see cref="ForUser"/>, any other
+/// one <see cref="Row"/>.
 /// </summary>
 public sealed record PlannedLibrary(
     string Key,
@@ -38,7 +39,8 @@ public sealed record PlannedLibrary(
     string? Catalog,
     Metadata.FeaturedRow? Row,
     string? Marker,
-    string? LiveFolder = null)
+    string? LiveFolder = null,
+    Guid? ForUser = null)
 {
     /// <summary>Whether the library is synced: switched on and buildable.</summary>
     public bool Active => Enabled && Problem is null && Spec is not null && Root is not null;
@@ -49,6 +51,9 @@ public sealed record PlannedLibrary(
     /// </summary>
     public bool Wanted => Enabled && Marker is not null && Root is not null;
 }
+
+/// <summary>A user a "Para ti" library is made for: their id (what names the library's key, folder and marker) and name.</summary>
+public sealed record ForYouUser(Guid Id, string Name);
 
 /// <summary>A library on the server that carries one of the plugin's markers: its name, folder and marker file.</summary>
 public sealed record ExistingLibrary(string Name, string Location, string MarkerFile);
@@ -133,6 +138,28 @@ public static class RecentLibraries
         Hidden: false,
         new[] { "Video" });
 
+    /// <summary>The key that switches every "Para ti" library off at once in <c>DisabledLibraries</c> (new users too).</summary>
+    public const string ForYouGroupKey = "for-you";
+
+    /// <summary>A user's "Para ti" key in <c>DisabledLibraries</c>: <c>for-you-&lt;user id&gt;</c> (stable across renames).</summary>
+    public static string ForYouKey(Guid user) => ForYouGroupKey + "-" + user.ToString("N", CultureInfo.InvariantCulture);
+
+    /// <summary>The folder holding the "Para ti" libraries, one sub-folder per user.</summary>
+    public static string ForYouRoot(PluginConfiguration config, string dataPath) => Path.Combine(Root(config, dataPath), "parati");
+
+    /// <summary>
+    /// A user's "Para ti" library: a mixed library (no collection type) -- movies and series side by side, and the only kind
+    /// jellyfin-web draws as wide 16:9 cards in the home row (portrait for movies/TV, square for home videos; measured in the
+    /// 12.4 web bundle) -- visible only to <paramref name="user"/>, with its own marker file.
+    /// </summary>
+    public static MirrorLibrarySpec ForYou(ForYouUser user) => new(
+        "Para ti · " + user.Name,
+        null,
+        "portalito-parati-" + user.Id.ToString("N", CultureInfo.InvariantCulture) + ".txt",
+        Hidden: false,
+        new[] { "Movie", "Series", "Season", "Episode" },
+        OnlyFor: user.Id);
+
     /// <summary>
     /// Parses <c>LiveLibraryFolders</c>: "TV en vivo" folder names separated by <c>;</c> or new lines, in order; blanks
     /// and repeats (by folder slug) skipped.
@@ -202,14 +229,24 @@ public static class RecentLibraries
     /// <paramref name="ours"/> already placed (so one turned back on returns to its spot), else before the closest later
     /// one, else last -- after the server's own libraries. <paramref name="displayed"/> is the user's libraries as Jellyfin
     /// lists them now, which already follows <paramref name="ordered"/>. A library of ours the user placed stays where it
-    /// is. Null when nothing needs placing.
+    /// is -- except the ones in <paramref name="first"/> (a user's "Para ti"), always put at the very front. Null when
+    /// nothing needs placing.
     /// </summary>
-    public static Guid[]? Order(IReadOnlyList<Guid> displayed, IReadOnlyCollection<Guid> ordered, IReadOnlyList<Guid> ours)
+    public static Guid[]? Order(IReadOnlyList<Guid> displayed, IReadOnlyCollection<Guid> ordered, IReadOnlyList<Guid> ours, IReadOnlyCollection<Guid>? first = null)
     {
         var missing = ours.Where(id => displayed.Contains(id) && !ordered.Contains(id)).ToList();
-        if (missing.Count == 0)
+
+        // A "Para ti" library leads the list -- every run, even if the user moved it (owner decision 2026-12-03).
+        var lead = displayed.Where(id => first?.Contains(id) == true).ToList();
+        var misplaced = lead.Count > 0 && !ordered.Take(lead.Count).SequenceEqual(lead);
+        if (missing.Count == 0 && !misplaced)
         {
             return null;
+        }
+
+        if (missing.Count == 0)
+        {
+            return lead.Concat(displayed.Where(id => !lead.Contains(id))).Concat(ordered.Where(id => !displayed.Contains(id))).ToArray();
         }
 
         var result = displayed.Where(id => !missing.Contains(id)).ToList();
@@ -223,7 +260,7 @@ public static class RecentLibraries
 
         // Libraries the user ordered but can't see now (hidden from their menus, or not shared with them) keep a place.
         result.AddRange(ordered.Where(id => !result.Contains(id)));
-        return result.ToArray();
+        return lead.Concat(result.Where(id => !lead.Contains(id))).ToArray();
     }
 
     private static int IndexOf(IReadOnlyList<Guid> list, Guid id)
@@ -247,12 +284,33 @@ public static class RecentLibraries
     /// why. Only <see cref="PlannedLibrary.Active"/> ones are kept; a library of ours that isn't is removed
     /// (<see cref="Stale"/>). Pure: reads the settings, not the server.
     /// </summary>
-    public static IReadOnlyList<PlannedLibrary> Plan(PluginConfiguration config, string dataPath)
+    public static IReadOnlyList<PlannedLibrary> Plan(PluginConfiguration config, string dataPath, IReadOnlyList<ForYouUser>? users = null)
     {
         var on = config.LibrariesEnabled;
         var disabled = LibraryPresets.Disabled(config.DisabledLibraries);
         var hasTmdb = !string.IsNullOrWhiteSpace(config.TmdbApiKey);
         var list = new List<PlannedLibrary>();
+
+        // "Para ti" first of all (owner decision 2026-12-03): one per user, each in its own folder, off one by one or as a group.
+        foreach (var user in users ?? Array.Empty<ForYouUser>())
+        {
+            var spec = ForYou(user);
+            var key = ForYouKey(user.Id);
+            list.Add(new PlannedLibrary(
+                key,
+                spec.Name,
+                LibraryGroup.ForYou,
+                on && !disabled.Contains(ForYouGroupKey) && !disabled.Contains(key),
+                hasTmdb ? null : "Needs a TMDB API key",
+                spec,
+                Path.Combine(ForYouRoot(config, dataPath), user.Id.ToString("N", CultureInfo.InvariantCulture)),
+                false,
+                null,
+                null,
+                spec.MarkerFile,
+                ForUser: user.Id));
+        }
+
         void AddLive()
         {
             foreach (var folder in ParseLiveFolders(config.LiveLibraryFolders))
@@ -329,10 +387,10 @@ public static class RecentLibraries
         return new PlannedLibrary(key, name, group, enabled, hasTmdb ? null : "Needs a TMDB API key", Category(name, series), root, series, null, row, marker);
     }
 
-    /// <summary>Whether a file name is one of the marker files of a Novedades, live or category library (not Siguiendo's).</summary>
+    /// <summary>Whether a file name is one of the marker files of a Novedades, live, category or "Para ti" library (not Siguiendo's).</summary>
     public static bool IsMarker(string fileName)
         => (fileName.StartsWith("portalito-novedades-", StringComparison.Ordinal) || fileName.StartsWith("portalito-categoria-", StringComparison.Ordinal)
-            || fileName.StartsWith("portalito-envivo-", StringComparison.Ordinal))
+            || fileName.StartsWith("portalito-envivo-", StringComparison.Ordinal) || fileName.StartsWith("portalito-parati-", StringComparison.Ordinal))
            && fileName.EndsWith(".txt", StringComparison.Ordinal);
 
     /// <summary>

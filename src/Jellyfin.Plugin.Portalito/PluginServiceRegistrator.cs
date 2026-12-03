@@ -54,6 +54,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // The home-screen libraries: removing switched-off ones and filling new ones as soon as the settings are saved.
         serviceCollection.AddSingleton<Recent.LibraryCleaner>();
         serviceCollection.AddHostedService<Recent.RecentTrigger>();
+
+        // Home rows titled by library name (CleanHomeRowTitles): rewrites one string of the web client's language files.
+        serviceCollection.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, Web.HomeTitlesStartupFilter>();
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.FollowPlaybackFilter>());
         // Destacado rows listed best-rated first: Jellyfin sorts channel folders with the client's (A-Z) sort.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Channels.FeaturedSortFilter>());

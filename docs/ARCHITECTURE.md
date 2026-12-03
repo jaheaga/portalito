@@ -303,6 +303,42 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   `OrderedViews`, then by name. Each run puts the plugin's libraries a user hasn't placed yet after everything else they
   see -- in `LibraryPresets` order, then the custom ones (`RecentLibraries.Order`): right after the closest earlier one of
   ours already placed, so one switched back on returns to its spot -- and leaves any the user moved where they are.
+- **Para ti** (`ForYou`, `ForYouAudience`): one mixed library per user who can open the channel (no collection type,
+  movies and series side by side: the only kind jellyfin-web's home draws with wide backdrop/thumb cards, measured in
+  the 12.4 bundle; and Jellyfin resolves each folder by its `movie.strm` / `tvshow.nfo`, verified on the test server).
+  - **Visibility:** `MirrorLibrarySpec.OnlyFor` puts it in every other user's `MyMediaExcludes` and `LatestItemExcludes`.
+    `RecentLibraries.Order` pins it to the front of its owner's `OrderedViews` on every run.
+  - **Seeds:** the user's played, in-progress and favorite movies and episodes (as their series), in the libraries and
+    the channel, plus imported history. TMDB ids come from the provider ids, otherwise from a cached lookup.
+  - **Scoring:** each seed's TMDB recommendations, weighted by recency (30-day half-life) and favorite/finished, scored
+    weight / (1 + place), merged.
+  - **Filtering:** seen titles are excluded. The movie/series mix follows the seeds' (25% floor each), interleaved.
+  - **Matching:** titles are matched to the portal in batches (`DiscoveryBrowser.ResolveAllAsync` stops once 24 match)
+    and topped up with trending. Rank is written as `dateadded`.
+  - **Removal:** in the one folder, the movie and series passes each own only their kind's folders. A user who's gone,
+    disabled or loses the channel has theirs removed by the cleaner. Every plan that can remove libraries is given the
+    current users (`LibraryCleaner.ForYouUsers`).
+  - **Refresh:** `ForYouSyncTask` reruns just these when someone finishes a movie or episode
+    (`RecentTrigger`, at most every 30 min).
+- **"Para ti" art** (`FanartClient`, `RecentSyncTask.HdMoviesAsync`/`HdShowAsync`). For each image kind, the first source
+  that has one wins:
+  - fanart.tv: movies by TMDB id, series by the TVDB id TMDB gives (`TmdbClient.TvdbIdAsync`). Cached a week.
+  - TMDB at its larger sizes (`TmdbClient.Hd`: w780 posters, original backdrops).
+  - The portal's image.
+
+  A fanart.tv landscape card under 960 px is rejected; its width is read from the first 64 KB of the image
+  (`ImageProbe`).
+
+  Images are otherwise fetched once and never replaced. A folder without the `.portalito-art-hd2` mark has its
+  poster, backdrop, landscape and logo removed once so they are fetched again. The show files stamp is `p2:` there.
+- **The web client** (`Web/HomeTitlesMiddleware`, put first in Jellyfin's pipeline through an `IStartupFilter`) does two
+  things.
+  - **Row titles:** with `CleanHomeRowTitles` on, it rewrites `LatestFromLibrary` ("Recently Added in {0}") to `{0}` in
+    jellyfin-web's language files (`<lang>-json.<hash>.chunk.js`) as they are served. It asks the server for an
+    uncompressed copy, never answers "not modified", and marks the result `no-cache`.
+  - **Bigger "Para ti" cards:** it appends CSS to the `CustomCss` of `/Branding/Configuration`, which jellyfin-web puts
+    in a style element. The rule finds each row by `:has()` on its title link, which carries the library id, and makes
+    its cards bigger. It comes after the admin's own CSS, and `/Branding/Css` gets the same.
 - **Matches**: a TMDB title's portal match is cached a week, a miss a day (`DiscoveryBrowser`), so a daily run doesn't
   search the portal again for titles it already placed.
 - **When**: `RecentSyncTask` ("Sincronizar Portalito · Novedades") daily at 4:00 (not at startup: a full run is thousands
@@ -344,6 +380,7 @@ TMDB never decides what plays: everything played is the portal's.
 | Task | Schedule | What it does |
 |---|---|---|
 | Sincronizar Portalito · Siguiendo | at startup, every 30 min, and after a channel episode stops | mirrors followed series into the hidden Next Up library (see above) |
+| Actualizar Portalito · Para ti | when someone finishes a movie or episode (at most every 30 min) | rebuilds only the per-user "Para ti" libraries (see above) |
 | Sincronizar Portalito · Novedades | daily 04:00 | keeps the visible "Novedades" and category libraries (best-rated recent releases; Netflix, genres...) for the home's Recently added rows (see above) |
 | Logo del canal Portalito | at startup, Sundays 03:20 | gives the channel whichever of its images (logo, banner, backdrop) it lacks; Jellyfin only asks a channel for images when it first creates it. Hand-set images are kept |
 | Reparar series Portalito | at startup, Sundays 03:45 | fills runtimes and episode seasons into titles Jellyfin saved before they were known (what Continue Watching needs) |

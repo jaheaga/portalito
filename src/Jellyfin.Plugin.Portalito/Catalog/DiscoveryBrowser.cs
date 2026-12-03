@@ -136,42 +136,7 @@ public sealed class DiscoveryBrowser
         }
 
         var entries = await _tmdb.ListAsync(definition, maxPages, cancellationToken).ConfigureAwait(false);
-        var matches = new JsonObject?[entries.Count];
-        var failed = 0;
-        using var gate = new SemaphoreSlim(SearchConcurrency);
-        await Task.WhenAll(entries.Select(async (entry, i) =>
-        {
-            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                var (match, searchFailed) = await ResolveAsync(portal, entry, cancellationToken).ConfigureAwait(false);
-                matches[i] = match;
-                if (searchFailed)
-                {
-                    Interlocked.Increment(ref failed);
-                }
-            }
-            finally
-            {
-                gate.Release();
-            }
-        })).ConfigureAwait(false);
-
-        var row = new List<RowTitle>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (var i = 0; i < matches.Length; i++)
-        {
-            if (matches[i] is not { } match || !seen.Add(ShowKey(match)))
-            {
-                continue;
-            }
-
-            row.Add(new RowTitle(match, entries[i].Rating));
-            if (row.Count >= cap)
-            {
-                break;
-            }
-        }
+        var (row, failed) = await ResolveAllAsync(portal, entries, cap, cancellationToken).ConfigureAwait(false);
 
         // Not while some searches failed (the portal hiccuped, or its session is down): the row would stay partial, or
         // empty, for the whole cache period after the portal recovered.
@@ -182,6 +147,55 @@ public sealed class DiscoveryBrowser
 
         return row;
     }
+
+    /// <summary>
+    /// The portal titles of any TMDB entries (a "Para ti" library's recommendations): each searched and matched, unmatched
+    /// ones dropped, the entries' order kept, one per show, at most <paramref name="cap"/>. Not cached as a whole (each
+    /// title's match is). <c>Failed</c> counts searches the portal didn't answer.
+    /// </summary>
+    public async Task<(IReadOnlyList<RowTitle> Titles, int Failed)> ResolveAllAsync(PortalClient portal, IReadOnlyList<TmdbEntry> entries, int cap, CancellationToken cancellationToken)
+    {
+        // In batches, stopping once the row is full: a long candidate list (recommendations) costs only the searches it needs.
+        var row = new List<RowTitle>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var failed = 0;
+        using var gate = new SemaphoreSlim(SearchConcurrency);
+        for (var start = 0; start < entries.Count && row.Count < cap; start += ResolveBatch)
+        {
+            var batch = entries.Skip(start).Take(ResolveBatch).ToList();
+            var matches = new JsonObject?[batch.Count];
+            await Task.WhenAll(batch.Select(async (entry, i) =>
+            {
+                await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    var (match, searchFailed) = await ResolveAsync(portal, entry, cancellationToken).ConfigureAwait(false);
+                    matches[i] = match;
+                    if (searchFailed)
+                    {
+                        Interlocked.Increment(ref failed);
+                    }
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            })).ConfigureAwait(false);
+
+            for (var i = 0; i < matches.Length && row.Count < cap; i++)
+            {
+                if (matches[i] is { } match && seen.Add(ShowKey(match)))
+                {
+                    row.Add(new RowTitle(match, batch[i].Rating));
+                }
+            }
+        }
+
+        return (row, failed);
+    }
+
+    /// <summary>How many titles <see cref="ResolveAllAsync"/> searches before checking whether the row is full.</summary>
+    private const int ResolveBatch = 40;
 
     /// <summary>
     /// The portal asset that is the same title as <paramref name="entry"/>, or null. A candidate matches when it is the

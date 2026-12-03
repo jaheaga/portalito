@@ -16,7 +16,8 @@ namespace Jellyfin.Plugin.Portalito.Recent;
 /// queued to fill it (a few minutes per library). Saves that don't touch the libraries do nothing.
 /// It also keeps live channels out of "Continue watching" and in "Recently added": a channel of an "En vivo" library
 /// has no length, so Jellyfin saves where it was stopped (a resume point) and counts it as played, which hides it from
-/// the home row; both are cleared when its playback stops.
+/// the home row; both are cleared when its playback stops. And when someone finishes a movie or an episode, the "Para ti"
+/// libraries are refreshed (<see cref="ForYouSyncTask"/>, at most every <see cref="ForYouEvery"/>).
 /// </summary>
 public sealed class RecentTrigger : IHostedService
 {
@@ -43,7 +44,7 @@ public sealed class RecentTrigger : IHostedService
     {
         if (Plugin.Instance is { } plugin)
         {
-            _last = Signature(plugin.Configuration, _paths.DataPath);
+            _last = Signature(plugin.Configuration, _paths.DataPath, _cleaner.ForYouUsers());
             plugin.ConfigurationChanged += OnConfigurationChanged;
         }
 
@@ -59,6 +60,12 @@ public sealed class RecentTrigger : IHostedService
         }
 
         _sessions.PlaybackStopped -= OnPlaybackStopped;
+        lock (_sync)
+        {
+            _forYouLater?.Dispose();
+            _forYouLater = null;
+        }
+
         return Task.CompletedTask;
     }
 
@@ -67,8 +74,8 @@ public sealed class RecentTrigger : IHostedService
     /// everything that decides its contents (folder, catalog, row). An entry that disappeared is a library to remove (or
     /// one that can't be built any more, which the cleaner leaves alone); a new one, a library to fill.
     /// </summary>
-    internal static HashSet<string> Signature(PluginConfiguration config, string dataPath)
-        => RecentLibraries.Plan(config, dataPath)
+    internal static HashSet<string> Signature(PluginConfiguration config, string dataPath, IReadOnlyList<ForYouUser>? users = null)
+        => RecentLibraries.Plan(config, dataPath, users)
             .Where(p => p.Wanted)
             .Select(p => string.Join('\u001f', p.Active ? "on" : "waiting", p.Key, p.Name, p.Root, p.Catalog, p.Row is { } r ? r.Source + "|" + string.Join(',', r.Params.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value)) : string.Empty))
             .ToHashSet(StringComparer.Ordinal);
@@ -77,10 +84,45 @@ public sealed class RecentTrigger : IHostedService
     internal static (bool Remove, bool Fill) Changes(IReadOnlySet<string> before, IReadOnlySet<string> after)
         => (before.Any(s => !after.Contains(s)), after.Any(s => !before.Contains(s)));
 
+    /// <summary>The "Para ti" refresh runs at most this often, however many titles people finish.</summary>
+    internal static readonly TimeSpan ForYouEvery = TimeSpan.FromMinutes(30);
+
+    private DateTime _forYouQueued = DateTime.MinValue;
+
+    // A finish inside the window isn't dropped: one more refresh runs when the window ends.
+    private Timer? _forYouLater;
+
+    /// <summary>Whether a finished title should refresh the "Para ti" libraries now: a movie or episode played to the end, and the last refresh long enough ago.</summary>
+    internal static bool ShouldRefreshForYou(bool playedToEnd, bool isLive, DateTime lastQueued, DateTime now)
+        => playedToEnd && !isLive && now - lastQueued >= ForYouEvery;
+
     private void OnPlaybackStopped(object? sender, PlaybackStopEventArgs e)
     {
-        if (Plugin.Instance?.Configuration is not { } config || e.Item is not { } item
-            || !Following.FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path))
+        if (Plugin.Instance?.Configuration is not { } config || e.Item is not { } item)
+        {
+            return;
+        }
+
+        var isLive = Following.FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path);
+        if (config.LibrariesEnabled && item is MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Episode)
+        {
+            lock (_sync)
+            {
+                var now = DateTime.UtcNow;
+                if (ShouldRefreshForYou(e.PlayedToCompletion, isLive, _forYouQueued, now))
+                {
+                    _forYouQueued = now;
+                    _tasks.QueueScheduledTask<ForYouSyncTask>();
+                }
+                else if (e.PlayedToCompletion && !isLive && _forYouLater is null)
+                {
+                    var wait = _forYouQueued + ForYouEvery - now;
+                    _forYouLater = new Timer(_ => QueueForYouLater(), null, wait > TimeSpan.Zero ? wait : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+                }
+            }
+        }
+
+        if (!isLive)
         {
             return;
         }
@@ -103,6 +145,18 @@ public sealed class RecentTrigger : IHostedService
         }
     }
 
+    private void QueueForYouLater()
+    {
+        lock (_sync)
+        {
+            _forYouLater?.Dispose();
+            _forYouLater = null;
+            _forYouQueued = DateTime.UtcNow;
+        }
+
+        _tasks.QueueScheduledTask<ForYouSyncTask>();
+    }
+
     private void OnConfigurationChanged(object? sender, BasePluginConfiguration e)
     {
         if (e is not PluginConfiguration config)
@@ -110,7 +164,7 @@ public sealed class RecentTrigger : IHostedService
             return;
         }
 
-        var now = Signature(config, _paths.DataPath);
+        var now = Signature(config, _paths.DataPath, _cleaner.ForYouUsers());
         (bool Remove, bool Fill) changes;
         lock (_sync)
         {

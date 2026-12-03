@@ -158,7 +158,13 @@ public sealed class TmdbClient
         _artwork = new TtlCache<TmdbArtwork>(clock, TimeSpan.FromDays(7), capacity: 512);
         _completeSeasons = new TtlCache<TmdbSeason>(clock, TimeSpan.FromDays(14), capacity: 2_048);
         _airingSeasons = new TtlCache<TmdbSeason>(clock, TimeSpan.FromHours(24), capacity: 2_048);
+        _recommendations = new TtlCache<IReadOnlyList<TmdbEntry>>(clock, TimeSpan.FromDays(3), capacity: 4_096);
+        _tvdb = new TtlCache<int>(clock, TimeSpan.FromDays(30), capacity: 4_096);
     }
+
+    private readonly TtlCache<int> _tvdb;
+
+    private readonly TtlCache<IReadOnlyList<TmdbEntry>> _recommendations;
 
     /// <summary>A TV show's backdrop, landscape and logo (<see cref="PickArtwork"/>). A failed request throws and isn't cached.</summary>
     public Task<TmdbArtwork> ArtworkAsync(int tvId, CancellationToken cancellationToken)
@@ -303,6 +309,57 @@ public sealed class TmdbClient
             _lists.Set(key, entries);
         }
 
+        return entries;
+    }
+
+    /// <summary>A series' TVDB id (what fanart.tv knows series by), from its TMDB external ids; null when TMDB has none.</summary>
+    public async Task<int?> TvdbIdAsync(int tvId, CancellationToken cancellationToken)
+    {
+        var path = "tv/" + tvId.ToString(CultureInfo.InvariantCulture) + "/external_ids";
+        if (_tvdb.TryGet(path, out var cached))
+        {
+            return cached == 0 ? null : cached;
+        }
+
+        var body = await _transport.GetAsync(path, new Dictionary<string, string> { ["api_key"] = _apiKey }, cancellationToken).ConfigureAwait(false);
+        var id = body is null ? null : PortalJson.Int(JsonNode.Parse(body)?["tvdb_id"]);
+        _tvdb.Set(path, id ?? 0);
+        return id;
+    }
+
+    /// <summary>
+    /// The same TMDB image in high resolution: a poster at 780 px wide instead of 342, a backdrop or landscape at its
+    /// original size (1920 or 3840 px) instead of 1280. Any other URL is returned as it is.
+    /// </summary>
+    public static string? Hd(string? url)
+        => url?.Replace("/t/p/w342/", "/t/p/w780/", StringComparison.Ordinal).Replace("/t/p/w1280/", "/t/p/original/", StringComparison.Ordinal);
+
+    /// <summary>
+    /// TMDB's recommendations for one title ("people who liked this also liked"), first page, as list entries: what a
+    /// "Para ti" library builds on. Cached for days -- they barely move. A failed request throws and isn't cached.
+    /// </summary>
+    public async Task<IReadOnlyList<TmdbEntry>> RecommendationsAsync(int id, bool isSeries, CancellationToken cancellationToken)
+    {
+        var path = (isSeries ? "tv/" : "movie/") + id.ToString(CultureInfo.InvariantCulture) + "/recommendations";
+        if (_recommendations.TryGet(path, out var cached))
+        {
+            return cached;
+        }
+
+        var empty = new Dictionary<string, string>(StringComparer.Ordinal);
+        var es = await ListPageAsync(path, empty, Language, 1, cancellationToken).ConfigureAwait(false);
+        var en = es.Count == 0 ? Array.Empty<JsonObject>() : await ListPageAsync(path, empty, FallbackLanguage, 1, cancellationToken).ConfigureAwait(false);
+        var english = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var r in en)
+        {
+            if (TmdbLists.Key(r, isSeries) is { } k)
+            {
+                english.TryAdd(k, r);
+            }
+        }
+
+        var entries = TmdbLists.ToEntries(es, english, isSeries, PosterBase);
+        _recommendations.Set(path, entries);
         return entries;
     }
 

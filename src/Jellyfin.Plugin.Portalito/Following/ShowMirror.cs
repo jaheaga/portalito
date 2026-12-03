@@ -81,7 +81,8 @@ public sealed class ShowMirror
         string showId,
         string stamp,
         Func<MirrorShow, MirrorShow>? adjust,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<MirrorShow, CancellationToken, Task<MirrorShow>>? art = null)
     {
         var known = store.Get(showId);
         if (known is not null && known.Stamp == stamp && DateTime.UtcNow - known.RefreshedUtc < _refresh && Directory.Exists(Path.Combine(root, known.Folder)))
@@ -112,6 +113,11 @@ public sealed class ShowMirror
             }
 
             show = adjust?.Invoke(show) ?? show;
+            if (art is not null)
+            {
+                show = await art(show, cancellationToken).ConfigureAwait(false);
+            }
+
             var changed = await writer.WriteAsync(show, services.Signer.PlayUrl, known?.Folder, cancellationToken).ConfigureAwait(false);
             var now = DateTime.UtcNow;
             store.Set(new FollowedShow(showId, show.Name, FollowFiles.ShowFolder(show.Name, showId), seasonIds, known?.AddedUtc ?? now, now, stamp));
@@ -151,6 +157,7 @@ public sealed class ShowMirror
         }
 
         var poster = PortalJson.PosterUrl(asset);
+        string? tmdbPoster = null;
         var plot = PortalJson.NonBlank(asset["description"]);
         var year = PortalJson.Year(asset["releaseTime"]);
         var artwork = TmdbArtwork.None;
@@ -164,6 +171,7 @@ public sealed class ShowMirror
             {
                 if (await tmdb.LookupAsync(new TitleQuery(name, alias, year, IsSeries: true, PortalJson.ImdbId(asset["keyWords"])), cancellationToken).ConfigureAwait(false) is { } info)
                 {
+                    tmdbPoster = info.PosterUrl;
                     poster ??= info.PosterUrl;
                     plot ??= info.Overview;
                     tmdbId = info.Id;
@@ -231,7 +239,7 @@ public sealed class ShowMirror
         }
 
         var genres = PortalJson.CommaList(asset["tags"]).Select(GenreLabels.ToSpanish).ToList();
-        var show = new MirrorShow(showId, name, episodes, plot, year, genres, poster, backdrop, artwork.ThumbUrl ?? backdrop, artwork.LogoUrl);
+        var show = new MirrorShow(showId, name, episodes, plot, year, genres, poster, backdrop, artwork.ThumbUrl ?? backdrop, artwork.LogoUrl, TmdbId: tmdbId, TmdbPosterUrl: tmdbPoster);
         return (show, seasons.Select(s => s.ContentId).ToList(), emptySeasons);
     }
 

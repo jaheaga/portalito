@@ -1,6 +1,56 @@
 # Changelog
 
-## Unreleased
+## 1.1.0.0 — 2026-12-03
+
+**"Para ti"**: every person gets their own home row of movies and series picked from what they watched, first of all,
+with bigger cards and high-resolution art. Home rows now read like a streaming service ("Netflix", not "Recently added
+in Netflix"), and the plugin no longer breaks playback when its Docker container restarts.
+
+### Added
+
+- **"Para ti": a home row for each person, first of all.** Every user who can open the Portalito channel gets their own
+  library of movies and series recommended from what they watched.
+  - **Where the picks come from:** TMDB's recommendations for their recent, favorite and in-progress titles, from any
+    library or the channel. Titles they already saw are left out, and only titles the portal has are kept.
+  - **Who sees it:** only that user. It is first in their list and home screen, drawn as **wide 16:9 cards** that stand
+    out from the other rows.
+  - **New users** get trending titles until they have some history.
+  - **Refresh:** nightly, and within about half an hour after someone finishes a movie or an episode (new task
+    **Actualizar Portalito · Para ti**).
+  - **Settings:** one checkbox per person under **Para ti**, and the group checkbox turns it off for everyone, people
+    added later included. It needs the TMDB key.
+  - **History from another server:** an admin can import it for a user with `POST Portalito/Admin/ForYouSeeds`, so
+    their row starts out personal.
+
+- **Home rows titled by library name.** A row now reads "Netflix" instead of "Agregado recientemente en Netflix".
+  - It applies to browsers and the apps that load the server's web client, not to Wholphin, Android TV or Swiftfin.
+  - It applies to every library's row. It's on by default; turn it off in **Home & libraries**.
+  - The plugin rewrites that one translated string as the server sends it, so nothing on disk changes and server or
+    container updates keep it.
+- **Bigger cards in the "Para ti" rows**, about 1.5 times the usual wide card in the web client.
+- **High-resolution art in "Para ti".**
+  - **Posters** are 1000×1426 instead of the portal's 262×370.
+  - **Card images** are landscape art with the title drawn in, 1000 px wide or more.
+  - **Backgrounds** are 1920×1080 (some 4K).
+  - **Sources:** fanart.tv first, with a free personal key in the new **fanart.tv API key** setting
+    (`PORTALITO_FANART_API_KEY`). Otherwise TMDB at its larger sizes. A fanart.tv card under 960 px wide loses to TMDB's.
+  - **Existing titles:** their art is refreshed once. The other libraries keep their current images.
+
+### Upgrade notes
+
+- **First sync after updating.** It builds one "Para ti" library per user (each person's library list grows by one
+  that only they see) and rewrites the existing `.strm` files with the new proxy address. Expect a longer first sync
+  on servers with many users.
+- **History from another server.** Optionally, import it per user with `POST Portalito/Admin/ForYouSeeds` so their
+  row starts out personal.
+- **Page reload.** People may need to reload Jellyfin Web once to see the shorter row titles.
+
+### Known issues
+
+- **Clients that use their own layout.** Wholphin, Jellyfin for Android TV and Swiftfin show the "Para ti" row with
+  their usual card size and keep their own "Recently added in" titles.
+- **Matching depends on names.** A title the portal names very differently from TMDB can't be recommended, and keeps
+  the portal's poster.
 
 ### Fixed
 

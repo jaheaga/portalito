@@ -98,7 +98,7 @@ plugin. A wrong value only shows up as live streams that won't play (VOD doesn't
 
 On the page: **Home & libraries** tab. Jellyfin's **Recently added** home rows, like Next Up, are built per library and
 never read channels, so Portalito keeps small visible libraries of its own (.strm links, .nfo files and artwork, no
-video). They're grouped into **Novedades**, **Movie genres**, **Series** and **Streaming platforms**, one checkbox each
+video). They're grouped into **Para ti**, **Novedades**, **Movie genres**, **Series** and **Streaming platforms**, one checkbox each
 (plus one per group); every library is **on by default**. Saving applies the change right away: a library switched off
 is removed (with its files) within seconds, one switched on is filled by a sync queued at once (a few minutes per
 library). Watched movies that were only in a removed library lose their watch state; series keep theirs. The page shows
@@ -109,6 +109,7 @@ works: [ARCHITECTURE.md](ARCHITECTURE.md#recently-added-the-novedades-libraries)
 
 | Library | Group | Key | Source |
 |---|---|---|---|
+| Para ti · *user* (one per user who can open the channel) | Para ti | `for-you-<user id>`; `for-you` switches all off, new users included | movies and series TMDB recommends from what that user watched, that the portal has; shown only to them, first of all, as wide cards. Trending titles fill in for little history |
 | Novedades · Series / · Películas / · Anime | Novedades | `novedades-series`, `novedades-movies`, `novedades-anime` | the catalog chosen for each (below): the best-rated of its recent releases |
 | Acción, Comedia, Terror, Ciencia ficción, Romance, Animación, Documentales, Familiares | Movie genres | `genre-action`, `genre-comedy`, `genre-horror`, `genre-scifi`, `genre-romance`, `genre-animation`, `genre-documentary`, `genre-family` | TMDB discover by genre (100+ votes; 50 for documentaries) |
 | Series populares, Series mejor valoradas, Series coreanas, En emisión hoy | Series | `series-popular`, `series-top`, `series-korean`, `series-airing` | TMDB popular / top rated / Korean / airing today |
@@ -118,6 +119,8 @@ works: [ARCHITECTURE.md](ARCHITECTURE.md#recently-added-the-novedades-libraries)
 | Field | `.env` key | What it is |
 |---|---|---|
 | `LibrariesEnabled` | `PORTALITO_LIBRARIES_ENABLED` | On by default. The master switch: off removes every home-screen library (not Siguiendo). |
+| `FanartApiKey` | `PORTALITO_FANART_API_KEY` | Empty by default. A fanart.tv personal key: the "Para ti" libraries then take their posters (1000×1426), landscape cards with the title (≥960 px, else TMDB's), backgrounds and logos from fanart.tv first. Without it they use TMDB's at its larger sizes (w780 posters, original backdrops). Other libraries are unaffected. |
+| `CleanHomeRowTitles` | `PORTALITO_CLEAN_HOME_ROW_TITLES` | On by default. Home rows titled by the library's name ("Netflix") instead of "Recently Added in Netflix", for every library, in the web client (browsers and apps that load the server's web client; not Wholphin, Android TV or Swiftfin). People may need to reload once. |
 | `DisabledLibraries` | `PORTALITO_DISABLED_LIBRARIES` | Empty by default (all on). The built-in libraries switched off, by key (table above), comma-separated -- what the checkboxes write. A library added in a later version arrives switched on. |
 | `LiveLibraryFolders` | `PORTALITO_LIVE_LIBRARY_FOLDERS` | `Colombia; Deportes` by default. The channel's **TV en vivo** folders kept as libraries, one each ("En vivo · Deportes"), `;`-separated, matched by name in any case, accents optional; the page lists the channel's folders as checkboxes. Each holds the folder's channels as `.strm` links to the live stream (no video, no recording), with the channel's logo as a square card, and goes below every other library. A channel there plays like in the channel and never lands in "Continue watching". A name the channel doesn't list is skipped (its library is kept as it was). |
 | `RecentSeriesCatalog` | `PORTALITO_RECENT_SERIES_CATALOG` | The catalog (code or label from `Catalogs`; a picker on the page) **Novedades · Series** reads: the best-rated shows with a season released in the last 30 days (widening to 60, then 90, when fewer than 15 qualify), with 25+ TMDB votes, up to 40, each with all its episodes. Empty leaves the library out. Without a TMDB key: the newest instead. |
@@ -130,6 +133,26 @@ Each row library holds up to 150 titles, newest release first; the genre, series
 They're placed after the server's own libraries, in the order above (custom libraries after the platforms, live TV
 last); a library switched back on returns to its place.
 **Sync libraries now** on the page runs the sync by hand; otherwise it runs daily at 04:00.
+
+### Para ti
+
+Each user who can open the Portalito channel gets a library of their own, **Para ti · *name***.
+- **Placement:** it is the first of their libraries, and every run puts it back there if they move it. Nobody else sees
+  it: it's left out of everyone else's library list and home rows.
+- **Contents:** up to 24 titles, mixing movies and series. They come from TMDB's recommendations for the 25 titles the
+  user played, favorited or left in progress most recently, across every library and the channel; a play counts half
+  as much after 30 days. Titles they already watched are left out, and only titles the portal has are kept.
+- **Little or no history:** with fewer than 3 such titles, or too few matches, trending titles fill the row.
+- **Wide cards:** it's a mixed library (no content type), which jellyfin-web draws as wide 16:9 cards.
+- **Refresh:** the nightly sync rebuilds it. **Actualizar Portalito · Para ti** also runs when someone finishes a movie
+  or an episode, at most every 30 minutes.
+- **Requirement:** it needs the TMDB key.
+
+**History from another server.** `POST Portalito/Admin/ForYouSeeds?user=<name>` (admin only) stores watch history from
+elsewhere for a user. The body is a JSON array of `{tmdbId, isSeries, title, year, lastPlayed, favorite, finished}`.
+- The stored history is merged with what the user watches here.
+- An empty array removes it.
+- It is kept in `portalito/parati/seeds-<user id>.json` in Jellyfin's data folder.
 
 ## Server / network
 
