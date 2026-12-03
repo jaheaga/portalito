@@ -1,3 +1,4 @@
+using System.Net;
 using Jellyfin.Plugin.Portalito.Channels;
 using Jellyfin.Plugin.Portalito.Live;
 using MediaBrowser.Common.Configuration;
@@ -19,7 +20,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             () => Plugin.Instance!.Configuration,
             () => Plugin.Instance!.SaveConfiguration(),
             TimeProvider.System,
-            () => applicationHost.GetApiUrlForLocalAccess(null, true)));
+            // Loopback, not the server's LAN address: ffmpeg runs on this same host, and in Docker the LAN address
+            // changes whenever the container restarts, which left every .strm pointing at a dead IP.
+            () => applicationHost.GetApiUrlForLocalAccess(IPAddress.Loopback, true)));
 
         // Jellyfin resolves ILiveTvService/IChannel from its own DI container, built from every plugin's
         // RegisterServices contribution -- it does NOT discover them by reflection-scanning plugin

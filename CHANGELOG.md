@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Movies, episodes and live channels stopped playing after a Docker restart.** The proxy address was left empty and
+  then resolved to the server's LAN IP. Every `.strm` file was written with that IP, and in Docker the IP changes when
+  the container restarts. ffmpeg then failed with "No route to host" and the player gave up after three retries. An
+  empty proxy address now means loopback (`127.0.0.1`, with Jellyfin's own port, HTTPS and base path), which never
+  changes because ffmpeg runs on the same server.
+  - **Upgrade note:** after updating, run "Sincronizar Portalito · Siguiendo" and "Sincronizar Portalito · Novedades"
+    (or wait for their nightly runs) so existing `.strm` files are rewritten.
+  - Servers with a hand-set proxy address are unaffected.
+
 ## 1.0.0.0 — 2026-12-02
 
 **Portalito 1.0** — the first stable release. Jellyfin's home screen now fills up like a streaming service, with rows of
