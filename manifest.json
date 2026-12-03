@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.1.0.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.1.0.0/Portalito_1.1.0.0.zip",
+        "checksum": "d76056daa65c0e18177d1283e5497378",
+        "changelog": "\"Para ti\": every person gets their own home row of movies and series picked from what they watched, first of all, with bigger cards and high-resolution art. Home rows now read like a streaming service (\"Netflix\", not \"Recently added in Netflix\"), and the plugin no longer breaks playback when its\u2026",
+        "timestamp": "2026-12-03T21:04:41Z"
+      },
+      {
         "version": "1.0.0.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.0.0.0/Portalito_1.0.0.0.zip",
