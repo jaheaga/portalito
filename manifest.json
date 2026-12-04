@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.1.1.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.1.1.0/Portalito_1.1.1.0.zip",
+        "checksum": "25fec0e1bfc49adf2289246936b86120",
+        "changelog": "\"Para ti\" in Wholphin: one home row for everyone that shows each person their own picks, and Wholphin rows that keep the size and shape set on the server. ### Added GET Portalito/ForYou. It returns the calling user's own \"Para ti\" titles, best first, as a regular item list. A client home row\u2026",
+        "timestamp": "2026-12-04T03:11:40Z"
+      },
+      {
         "version": "1.1.0.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.1.0.0/Portalito_1.1.0.0.zip",
