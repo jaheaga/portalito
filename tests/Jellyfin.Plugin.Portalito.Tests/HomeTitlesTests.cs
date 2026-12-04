@@ -58,4 +58,20 @@ public class HomeTitlesTests
     [InlineData("/Branding/Splashscreen", false)]
     public void Only_the_branding_css_paths_match(string path, bool expected)
         => Assert.Equal(expected, HomeTitlesMiddleware.IsBrandingCss(path));
+
+    [Fact]
+    public void Wholphin_view_options_reach_the_app_in_camel_case()
+    {
+        var served = """{"version":1,"rows":[{"type":"CustomEndpoint","title":"Para ti","viewOptions":{"HeightDp":200,"AspectRatio":"WIDE","ImageType":"THUMB"}},{"type":"NextUp","viewOptions":{"heightDp":128}}]}""";
+
+        var fixedJson = HomeTitlesMiddleware.FixWholphinViewOptions(served);
+
+        Assert.Contains("\"heightDp\":200", fixedJson, StringComparison.Ordinal);
+        Assert.Contains("\"aspectRatio\":\"WIDE\"", fixedJson, StringComparison.Ordinal);
+        Assert.Contains("\"title\":\"Para ti\"", fixedJson, StringComparison.Ordinal);
+        Assert.DoesNotContain("HeightDp", fixedJson, StringComparison.Ordinal);
+        Assert.Equal("not json", HomeTitlesMiddleware.FixWholphinViewOptions("not json"));
+        Assert.True(HomeTitlesMiddleware.IsWholphinHomeSettings("/wholphin/homesettings"));
+        Assert.False(HomeTitlesMiddleware.IsWholphinHomeSettings("/wholphin/config/home"));
+    }
 }

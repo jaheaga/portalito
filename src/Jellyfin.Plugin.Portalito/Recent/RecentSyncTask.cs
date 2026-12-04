@@ -1320,8 +1320,16 @@ public sealed class RecentSyncTask : IScheduledTask
             Func<MirrorShow, MirrorShow> date = target.DatedByEpisodes
                 ? show => show with { Added = RecentPlanner.LatestAired(show, today) ?? released ?? today.Date }
                 : show => show with { Added = released ?? today.Date };
-            changed |= await mirror.MirrorAsync(services, writer, store, root, showId, stamp, date, cancellationToken, forYou ? (show, ct) => HdShowAsync(services, root, show, FollowLibrary.OwnerTag(target.ForUser!.Id), ct) : null).ConfigureAwait(false);
-            if (forYou && store.Get(showId) is { } mirrored)
+            // The mark goes on only once the show was rebuilt with the high-resolution art (the callback ran): a show
+            // whose files were still fresh this run keeps no mark, so its next rebuild fetches that art.
+            var artApplied = false;
+            changed |= await mirror.MirrorAsync(services, writer, store, root, showId, stamp, date, cancellationToken, forYou ? async (show, ct) =>
+            {
+                var hd = await HdShowAsync(services, root, show, FollowLibrary.OwnerTag(target.ForUser!.Id), ct).ConfigureAwait(false);
+                artApplied = true;
+                return hd;
+            } : null).ConfigureAwait(false);
+            if (artApplied && store.Get(showId) is { } mirrored)
             {
                 MarkArt(Path.Combine(root, mirrored.Folder));
             }

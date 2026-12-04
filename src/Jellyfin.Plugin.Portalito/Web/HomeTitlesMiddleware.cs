@@ -98,6 +98,12 @@ public sealed partial class HomeTitlesMiddleware
             return;
         }
 
+        if (HttpMethods.IsGet(context.Request.Method) && IsWholphinHomeSettings(context.Request.Path.Value))
+        {
+            await RewriteBodyAsync(context, FixWholphinViewOptions).ConfigureAwait(false);
+            return;
+        }
+
         if (HttpMethods.IsGet(context.Request.Method) && IsBrandingConfiguration(context.Request.Path.Value))
         {
             await RewriteAsync(context, ForYouCss(ForYouLibraries(library))).ConfigureAwait(false);
@@ -142,6 +148,99 @@ public sealed partial class HomeTitlesMiddleware
                 // Short-lived, so switching the setting off reaches browsers soon.
                 context.Response.Headers.CacheControl = "no-cache";
             }
+        }
+
+        context.Response.ContentLength = bytes.Length;
+        await original.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
+    }
+
+    /// <summary>Whether <paramref name="path"/> is the Wholphin Companion plugin's home settings, which the Wholphin app reads.</summary>
+    public static bool IsWholphinHomeSettings(string? path)
+        => path is not null && path.EndsWith("/wholphin/homesettings", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The Wholphin Companion plugin (0.1.1.0) serves each row's <c>viewOptions</c> with PascalCase keys (<c>HeightDp</c>),
+    /// while the Wholphin app reads only camelCase (<c>heightDp</c>) and ignores the rest -- so a row's size, shape and image
+    /// type set on the server never reached the app. This lowers the first letter of those keys; anything else, or an answer
+    /// that isn't JSON, is left as it was.
+    /// </summary>
+    public static string FixWholphinViewOptions(string json)
+    {
+        System.Text.Json.Nodes.JsonNode? root;
+        try
+        {
+            root = System.Text.Json.Nodes.JsonNode.Parse(json);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return json;
+        }
+
+        var changed = false;
+        void Walk(System.Text.Json.Nodes.JsonNode? node)
+        {
+            switch (node)
+            {
+                case System.Text.Json.Nodes.JsonObject obj:
+                    foreach (var (key, value) in obj.ToList())
+                    {
+                        if (string.Equals(key, "viewOptions", StringComparison.OrdinalIgnoreCase) && value is System.Text.Json.Nodes.JsonObject options)
+                        {
+                            foreach (var (name, setting) in options.ToList())
+                            {
+                                if (name.Length > 0 && char.IsUpper(name[0]))
+                                {
+                                    var camel = char.ToLowerInvariant(name[0]) + name[1..];
+                                    options.Remove(name);
+                                    options[camel] = setting?.DeepClone();
+                                    changed = true;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            Walk(value);
+                        }
+                    }
+
+                    break;
+                case System.Text.Json.Nodes.JsonArray array:
+                    foreach (var item in array)
+                    {
+                        Walk(item);
+                    }
+
+                    break;
+            }
+        }
+
+        Walk(root);
+        return changed ? root!.ToJsonString() : json;
+    }
+
+    /// <summary>The response passed through <paramref name="rewrite"/> when it's a plain, uncompressed 200.</summary>
+    private async Task RewriteBodyAsync(HttpContext context, Func<string, string> rewrite)
+    {
+        context.Request.Headers.AcceptEncoding = "identity";
+        context.Request.Headers.IfNoneMatch = default;
+        context.Request.Headers.IfModifiedSince = default;
+        var original = context.Response.Body;
+        using var buffer = new MemoryStream();
+        context.Response.Body = buffer;
+        try
+        {
+            await _next(context).ConfigureAwait(false);
+        }
+        finally
+        {
+            context.Response.Body = original;
+        }
+
+        var bytes = buffer.ToArray();
+        if (context.Response.StatusCode == StatusCodes.Status200OK && context.Response.Headers.ContentEncoding.Count == 0)
+        {
+            bytes = Encoding.UTF8.GetBytes(rewrite(Encoding.UTF8.GetString(bytes)));
+            context.Response.Headers.ETag = default;
         }
 
         context.Response.ContentLength = bytes.Length;

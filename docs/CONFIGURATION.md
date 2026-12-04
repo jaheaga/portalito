@@ -148,6 +148,10 @@ Each user who can open the Portalito channel gets a library of their own, **Para
   or an episode, at most every 30 minutes.
 - **Requirement:** it needs the TMDB key.
 
+**In Wholphin.** One home row works for everyone: a `CustomEndpoint` row with endpoint `Portalito/ForYou` shows each
+person their own "Para ti". Its size and shape (`viewOptions`) reach the app as set on the server: Portalito fixes the
+casing the Wholphin Companion plugin serves them in.
+
 **History from another server.** `POST Portalito/Admin/ForYouSeeds?user=<name>` (admin only) stores watch history from
 elsewhere for a user. The body is a JSON array of `{tmdbId, isSeries, title, year, lastPlayed, favorite, finished}`.
 - The stored history is merged with what the user watches here.

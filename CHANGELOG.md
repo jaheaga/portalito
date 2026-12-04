@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.1.0 — 2026-12-04
+
+"Para ti" in Wholphin: one home row for everyone that shows each person their own picks, and Wholphin rows that keep the
+size and shape set on the server.
+
+### Added
+
+- **`GET Portalito/ForYou`.** It returns the calling user's own "Para ti" titles, best first, as a regular item list.
+  - A client home row defined once for everyone shows each person theirs. In Wholphin that's a `CustomEndpoint` row
+    with endpoint `Portalito/ForYou`.
+  - The library is found from who is asking, never from a parameter.
+
+### Fixed
+
+- **Wholphin rows ignored their server-side size, shape and image type.** The Wholphin Companion plugin (0.1.1.0)
+  serves each row's `viewOptions` with PascalCase keys, which the Wholphin app ignores. Portalito now turns those keys
+  camelCase in `/wholphin/homesettings`, so a row's height, aspect ratio and poster/landscape choice reach the app.
+
+- **"Para ti" series kept TMDB art after a fanart.tv key was added.** A series was marked as having its
+  high-resolution art on every run, rebuilt or not, so it never fetched the fanart.tv art. The mark now goes on only
+  once the series is rebuilt with it.
+
 ## 1.1.0.0 — 2026-12-03
 
 **"Para ti"**: every person gets their own home row of movies and series picked from what they watched, first of all,

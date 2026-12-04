@@ -1,0 +1,87 @@
+using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Plugin.Portalito.Following;
+using Jellyfin.Plugin.Portalito.Recent;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Dto;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Dto;
+using MediaBrowser.Model.Querying;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.Portalito.Api;
+
+/// <summary>
+/// The calling user's own "Para ti" titles, best first, as Jellyfin's ordinary item list -- what a client home row
+/// defined once for everyone reads (Wholphin's "CustomEndpoint" row: it calls a server path with the user's session).
+/// Each person gets theirs: the library is looked up from who is asking, never from a parameter.
+/// </summary>
+[ApiController]
+[Authorize]
+[Route("Portalito/ForYou")]
+public class PortalitoForYouController : ControllerBase
+{
+    /// <summary>The claim Jellyfin's auth handler puts the caller's user id in (<c>Jellyfin.Api InternalClaimTypes.UserId</c>).</summary>
+    private const string UserIdClaim = "Jellyfin-UserId";
+
+    private readonly ILibraryManager _library;
+    private readonly IUserManager _users;
+    private readonly IDtoService _dto;
+    private readonly IApplicationPaths _paths;
+    private readonly ILogger<PortalitoForYouController> _logger;
+
+    public PortalitoForYouController(ILibraryManager library, IUserManager users, IDtoService dto, IApplicationPaths paths, ILogger<PortalitoForYouController> logger)
+    {
+        _library = library;
+        _users = users;
+        _dto = dto;
+        _paths = paths;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Up to <paramref name="limit"/> titles of the caller's "Para ti" library, in the row's order (the place each was
+    /// given, kept as its date added). Empty when they have none yet. Extra query parameters a client sends are ignored.
+    /// </summary>
+    [HttpGet]
+    public ActionResult<QueryResult<BaseItemDto>> Get([FromQuery] int limit = ForYou.Cap)
+    {
+        if (!Guid.TryParse(User.FindFirst(UserIdClaim)?.Value, out var userId) || _users.GetUserById(userId) is not { } user)
+        {
+            return StatusCode(StatusCodes.Status401Unauthorized);
+        }
+
+        if (Plugin.Instance?.Configuration is not { } config)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var spec = RecentLibraries.ForYou(new ForYouUser(user.Id, user.Username));
+        var root = Path.Combine(RecentLibraries.ForYouRoot(config, _paths.DataPath), user.Id.ToString("N", System.Globalization.CultureInfo.InvariantCulture));
+        if (new FollowLibrary(_library, _users, _logger, spec).Find(root) is not { } library)
+        {
+            return new QueryResult<BaseItemDto>(Array.Empty<BaseItemDto>());
+        }
+
+        var items = _library.GetItemList(new InternalItemsQuery(user)
+        {
+            AncestorIds = new[] { library.Id },
+            IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
+            Recursive = true,
+            OrderBy = new[] { (ItemSortBy.DateCreated, SortOrder.Descending) },
+            Limit = Math.Clamp(limit, 1, 100),
+        });
+        var options = new DtoOptions
+        {
+            Fields = new[] { ItemFields.PrimaryImageAspectRatio, ItemFields.Overview, ItemFields.Genres, ItemFields.DateCreated },
+            EnableImages = true,
+            EnableUserData = true,
+        };
+        var dtos = _dto.GetBaseItemDtos(items, options, user);
+        return new QueryResult<BaseItemDto>(0, dtos.Count, dtos);
+    }
+}
