@@ -109,6 +109,7 @@ public sealed class RecentTrigger : IHostedService
         var isLive = Following.FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path);
         if (config.LibrariesEnabled && e.PlayedToCompletion && !isLive && item is MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Episode)
         {
+            ForYouSyncTask.Request(e.Users.Select(u => u.Id));
             RequestForYou();
         }
 
@@ -149,6 +150,7 @@ public sealed class RecentTrigger : IHostedService
         var isTitle = item is MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Episode or MediaBrowser.Controller.Entities.TV.Series;
         if (RefreshesForYou(e.SaveReason, isTitle) && !Following.FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path))
         {
+            ForYouSyncTask.Request(new[] { e.UserId });
             RequestForYou();
         }
     }

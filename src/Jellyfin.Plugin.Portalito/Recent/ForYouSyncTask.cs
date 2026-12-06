@@ -44,6 +44,34 @@ public sealed class ForYouSyncTask : IScheduledTask
 
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => Array.Empty<TaskTriggerInfo>();
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> Pending = new();
+    private static int _everyone;
+
+    /// <summary>
+    /// Asks for the next run to refresh these people's "Para ti" (who finished, or marked, a title). Requests add up
+    /// until a run takes them; a run started any other way (by hand, a new user, settings) refreshes everyone's.
+    /// </summary>
+    public static void Request(IEnumerable<Guid> users)
+    {
+        foreach (var user in users)
+        {
+            Pending[user] = 0;
+        }
+    }
+
+    /// <summary>Asks for the next run to refresh everyone's "Para ti".</summary>
+    public static void RequestEveryone() => Interlocked.Exchange(ref _everyone, 1);
+
     public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
-        => _sync.RunAsync(progress, forYouOnly: true, cancellationToken);
+    {
+        // Who asked since the last run; nobody in particular (a run by hand, or for everyone) refreshes them all.
+        var everyone = Interlocked.Exchange(ref _everyone, 0) == 1;
+        var users = Pending.Keys.ToHashSet();
+        foreach (var user in users)
+        {
+            Pending.TryRemove(user, out _);
+        }
+
+        return _sync.RunAsync(progress, forYouOnly: true, everyone || users.Count == 0 ? null : users, cancellationToken);
+    }
 }

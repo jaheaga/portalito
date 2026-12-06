@@ -180,6 +180,7 @@ public sealed class UserSetup : IHostedService
             if (setUp && config.LibrariesEnabled)
             {
                 // Their "Para ti" now, and the other users' libraries kept out of their rows.
+                Recent.ForYouSyncTask.RequestEveryone();
                 _tasks.QueueScheduledTask<ForYouSyncTask>();
             }
 

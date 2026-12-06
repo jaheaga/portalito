@@ -149,13 +149,15 @@ public sealed class RecentSyncTask : IScheduledTask
     }
 
     public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
-        => RunAsync(progress, forYouOnly: false, cancellationToken);
+        => RunAsync(progress, forYouOnly: false, null, cancellationToken);
 
     /// <summary>
     /// The sync: every library, or only the "Para ti" ones (<paramref name="forYouOnly"/>, what <see cref="ForYouSyncTask"/>
     /// runs after someone finishes a title).
     /// </summary>
-    internal async Task RunAsync(IProgress<double> progress, bool forYouOnly, CancellationToken cancellationToken)
+    /// <param name="onlyUsers">With <paramref name="forYouOnly"/>: just these people's "Para ti" (who watched or marked
+    /// something); null for everyone's.</param>
+    internal async Task RunAsync(IProgress<double> progress, bool forYouOnly, IReadOnlySet<Guid>? onlyUsers, CancellationToken cancellationToken)
     {
         if (Plugin.Instance?.Configuration is not { } config)
         {
@@ -206,6 +208,14 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         var targets = Targets(services, planned.Where(p => p.Active).ToList(), forYouUsers, channel.Id);
+        if (forYouOnly && onlyUsers is { Count: > 0 })
+        {
+            targets = targets.Where(t => t.ForUser is { } user && onlyUsers.Contains(user.Id)).ToList();
+        }
+
+        // A refresh of some people's existing "Para ti" leaves everyone's library order as it is; a library created on
+        // the way still gets placed.
+        var placeAll = !forYouOnly || onlyUsers is not { Count: > 0 } || targets.Any(t => new FollowLibrary(_library, _users, _logger, t.Spec).Find(t.Root) is null);
         var mirror = new ShowMirror(_runtimes, _logger, "Novedades", ShowRefresh);
         for (var i = 0; i < targets.Count; i++)
         {
@@ -236,7 +246,11 @@ public sealed class RecentSyncTask : IScheduledTask
             }
         }
 
-        await PlaceLibrariesAsync(targets).ConfigureAwait(false);
+        if (placeAll)
+        {
+            await PlaceLibrariesAsync(targets).ConfigureAwait(false);
+        }
+
         ScanAfterRenames();
         progress.Report(100);
     }
@@ -902,7 +916,7 @@ public sealed class RecentSyncTask : IScheduledTask
         var usersChanged = library is null ? 0 : await host.HideAndShareAsync(library.Id, channelId).ConfigureAwait(false);
         var mixed = target.Mixed;
         var watched = library is null ? new HashSet<string>(StringComparer.Ordinal)
-            : mixed ? InProgress(library)
+            : mixed ? InProgress(library, target.ForUser?.Id)
             : InUse(library, target.Shows);
         progress.Report(5);
 
@@ -1714,11 +1728,14 @@ public sealed class RecentSyncTask : IScheduledTask
     /// episode half-watched, or one played lately that still has episodes left. Unlike <see cref="InUse"/>, a title
     /// finished (or marked watched) or only favorited isn't kept: the row is for what to watch next.
     /// </summary>
-    private HashSet<string> InProgress(Folder library)
+    private HashSet<string> InProgress(Folder library, Guid? owner = null)
     {
         var cutoff = DateTime.UtcNow - FollowPlanner.ActivityWindow;
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var user in FollowLibrary.AllUsers(_users))
+
+        // A "Para ti" library is its owner's alone: nobody else's watching counts (it was asked of all 21 users each time).
+        var users = owner is { } ownerId && _users.GetUserById(ownerId) is { } only ? new[] { only } : FollowLibrary.AllUsers(_users);
+        foreach (var user in users)
         {
             var resumable = new InternalItemsQuery(user) { IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode }, AncestorIds = new[] { library.Id }, IsResumable = true };
             foreach (var item in _library.GetItemList(resumable))

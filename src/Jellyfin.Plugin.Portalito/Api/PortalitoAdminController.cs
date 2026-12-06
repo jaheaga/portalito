@@ -143,6 +143,7 @@ public class PortalitoAdminController : ControllerBase
 
         if (fixedUsers.Count > 0)
         {
+            Recent.ForYouSyncTask.RequestEveryone();
             _tasks.QueueScheduledTask<ForYouSyncTask>();
         }
 
@@ -219,6 +220,7 @@ public class PortalitoAdminController : ControllerBase
             await System.IO.File.WriteAllTextAsync(path, ForYou.SerializeImported(seeds), cancellationToken).ConfigureAwait(false);
         }
 
+        Recent.ForYouSyncTask.Request(new[] { who.Id });
         _tasks.QueueScheduledTask<ForYouSyncTask>();
         return Ok(new { User = who.Name, Titles = seeds.Count });
     }
