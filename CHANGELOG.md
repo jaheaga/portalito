@@ -28,6 +28,12 @@ Steadier playback and resume, a nightly sync that fetches only what changed, and
 
 ### Changed
 
+- **An imported history now shapes everything personal.** Imported history is what was brought in from another server
+  or from Netflix. "Para ti" draws on up to 100 titles, up from 25, so a whole year of Netflix counts. A title watched
+  a season ago still counts half; before, it counted half after only a month. The order of the genre and series rows
+  follows the imported titles too. A library of one country's titles ("Series coreanas") moves up for someone who
+  mostly watches that country's shows.
+
 - **"Para ti" refreshes only for the person who watched or marked something**, instead of everyone's (21 libraries on
   a family server) each time.
 - **The nightly sync fetches only the series with something new.** Every listing of the portal says, per season, how

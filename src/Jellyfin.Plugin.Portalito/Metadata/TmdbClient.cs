@@ -142,6 +142,7 @@ public sealed class TmdbClient
     // Misses are cached too (as NoMatch), so a title TMDB doesn't know isn't looked up again on every listing.
     private readonly TtlCache<TmdbInfo> _cache;
     private readonly TtlCache<string> _portuguese;
+    private readonly TtlCache<string> _taste;
 
     // Trending/popular move during the day; six hours keeps a row fresh without refetching on every listing.
     private readonly TtlCache<IReadOnlyList<TmdbEntry>> _lists;
@@ -166,6 +167,7 @@ public sealed class TmdbClient
         _recommendations = new TtlCache<IReadOnlyList<TmdbEntry>>(clock, TimeSpan.FromDays(3), capacity: 4_096);
         _tvdb = new TtlCache<int>(clock, TimeSpan.FromDays(30), capacity: 4_096);
         _portuguese = new TtlCache<string>(clock, TimeSpan.FromDays(7), capacity: 8_192);
+        _taste = new TtlCache<string>(clock, TimeSpan.FromDays(30), capacity: 8_192);
     }
 
     private readonly TtlCache<int> _tvdb;
@@ -421,6 +423,53 @@ public sealed class TmdbClient
         _portuguese.Set(path, title ?? string.Empty);
         return title;
     }
+
+    /// <summary>
+    /// A title's genres (TMDB's English names, split where TMDB joins two: "Action &amp; Adventure") and its countries of
+    /// origin -- what a person's imported history says about their taste (<see cref="Recent.RecentSyncTask"/>'s personal
+    /// row order). Empty on a TMDB failure. Cached 30 days.
+    /// </summary>
+    public async Task<(IReadOnlyList<string> Genres, IReadOnlyList<string> Countries)> TasteAsync(int id, bool isSeries, CancellationToken cancellationToken)
+    {
+        var path = (isSeries ? "tv/" : "movie/") + id.ToString(CultureInfo.InvariantCulture);
+        if (!_taste.TryGet(path, out var cached))
+        {
+            try
+            {
+                var query = new Dictionary<string, string>(StringComparer.Ordinal) { ["api_key"] = _apiKey, ["language"] = "en-US" };
+                var body = await _transport.GetAsync(path, query, cancellationToken).ConfigureAwait(false);
+                var node = body is null ? null : JsonNode.Parse(body);
+                var genres = (node?["genres"] as JsonArray ?? new JsonArray())
+                    .Select(g => PortalJson.NonBlank(g?["name"]))
+                    .OfType<string>()
+                    .SelectMany(TasteGenres);
+                var countries = (node?["origin_country"] as JsonArray ?? new JsonArray())
+                    .Select(c => c?.GetValueKind() == System.Text.Json.JsonValueKind.String ? c.GetValue<string>() : null)
+                    .OfType<string>();
+                cached = string.Join('|', genres) + ";" + string.Join('|', countries);
+                _taste.Set(path, cached);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                return (Array.Empty<string>(), Array.Empty<string>());
+            }
+        }
+
+        var parts = cached.Split(';');
+        return (Split(parts[0]), parts.Length > 1 ? Split(parts[1]) : Array.Empty<string>());
+
+        static string[] Split(string list) => list.Split('|', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>TMDB's TV genres join two ("Sci-Fi &amp; Fantasy"); the portal's tags, which the libraries carry, name one.</summary>
+    internal static IEnumerable<string> TasteGenres(string tmdbGenre) => tmdbGenre switch
+    {
+        "Science Fiction" => new[] { "Sci-Fi" },
+        "Action & Adventure" => new[] { "Action", "Adventure" },
+        "Sci-Fi & Fantasy" => new[] { "Sci-Fi", "Fantasy" },
+        "War & Politics" => new[] { "War" },
+        _ => new[] { tmdbGenre },
+    };
 
     /// <summary>
     /// <see cref="PortugueseTitleAsync"/>, with a TMDB failure taken as "no Portuguese title": the name is only a tie-break,

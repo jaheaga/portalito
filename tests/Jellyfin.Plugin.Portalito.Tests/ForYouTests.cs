@@ -23,10 +23,10 @@ public class ForYouTests
     // ---- seeds and scoring ----
 
     [Fact]
-    public void Weight_halves_every_thirty_days_and_rewards_favorites_and_finished_titles()
+    public void Weight_halves_every_ninety_days_and_rewards_favorites_and_finished_titles()
     {
         Assert.Equal(1.0, ForYou.Weight(Seed(1, daysAgo: 0), Now), 6);
-        Assert.Equal(0.5, ForYou.Weight(Seed(1, daysAgo: 30), Now), 6);
+        Assert.Equal(0.5, ForYou.Weight(Seed(1, daysAgo: 90), Now), 6);
         Assert.Equal(1.5, ForYou.Weight(Seed(1, daysAgo: 0, favorite: true), Now), 6);
         Assert.Equal(1.2, ForYou.Weight(Seed(1, daysAgo: 0, finished: true), Now), 6);
     }
@@ -45,7 +45,7 @@ public class ForYouTests
     [Fact]
     public void Seeds_are_capped_heaviest_first()
     {
-        var picked = ForYou.PickSeeds(Enumerable.Range(1, 40).Select(i => Seed(i, daysAgo: i)), Now);
+        var picked = ForYou.PickSeeds(Enumerable.Range(1, ForYou.MaxSeeds + 15).Select(i => Seed(i, daysAgo: i)), Now);
 
         Assert.Equal(ForYou.MaxSeeds, picked.Count);
         Assert.Equal(1, picked[0].TmdbId);

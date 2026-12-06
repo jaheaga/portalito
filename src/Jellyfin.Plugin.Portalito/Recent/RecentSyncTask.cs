@@ -248,7 +248,7 @@ public sealed class RecentSyncTask : IScheduledTask
 
         if (placeAll)
         {
-            await PlaceLibrariesAsync(targets).ConfigureAwait(false);
+            await PlaceLibrariesAsync(targets, services.Tmdb).ConfigureAwait(false);
         }
 
         ScanAfterRenames();
@@ -287,11 +287,11 @@ public sealed class RecentSyncTask : IScheduledTask
     /// they first appear: after the server's own libraries, in <see cref="LibraryPresets.All"/>'s order, then the custom ones
     /// (owner decision 2026-12-01). A user who reorders them keeps their order.
     /// </summary>
-    private async Task PlaceLibrariesAsync(IReadOnlyList<Target> targets)
+    private async Task PlaceLibrariesAsync(IReadOnlyList<Target> targets, TmdbClient? tmdb)
     {
         if (Plugin.Instance?.Configuration is { ArrangeLibraries: true } config)
         {
-            await ArrangeLibrariesAsync(config).ConfigureAwait(false);
+            await ArrangeLibrariesAsync(config, tmdb).ConfigureAwait(false);
             return;
         }
 
@@ -328,7 +328,7 @@ public sealed class RecentSyncTask : IScheduledTask
     /// Puts every user's libraries in the plugin's order (<see cref="RecentLibraries.Arrange"/>, <c>ArrangeLibraries</c>):
     /// the same order the web client's home rows and the Wholphin home (<see cref="Web.WholphinHome"/>) follow.
     /// </summary>
-    internal async Task<int> ArrangeLibrariesAsync(PluginConfiguration config)
+    internal async Task<int> ArrangeLibrariesAsync(PluginConfiguration config, TmdbClient? tmdb = null)
     {
         var inSeason = RecentLibraries.InSeason(config.SeasonalLibraries, DateTime.Now);
         var found = RecentLibraries.Plan(config, _paths.DataPath, ForYouAudience.Users(_users, _library))
@@ -349,13 +349,13 @@ public sealed class RecentSyncTask : IScheduledTask
         // A person's genre and series rows follow their taste: each library's main genres, matched against what they watched.
         var profiles = config.PersonalRowOrder
             ? found.Where(f => f.Plan.Group is LibraryGroup.Genres or LibraryGroup.Series && !seasonal.Contains(f.Id!.Value))
-                .ToDictionary(f => f.Id!.Value, f => LibraryGenres(f.Id!.Value))
+                .ToDictionary(f => f.Id!.Value, f => WithCountry(LibraryGenres(f.Id!.Value), f.Plan.Row))
             : new Dictionary<Guid, IReadOnlyCollection<string>>();
         var arranged = 0;
         foreach (var user in FollowLibrary.AllUsers(_users))
         {
             var displayed = _views.GetUserViews(new MediaBrowser.Model.Library.UserViewQuery { User = user }).Select(v => v.Id).ToList();
-            var taste = profiles.Count > 1 ? WatchedGenres(user) : null;
+            var taste = profiles.Count > 1 ? await TasteAsync(user, tmdb).ConfigureAwait(false) : null;
             var affinity = taste is { Count: > 0 } ? profiles.ToDictionary(p => p.Key, p => RecentLibraries.Affinity(p.Value, taste)) : null;
             if (RecentLibraries.Arrange(displayed, user.GetPreferenceValues<Guid>(PreferenceKind.OrderedViews), ours, lead, seasonal, last, affinity) is { } order)
             {
@@ -383,8 +383,95 @@ public sealed class RecentSyncTask : IScheduledTask
             .Select(g => g.Key)
             .ToList();
 
+    /// <summary>
+    /// A library made from one country's titles (TMDB <c>country=KR</c>: "Series coreanas") also counts that country as one
+    /// of its traits, so someone who watches mostly Korean dramas finds it above "Romance", whose genres are the same.
+    /// </summary>
+    private static IReadOnlyCollection<string> WithCountry(IReadOnlyCollection<string> genres, Metadata.FeaturedRow? row)
+        => row?.Params.TryGetValue("country", out var country) == true && !string.IsNullOrWhiteSpace(country)
+            ? genres.Append(CountryTrait(country)).ToList()
+            : genres;
+
+    private static string CountryTrait(string country) => "country:" + country.Trim().ToUpperInvariant();
+
+    /// <summary>
+    /// A person's taste: the genres of what they watched here (<see cref="WatchedGenres"/>) plus, with TMDB, the genres
+    /// and countries of the history imported for them (<see cref="ForYou.ImportedPath"/>: another server, Netflix) and
+    /// the countries of what they watched here -- each title counted once.
+    /// </summary>
+    private async Task<Dictionary<string, int>> TasteAsync(User user, TmdbClient? tmdb)
+    {
+        var (taste, watched) = WatchedTaste(user);
+        if (tmdb is null)
+        {
+            return taste;
+        }
+
+        var titles = watched;
+        var imported = ForYou.ImportedPath(_paths.DataPath, user.Id);
+        if (File.Exists(imported))
+        {
+            try
+            {
+                titles = titles.Concat(ForYou.ParseImported(await File.ReadAllTextAsync(imported).ConfigureAwait(false))
+                    .Where(s => s.TmdbId is not null)
+                    .OrderByDescending(s => s.LastPlayed ?? DateTime.MinValue)
+                    .Take(ImportedTasteTitles)
+                    .Select(s => (s.TmdbId!.Value, s.IsSeries, true)))
+                    .ToList();
+            }
+            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException)
+            {
+                _logger.LogWarning(ex, "Novedades: the imported history of {User} couldn't be read for their row order", user.Username);
+            }
+        }
+
+        foreach (var (id, isSeries, withGenres) in titles.DistinctBy(t => (t.Item1, t.Item2)))
+        {
+            var (genres, countries) = await tmdb.TasteAsync(id, isSeries, CancellationToken.None).ConfigureAwait(false);
+            var traits = countries.Select(CountryTrait);
+            if (withGenres)
+            {
+                traits = traits.Concat(genres.Select(GenreLabels.ToSpanish));
+            }
+
+            foreach (var trait in traits.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                taste[trait] = taste.GetValueOrDefault(trait) + 1;
+            }
+        }
+
+        return taste;
+    }
+
+    /// <summary>How many imported titles, newest first, count towards a person's row order.</summary>
+    private const int ImportedTasteTitles = 100;
+
+    /// <summary>
+    /// <see cref="WatchedGenres"/>, plus the TMDB ids of those titles (their genres already counted), for their countries.
+    /// </summary>
+    private (Dictionary<string, int> Taste, List<(int, bool, bool)> Titles) WatchedTaste(User user)
+    {
+        var titles = WatchedTitles(user);
+        var ids = titles
+            .Select(i => (Id: i.GetProviderId(MediaBrowser.Model.Entities.MetadataProvider.Tmdb), Series: i is MediaBrowser.Controller.Entities.TV.Series))
+            .Where(t => int.TryParse(t.Id, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+            .Select(t => (int.Parse(t.Id!, CultureInfo.InvariantCulture), t.Series, false))
+            .ToList();
+        return (CountGenres(titles), ids);
+    }
+
     /// <summary>How many of the titles a person watched lately carry each genre (a series counted once, by its own genres).</summary>
-    private Dictionary<string, int> WatchedGenres(User user)
+    private Dictionary<string, int> WatchedGenres(User user) => CountGenres(WatchedTitles(user));
+
+    private static Dictionary<string, int> CountGenres(IEnumerable<BaseItem> titles)
+        => titles
+            .SelectMany(i => i.Genres.Select(GenreLabels.ToSpanish).Distinct(StringComparer.OrdinalIgnoreCase))
+            .GroupBy(g => g, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The titles a person watched lately: movies, and the series of the episodes, each once.</summary>
+    private List<BaseItem> WatchedTitles(User user)
     {
         var played = _library.GetItemList(new InternalItemsQuery(user)
         {
@@ -397,9 +484,7 @@ public sealed class RecentSyncTask : IScheduledTask
             .Select(i => i is MediaBrowser.Controller.Entities.TV.Episode e ? (BaseItem?)e.Series : i)
             .OfType<BaseItem>()
             .DistinctBy(i => i.Id)
-            .SelectMany(i => i.Genres.Select(GenreLabels.ToSpanish).Distinct(StringComparer.OrdinalIgnoreCase))
-            .GroupBy(g => g, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+            .ToList();
     }
 
     /// <summary>Whether the library <paramref name="key"/> is still switched on (and buildable) in the latest saved settings.</summary>

@@ -33,11 +33,14 @@ public static class ForYou
     /// <summary>Recommendations need at least this many seeds; with fewer the library is trending titles only.</summary>
     public const int MinSeeds = 3;
 
-    /// <summary>How many of the user's titles the recommendations are drawn from (each costs one TMDB call, cached for days).</summary>
-    public const int MaxSeeds = 25;
+    /// <summary>
+    /// How many of the user's titles the recommendations are drawn from (each costs one TMDB call, cached for days). Enough
+    /// for a whole imported history (a year of Netflix: about 85 titles), so older tastes still count, if less.
+    /// </summary>
+    public const int MaxSeeds = 100;
 
-    /// <summary>How long a play keeps half its weight.</summary>
-    public static readonly TimeSpan HalfLife = TimeSpan.FromDays(30);
+    /// <summary>How long a play keeps half its weight: a title from a season ago still counts half, from a year ago a little.</summary>
+    public static readonly TimeSpan HalfLife = TimeSpan.FromDays(90);
 
     /// <summary>Each kind (movies, series) gets at least this share of the list when there are candidates of it.</summary>
     public const double MinShare = 0.25;
