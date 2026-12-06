@@ -408,8 +408,14 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
 - **Matches**: a TMDB title's portal match is cached a week, a miss a day (`DiscoveryBrowser`), so a daily run doesn't
   search the portal again for titles it already placed.
 - **When**: `RecentSyncTask` ("Sincronizar Portalito · Novedades") daily at 4:00 (not at startup: a full run is thousands
-  of portal calls), one library after the other (one failing doesn't stop the rest); every show's episodes are
-  refetched on each daily run, each show once even when several libraries hold it. Saving the settings queues it when a
+  of portal calls), one library after the other (one failing doesn't stop the rest). A show's episodes are fetched
+  again only when there may be something new (`ShowMirror.IsDue`): never written, written under another files stamp,
+  or older than 20 h **unless** the portal listing's fingerprint of the season that brought it (`ShowMirror.Signal`:
+  `updateCount` episodes uploaded, `volumnCount` planned, `updateTime` — on every listing and search item, measured
+  2026-12-06) is the one it was fetched with, trusted for 7 days (a weekly safety refetch). The shows due are fetched
+  three at a time (`PrefetchAsync`), each once even when several libraries hold it, then written in order. Measured on
+  the test server: a night with everything due 11 min (it was 17–37 min on the family server, one show at a time); a
+  night with nothing new 1 min 20 s, 10 of 1,050 shows fetched. Saving the settings queues it when a
   library was switched on; the config page's **Sync libraries now** runs it by hand (`POST Portalito/Admin/SyncLibraries`).
   `GET Portalito/Admin/Status` gives the page each library's state and title count, the sync's state and the last test.
 
@@ -476,7 +482,7 @@ TMDB never decides what plays: everything played is the portal's.
 |---|---|---|
 | Channel listings | Jellyfin's channel cache, a file per folder keyed by `DataVersion` + the channel's cache key (`IHasCacheKey` → changes on every config change and restart) | 3 h, or until the date, `DataVersion` or the configuration changes |
 | Catalog parent ids, genre/year vocabulary, collage posters, top-rated rankings | `CatalogBrowser` | 24 h |
-| TMDB enrichment matches | `TmdbClient` | 7 days |
+| TMDB enrichment matches, artwork, finished seasons, Portuguese titles | `TmdbClient`, saved after each sync to `<data>/portalito/tmdb-cache.json` and loaded at start (`SaveCache`/`LoadCache`) | 7–14 days |
 | TMDB lists (Destacado) | `TmdbClient` | 6 h |
 | Reconciled Destacado rows / per-title portal matches | `DiscoveryBrowser` | 6 h / 1 day |
 | Title runtimes | `RuntimeStore` (`<data>/portalito/runtimes.json`) | permanent |

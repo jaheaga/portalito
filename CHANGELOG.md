@@ -2,7 +2,7 @@
 
 ## 1.2.4.0 — 2026-12-06
 
-Steadier playback and resume, and less work for the server.
+Steadier playback and resume, a nightly sync that fetches only what changed, and less work for the server.
 
 ### Fixed
 
@@ -24,6 +24,13 @@ Steadier playback and resume, and less work for the server.
 
 - **"Para ti" refreshes only for the person who watched or marked something**, instead of everyone's (21 libraries on
   a family server) each time.
+- **The nightly sync fetches only the series with something new.** Every listing of the portal says, per season, how
+  many episodes are up and when it last changed; a series whose season says the same as when it was last fetched isn't
+  asked for again (a weekly refetch catches anything else). The ones that are fetched go three at a time. Measured on
+  the test server: 1 min 20 s on a night with nothing new (10 of 1,050 series fetched), 11 min when everything is due
+  — it took 17–37 min one series at a time.
+- **TMDB's answers survive a restart** (`portalito/tmdb-cache.json` in the data folder, about 5 MB), so a restart
+  doesn't start thousands of lookups over.
 - Lighter recurring work: the Wholphin home is built from cached library kinds (about 10× faster after the first
   request), "Siguiendo" reads only recent plays, the "Porque viste" index reads only Portalito's libraries, TMDB answers
   are kept for a whole nightly sync, and the new-movie rows rate candidates without fetching artwork for all of them.
