@@ -126,6 +126,30 @@
     // ---- "Porque viste X" rows, after the new titles' rows ----
     var because = { at: 0, rows: null, loading: false };
     var NEW_ROWS = ['Series nuevas', 'Películas nuevas', 'Anime nuevo'];
+    var RETRY_MS = 600000;
+    // The "Destacados" titles last asked for: an empty or failed answer isn't asked again before RETRY_MS.
+    var featured = { at: 0, empty: false };
+    var shownFor = null;
+
+    // Everything shown or kept is one person's: when someone else signs in, it's all dropped.
+    function forUser(api) {
+        var id = api.getCurrentUserId();
+        if (id === shownFor) { return; }
+        shownFor = id;
+        because = { at: 0, rows: null, loading: false };
+        featured = { at: 0, empty: false };
+        Array.prototype.forEach.call(document.querySelectorAll('.' + CLASS + ',.ptlBecause'), function (node) { node.parentNode.removeChild(node); });
+    }
+
+    // Whether a home section is one of the new titles' rows: by its library's id in its title link, else by its title.
+    function isNewRow(section) {
+        var ids = (window.ptlHome || {}).newIds || [];
+        var link = section.querySelector('.sectionTitleContainer a[href]');
+        var href = link ? link.getAttribute('href').replace(/-/g, '') : '';
+        if (ids.some(function (id) { return href.indexOf(id) >= 0; })) { return true; }
+        var title = section.querySelector('.sectionTitle');
+        return !!title && NEW_ROWS.indexOf(title.textContent.trim()) >= 0;
+    }
 
     function image(api, item) {
         if (item.ImageTags && item.ImageTags.Thumb) { return api.getImageUrl(item.Id, { type: 'Thumb', maxWidth: 640, tag: item.ImageTags.Thumb }); }
@@ -166,13 +190,17 @@
 
     function ensureBecause(api, sections) {
         if (sections.querySelector('.ptlBecause')) { return; }
-        if (!because.rows || Date.now() - because.at > 600000) {
+        if (!because.rows || Date.now() - because.at > RETRY_MS) {
             if (!because.loading) {
                 because.loading = true;
-                api.getJSON(api.getUrl('Portalito/BecauseYouWatched/Rows', { userId: api.getCurrentUserId() })).then(function (rows) {
+                var asked = api.getCurrentUserId();
+                api.getJSON(api.getUrl('Portalito/BecauseYouWatched/Rows', { userId: asked })).then(function (rows) {
+                    if (asked !== shownFor) { return; }
                     because = { at: Date.now(), rows: rows || [], loading: false };
                     schedule();
-                }, function () { because = { at: Date.now(), rows: [], loading: false }; });
+                }, function () {
+                    if (asked === shownFor) { because = { at: Date.now(), rows: [], loading: false }; }
+                });
             }
             return;
         }
@@ -182,37 +210,49 @@
         if (!rows.length || all.length < 3) { return; }
         var anchor = null;
         Array.prototype.forEach.call(all, function (section) {
-            var title = section.querySelector('.sectionTitle');
-            if (title && NEW_ROWS.indexOf(title.textContent.trim()) >= 0) { anchor = section; }
+            if (isNewRow(section)) { anchor = section; }
         });
         anchor = anchor || all[1];
+        var start = Array.prototype.indexOf.call(all, anchor);
+        var last = {};
         rows.forEach(function (row, index) {
+            var at = Math.min(start + (index * 6), all.length - 1);
+            // Rows that land after the same section follow one another, in their order.
+            var after = last[at] || all[at];
             var node = becauseRow(api, row);
-            var after = index === 0 ? anchor : all[Math.min(Array.prototype.indexOf.call(all, anchor) + (index * 6), all.length - 1)];
             after.parentNode.insertBefore(node, after.nextSibling);
+            last[at] = node;
         });
     }
 
     function ensure() {
         pending = false;
         var sections = document.querySelector('.homePage:not(.hide) .homeSectionsContainer');
-        if (sections && client() && (window.ptlHome || {}).because !== false) {
+        var api = client();
+        if (!sections || !api) { return; }
+        forUser(api);
+        if ((window.ptlHome || {}).because !== false) {
             style();
-            ensureBecause(client(), sections);
+            ensureBecause(api, sections);
         }
 
-        if (!sections || loading || (window.ptlHome || {}).featured === false || sections.parentNode.querySelector('.' + CLASS)) { return; }
-        var api = client();
-        if (!api) { return; }
+        if (loading || (window.ptlHome || {}).featured === false || sections.parentNode.querySelector('.' + CLASS)) { return; }
+        if (featured.empty && Date.now() - featured.at < RETRY_MS) { return; }
 
         loading = true;
-        api.getJSON(api.getUrl('Portalito/ForYou', { limit: COUNT, userId: api.getCurrentUserId() })).then(function (result) {
+        var asked = api.getCurrentUserId();
+        api.getJSON(api.getUrl('Portalito/ForYou', { limit: COUNT, userId: asked })).then(function (result) {
             loading = false;
             var items = ((result && result.Items) || []).filter(function (i) { return i.BackdropImageTags && i.BackdropImageTags.length; });
+            if (asked !== shownFor) { return; }
+            featured = { at: Date.now(), empty: !items.length };
             if (!items.length || !document.body.contains(sections) || sections.parentNode.querySelector('.' + CLASS)) { return; }
             style();
             sections.parentNode.insertBefore(build(api, items), sections);
-        }, function () { loading = false; });
+        }, function () {
+            loading = false;
+            featured = { at: Date.now(), empty: true };
+        });
     }
 
     function schedule() {

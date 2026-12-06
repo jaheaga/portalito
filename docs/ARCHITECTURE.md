@@ -371,12 +371,16 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   `CollageRenderer.RenderWithLogo`; `.portalito-logo-card` holds the size written.
 - **Porque viste X** (`BecauseYouWatched`, singleton): an index of the plugin's libraries' titles by TMDB id (movies by
   provider id, series by `portalito_tmdb` in `tvshow.nfo`), rebuilt every 30 min; per person, the latest titles watched
-  (played, in progress, then imported) are tried in turn, each one's TMDB recommendations kept when 5+ are in the index
-  and unwatched. Kept 30 min per person.
+  (played, in progress, then imported) are tried in turn, each one's TMDB recommendations kept when 5+ are in the index,
+  unwatched and visible to the person (`IsVisibleStandalone`: a query by ids skips the library check). Kept 30 min per
+  person; one build per person at a time; a TMDB failure costs only that title's row, a whole failure is retried after
+  5 min. Wholphin's rows read the kept rows (`Kept`), never a rebuild, so a row's titles match the title it was given.
 - **Web home script** (`Web/banner.js`, served by `PortalitoWebController`, added to `/web/index.html` by
   `HomeTitlesMiddleware.WithBanner` with `window.ptlHome` flags): "Destacados" banner above the home sections
-  (`Portalito/ForYou?limit=6`) and "Porque viste X" rows after the new titles' rows. It watches the DOM, so it survives
-  the web client's page changes; a failure leaves the home as it was.
+  (`Portalito/ForYou?limit=6`) and "Porque viste X" rows after the new titles' rows (found by library id,
+  `ptlHome.newIds`). It watches the DOM, so it survives the web client's page changes; a failure leaves the home as it
+  was. What it shows and keeps is per signed-in user (dropped when another signs in); an empty or failed answer isn't
+  asked again for 10 min. The page is always rewritten and sent `no-cache`, even with both off.
 - **Users** (`Users/UserSetup`, an `IHostedService`; `NewUserConsumer` for Jellyfin's `UserCreatedEventArgs`): each
   step once per user, remembered in `portalito/users.json` so later admin changes stay.
   - **New user** (`NewUserSetup`): 20 s after creation (the dashboard saves its access choices right after creating),

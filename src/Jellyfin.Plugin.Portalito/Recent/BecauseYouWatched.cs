@@ -37,6 +37,9 @@ public sealed class BecauseYouWatched
 
     private static readonly TimeSpan KeptFor = TimeSpan.FromMinutes(30);
 
+    /// <summary>How soon a build that failed as a whole is tried again.</summary>
+    private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(5);
+
     /// <summary>How many of the latest titles watched are tried as a row's reason.</summary>
     private const int Candidates = 8;
 
@@ -46,6 +49,7 @@ public sealed class BecauseYouWatched
     private readonly IPortalitoServicesProvider _services;
     private readonly ILogger<BecauseYouWatched> _logger;
     private readonly ConcurrentDictionary<Guid, (DateTime At, IReadOnlyList<BecauseRow> Rows)> _byUser = new();
+    private readonly ConcurrentDictionary<Guid, Lazy<Task<IReadOnlyList<BecauseRow>>>> _building = new();
     private volatile Index? _index;
 
     public BecauseYouWatched(ILibraryManager library, IUserDataManager userData, IApplicationPaths paths, IPortalitoServicesProvider services, ILogger<BecauseYouWatched> logger)
@@ -68,38 +72,56 @@ public sealed class BecauseYouWatched
     {
         if (!_byUser.TryGetValue(user.Id, out var kept) || DateTime.UtcNow - kept.At >= KeptFor)
         {
-            _ = Task.Run(() => RowsAsync(user, CancellationToken.None));
+            _ = RowsAsync(user, CancellationToken.None);
         }
 
         return kept.Rows ?? Array.Empty<BecauseRow>();
     }
 
+    /// <summary>The person's rows as last worked out, however old, without working them out again (none if never).</summary>
+    public IReadOnlyList<BecauseRow> Kept(User user)
+        => _byUser.TryGetValue(user.Id, out var kept) ? kept.Rows : Array.Empty<BecauseRow>();
+
     /// <summary>A watched title's name for a row's title: without a trailing year ("Scrubs (2026)" is "Scrubs").</summary>
     public static string CleanTitle(string name)
         => System.Text.RegularExpressions.Regex.Replace(name, @"\s*\(\d{4}\)\s*$", string.Empty);
 
-    /// <summary>The person's rows (fewer when too little matches; none without a TMDB key or history).</summary>
-    public async Task<IReadOnlyList<BecauseRow>> RowsAsync(User user, CancellationToken cancellationToken)
+    /// <summary>
+    /// The person's rows (fewer when too little matches; none without a TMDB key or history). Only one build runs per
+    /// person at a time: a caller arriving meanwhile waits for that one. A build that fails as a whole keeps the last
+    /// rows and isn't tried again for <see cref="RetryAfter"/>.
+    /// </summary>
+    public Task<IReadOnlyList<BecauseRow>> RowsAsync(User user, CancellationToken cancellationToken)
     {
         if (_byUser.TryGetValue(user.Id, out var kept) && DateTime.UtcNow - kept.At < KeptFor)
         {
-            return kept.Rows;
+            return Task.FromResult(kept.Rows);
         }
 
-        IReadOnlyList<BecauseRow> rows = Array.Empty<BecauseRow>();
+        var build = _building.GetOrAdd(user.Id, _ => new Lazy<Task<IReadOnlyList<BecauseRow>>>(() => Task.Run(() => BuildAndKeepAsync(user))));
+        return build.Value.WaitAsync(cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<BecauseRow>> BuildAndKeepAsync(User user)
+    {
+        _byUser.TryGetValue(user.Id, out var kept);
         try
         {
-            rows = await BuildAsync(user, cancellationToken).ConfigureAwait(false);
+            var rows = await BuildAsync(user, CancellationToken.None).ConfigureAwait(false);
+            _byUser[user.Id] = (DateTime.UtcNow, rows);
+            return rows;
         }
-        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or Portal.PortalException
-                                   || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or Portal.PortalException or IOException or OperationCanceledException)
         {
             _logger.LogDebug("No \"Porque viste\" rows for {User} right now ({Reason})", user.Username, ex.Message);
-            return kept.Rows ?? Array.Empty<BecauseRow>();
+            var rows = kept.Rows ?? Array.Empty<BecauseRow>();
+            _byUser[user.Id] = (DateTime.UtcNow - KeptFor + RetryAfter, rows);
+            return rows;
         }
-
-        _byUser[user.Id] = (DateTime.UtcNow, rows);
-        return rows;
+        finally
+        {
+            _building.TryRemove(user.Id, out _);
+        }
     }
 
     private async Task<IReadOnlyList<BecauseRow>> BuildAsync(User user, CancellationToken cancellationToken)
@@ -120,11 +142,32 @@ public sealed class BecauseYouWatched
             }
 
             var series = key.StartsWith("s:", StringComparison.Ordinal);
-            var recommended = await tmdb.RelatedAsync(int.Parse(key[2..], CultureInfo.InvariantCulture), series, cancellationToken).ConfigureAwait(false);
-            var items = recommended
+            if (!int.TryParse(key.AsSpan(2), NumberStyles.Integer, CultureInfo.InvariantCulture, out var tmdbId))
+            {
+                continue;
+            }
+
+            // One title's lookup failing (a TMDB 429/5xx) costs only its own row; the others still fill.
+            IReadOnlyList<Metadata.TmdbEntry> recommended;
+            try
+            {
+                recommended = await tmdb.RelatedAsync(tmdbId, series, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or Portal.PortalException
+                                       || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                _logger.LogDebug("No recommendations for {Title} right now ({Reason})", title, ex.Message);
+                continue;
+            }
+
+            var found = recommended
                 .Select(r => index.ByTmdb.GetValueOrDefault((r.IsSeries ? "s:" : "m:") + r.Id))
-                .Where(id => id != Guid.Empty && !used.Contains(id) && !Watched(user, id))
+                .Where(id => id != Guid.Empty && !used.Contains(id))
                 .Distinct()
+                .ToList();
+            var visible = Visible(user, found);
+            var items = found
+                .Where(id => visible.Contains(id) && !Watched(user, id))
                 .Take(MaxItems)
                 .ToList();
             if (items.Count >= MinItems)
@@ -182,8 +225,16 @@ public sealed class BecauseYouWatched
 
             if (key is null)
             {
-                var found = await tmdb.LookupAsync(new Metadata.TitleQuery(title.Name, title.OriginalTitle, title.ProductionYear, series, title.GetProviderId(MetadataProvider.Imdb)), cancellationToken).ConfigureAwait(false);
-                key = found?.Id is { } lookedUp ? (series ? "s:" : "m:") + lookedUp.ToString(CultureInfo.InvariantCulture) : null;
+                try
+                {
+                    var found = await tmdb.LookupAsync(new Metadata.TitleQuery(title.Name, title.OriginalTitle, title.ProductionYear, series, title.GetProviderId(MetadataProvider.Imdb)), cancellationToken).ConfigureAwait(false);
+                    key = found?.Id is { } lookedUp ? (series ? "s:" : "m:") + lookedUp.ToString(CultureInfo.InvariantCulture) : null;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException
+                                           || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    _logger.LogDebug("Couldn't look up {Title} on TMDB right now ({Reason})", title.Name, ex.Message);
+                }
             }
 
             if (key is not null && seen.Add(key))
@@ -215,6 +266,18 @@ public sealed class BecauseYouWatched
 
         return keys;
     }
+
+    /// <summary>
+    /// Which of the titles the person may open: their libraries, blocked tags, parental limit (a query by ids skips the
+    /// library check, so <c>IsVisibleStandalone</c>, which walks up to the title's library, does it).
+    /// </summary>
+    private HashSet<Guid> Visible(User user, IReadOnlyList<Guid> ids)
+        => ids.Count == 0
+            ? new HashSet<Guid>()
+            : _library.GetItemList(new InternalItemsQuery(user) { ItemIds = ids.ToArray(), Recursive = true })
+                .Where(i => i.IsVisibleStandalone(user))
+                .Select(i => i.Id)
+                .ToHashSet();
 
     private bool Watched(User user, Guid id)
         => _library.GetItemById(id) is { } item && (item is Series series

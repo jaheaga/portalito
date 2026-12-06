@@ -32,15 +32,17 @@ public sealed partial class HomeTitlesMiddleware
     /// works: the "Destacados" banner and the "Porque viste X" rows, each when switched on) loaded before
     /// <c>&lt;/body&gt;</c>; unchanged when it has no body or already loads it.
     /// </summary>
-    public static string WithBanner(string html, bool featured = true, bool because = true)
+    public static string WithBanner(string html, bool featured = true, bool because = true, IEnumerable<Guid>? newLibraries = null)
     {
         var end = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
-        if (end < 0 || html.Contains("Portalito/Web/banner.js", StringComparison.Ordinal))
+        if ((!featured && !because) || end < 0 || html.Contains("Portalito/Web/banner.js", StringComparison.Ordinal))
         {
             return html;
         }
 
-        var flags = "<script>window.ptlHome={featured:" + (featured ? "true" : "false") + ",because:" + (because ? "true" : "false") + "};</script>";
+        // The new titles' libraries by id: the "Porque viste X" rows go after their home rows, whatever those are titled.
+        var ids = string.Join(',', (newLibraries ?? Enumerable.Empty<Guid>()).Select(id => "\"" + id.ToString("N", System.Globalization.CultureInfo.InvariantCulture) + "\""));
+        var flags = "<script>window.ptlHome={featured:" + (featured ? "true" : "false") + ",because:" + (because ? "true" : "false") + ",newIds:[" + ids + "]};</script>";
         return html.Insert(end, flags + "<script src=\"../Portalito/Web/banner.js\" defer></script>");
     }
 
@@ -118,6 +120,26 @@ public sealed partial class HomeTitlesMiddleware
 
     private static IReadOnlyList<Guid> ForYouLibraries(ILibraryManager library) => ForYouFolders(library).Keys.ToList();
 
+    private static (DateTime At, IReadOnlyList<Guid> Ids) _new = (DateTime.MinValue, Array.Empty<Guid>());
+
+    /// <summary>The new titles' libraries ("Series nuevas", ...): those holding a Novedades marker.</summary>
+    private static IReadOnlyList<Guid> NewLibraries(ILibraryManager library)
+    {
+        var cached = _new;
+        if (DateTime.UtcNow - cached.At < TimeSpan.FromMinutes(1))
+        {
+            return cached.Ids;
+        }
+
+        var ids = library.GetVirtualFolders()
+            .Where(f => f.Locations.Any(l => Directory.Exists(l) && Directory.EnumerateFiles(l, "portalito-novedades-*.txt").Any()))
+            .Select(f => Guid.TryParse(f.ItemId, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .ToList();
+        _new = (DateTime.UtcNow, ids);
+        return ids;
+    }
+
     /// <summary>Whether <paramref name="path"/> lists a user's libraries (<c>/UserViews</c>, or the older <c>/Users/{id}/Views</c>).</summary>
     public static bool IsUserViews(string? path)
         => path is not null && (path.EndsWith("/UserViews", StringComparison.OrdinalIgnoreCase)
@@ -168,10 +190,17 @@ public sealed partial class HomeTitlesMiddleware
             }
         }
 
-        if (HttpMethods.IsGet(context.Request.Method) && IsWebIndex(context.Request.Path.Value)
-            && Plugin.Instance?.Configuration is { LibrariesEnabled: true } home && (home.FeaturedRow || home.BecauseYouWatchedRows))
+        // Always through here, even with both switched off: the page is then sent unchanged but fresh, never a 304 that
+        // would let a browser keep an earlier copy that still loads the script.
+        if (HttpMethods.IsGet(context.Request.Method) && IsWebIndex(context.Request.Path.Value) && Plugin.Instance?.Configuration is { } home)
         {
-            await RewriteBodyAsync(context, html => WithBanner(html, home.FeaturedRow, home.BecauseYouWatchedRows)).ConfigureAwait(false);
+            var on = home.LibrariesEnabled;
+            context.Response.OnStarting(() =>
+            {
+                context.Response.Headers.CacheControl = "no-cache";
+                return Task.CompletedTask;
+            });
+            await RewriteBodyAsync(context, html => WithBanner(html, on && home.FeaturedRow, on && home.BecauseYouWatchedRows, NewLibraries(library))).ConfigureAwait(false);
             return;
         }
 
@@ -343,6 +372,7 @@ public sealed partial class HomeTitlesMiddleware
         {
             bytes = Encoding.UTF8.GetBytes(await rewrite(Encoding.UTF8.GetString(bytes)).ConfigureAwait(false));
             context.Response.Headers.ETag = default;
+            context.Response.Headers.LastModified = default;
         }
 
         context.Response.ContentLength = bytes.Length;

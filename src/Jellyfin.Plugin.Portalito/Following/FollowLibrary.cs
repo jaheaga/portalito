@@ -400,9 +400,15 @@ public sealed class FollowLibrary
     /// </summary>
     private async Task AfterRenameAsync()
     {
+        Interlocked.Exchange(ref _renamed, 1);
         CollectionFolder.OnCollectionFolderChange();
         await _library.ValidateTopLibraryFolders(CancellationToken.None).ConfigureAwait(false);
     }
+
+    private static int _renamed;
+
+    /// <summary>Whether a library was renamed since this was last asked (and forgets it): a library scan should follow.</summary>
+    public static bool TakeRenamed() => Interlocked.Exchange(ref _renamed, 0) == 1;
 
     private VirtualFolderInfo? FindByPath(string root)
         => _library.GetVirtualFolders().FirstOrDefault(f => f.Locations.Any(l => string.Equals(

@@ -96,17 +96,19 @@ public class PortalitoForYouController : ControllerBase
 
     /// <summary>
     /// One of the caller's "Porque viste X" rows (<see cref="BecauseYouWatched"/>), by place: what a Wholphin row reads
-    /// (its title comes with the home, <see cref="Web.WholphinHome"/>). Empty when there's no such row.
+    /// (its title comes with the home, <see cref="Web.WholphinHome"/>). Read from the same kept rows the home was built
+    /// from (<see cref="BecauseYouWatched.RowsIfReady"/>), never rebuilt here, so a row's titles always match its title.
+    /// Empty when there's no such row.
     /// </summary>
     [HttpGet("~/Portalito/BecauseYouWatched")]
-    public async Task<ActionResult<QueryResult<BaseItemDto>>> Because([FromQuery] int slot, CancellationToken cancellationToken)
+    public ActionResult<QueryResult<BaseItemDto>> Because([FromQuery] int slot)
     {
         if (Caller() is not { } user)
         {
             return StatusCode(StatusCodes.Status401Unauthorized);
         }
 
-        var rows = Plugin.Instance?.Configuration.BecauseYouWatchedRows == true ? await _because.RowsAsync(user, cancellationToken).ConfigureAwait(false) : Array.Empty<BecauseRow>();
+        var rows = Plugin.Instance?.Configuration.BecauseYouWatchedRows == true ? _because.Kept(user) : Array.Empty<BecauseRow>();
         var dtos = slot >= 0 && slot < rows.Count ? Dtos(rows[slot].Items, user) : new List<BaseItemDto>();
         return new QueryResult<BaseItemDto>(0, dtos.Count, dtos);
     }
@@ -129,7 +131,18 @@ public class PortalitoForYouController : ControllerBase
 
     private List<BaseItemDto> Dtos(IEnumerable<Guid> ids, Jellyfin.Database.Implementations.Entities.User user)
     {
-        var items = ids.Select(id => _library.GetItemById(id)).OfType<BaseItem>().ToList();
+        // Only what this person may open: their libraries, blocked tags and parental limit. A query by ids skips the library
+        // check, so each title is checked on its own too (IsVisibleStandalone walks up to its library).
+        var wanted = ids.ToList();
+        if (wanted.Count == 0)
+        {
+            return new List<BaseItemDto>();
+        }
+
+        var allowed = _library.GetItemList(new InternalItemsQuery(user) { ItemIds = wanted.ToArray(), Recursive = true })
+            .Where(i => i.IsVisibleStandalone(user))
+            .ToDictionary(i => i.Id);
+        var items = wanted.Select(id => allowed.GetValueOrDefault(id)).OfType<BaseItem>().ToList();
         var options = new DtoOptions
         {
             Fields = new[] { ItemFields.PrimaryImageAspectRatio, ItemFields.Overview, ItemFields.Genres },

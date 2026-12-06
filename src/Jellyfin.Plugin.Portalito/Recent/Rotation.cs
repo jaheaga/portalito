@@ -110,7 +110,8 @@ public static class Rotation
     private static ulong Draw(string library, DateTime day, string id)
         => BitConverter.ToUInt64(SHA256.HashData(Encoding.UTF8.GetBytes(library + "|" + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "|" + id)), 0);
 
-    private static DateTime? Natural(string dir)
+    /// <summary>A title's own date while it's re-dated by the rotation (<see cref="NaturalMark"/>), if it has one.</summary>
+    public static DateTime? Natural(string dir)
         => File.Exists(Path.Combine(dir, NaturalMark))
            && DateTime.TryParseExact(File.ReadAllText(Path.Combine(dir, NaturalMark)).Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
             ? day

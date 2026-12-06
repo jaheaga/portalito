@@ -64,10 +64,17 @@ public static class WholphinHome
             }
         }
 
-        var becauseAfter = new Dictionary<int, int>();
-        for (var slot = 0; slot < because.Count; slot++)
+        // Several rows can land after the same library (near the end of the list): all are kept, in their order.
+        var becauseAfter = new Dictionary<int, List<int>>();
+        for (var slot = 0; slot < because.Count && libraries.Count > 0; slot++)
         {
-            becauseAfter[Math.Min(lastNew + (slot * 6), libraries.Count - 1)] = slot;
+            var at = Math.Min(Math.Max(lastNew, 0) + (slot * 6), libraries.Count - 1);
+            if (!becauseAfter.TryGetValue(at, out var slots))
+            {
+                becauseAfter[at] = slots = new List<int>();
+            }
+
+            slots.Add(slot);
         }
 
         var rows = new JsonArray();
@@ -109,7 +116,7 @@ public static class WholphinHome
                     break;
             }
 
-            if (becauseAfter.TryGetValue(at, out var slot))
+            foreach (var slot in becauseAfter.GetValueOrDefault(at) ?? new List<int>())
             {
                 var row = Row("CustomEndpoint", Options(172, "WIDE", "THUMB"));
                 row["title"] = because[slot];

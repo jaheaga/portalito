@@ -229,6 +229,32 @@ public class HomeLayoutTests
     }
 
     [Fact]
+    public void Because_rows_are_all_kept_when_they_land_after_the_same_library()
+    {
+        string[] Titles(IReadOnlyList<HomeLibrary> libraries)
+            => JsonNode.Parse(WholphinHome.Build(libraries, because: new[] { "Porque viste A", "Porque viste B" }))!["rows"]!.AsArray()
+                .Select(r => r!["title"]?.GetValue<string>()).OfType<string>().Where(t => t.StartsWith("Porque", StringComparison.Ordinal)).ToArray();
+
+        // The new titles' row is the last library: both rows go after it, in their order.
+        var lastNew = new[] { new HomeLibrary(Guid.NewGuid(), HomeRowKind.Library), new HomeLibrary(Guid.NewGuid(), HomeRowKind.Library, IsNew: true) };
+        Assert.Equal(new[] { "Porque viste A", "Porque viste B" }, Titles(lastNew));
+
+        // No new titles, "Para ti" or Top: still both.
+        var plain = new[] { new HomeLibrary(Guid.NewGuid(), HomeRowKind.Library), new HomeLibrary(Guid.NewGuid(), HomeRowKind.Library) };
+        Assert.Equal(new[] { "Porque viste A", "Porque viste B" }, Titles(plain));
+    }
+
+    [Fact]
+    public void The_web_page_is_left_alone_with_both_off_and_names_the_new_rows()
+    {
+        var page = "<html><body></body></html>";
+        Assert.Equal(page, HomeTitlesMiddleware.WithBanner(page, featured: false, because: false));
+
+        var id = Guid.NewGuid();
+        Assert.Contains("newIds:[\"" + id.ToString("N") + "\"]", HomeTitlesMiddleware.WithBanner(page, newLibraries: new[] { id }), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_web_page_loads_the_banner_once()
     {
         var page = "<html><body><div id=app></div></body></html>";

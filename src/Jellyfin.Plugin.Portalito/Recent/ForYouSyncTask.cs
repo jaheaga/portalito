@@ -28,9 +28,10 @@ public sealed class ForYouSyncTask : IScheduledTask
         IPortalitoServicesProvider services,
         RuntimeStore runtimes,
         LibraryCleaner cleaner,
-        ILogger<RecentSyncTask> logger)
+        ILogger<RecentSyncTask> logger,
+        ITaskManager tasks)
     {
-        _sync = new RecentSyncTask(channels, library, users, views, userData, paths, fileSystem, services, runtimes, cleaner, logger);
+        _sync = new RecentSyncTask(channels, library, users, views, userData, paths, fileSystem, services, runtimes, cleaner, logger, tasks);
     }
 
     public string Name => "Actualizar Portalito · Para ti";

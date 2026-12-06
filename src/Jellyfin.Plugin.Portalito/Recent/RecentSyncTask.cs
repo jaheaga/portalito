@@ -52,6 +52,8 @@ public sealed class RecentSyncTask : IScheduledTask
     private readonly LibraryCleaner _cleaner;
     private readonly ILogger<RecentSyncTask> _logger;
 
+    private readonly ITaskManager _tasks;
+
     public RecentSyncTask(
         IChannelManager channels,
         ILibraryManager library,
@@ -63,8 +65,10 @@ public sealed class RecentSyncTask : IScheduledTask
         IPortalitoServicesProvider services,
         RuntimeStore runtimes,
         LibraryCleaner cleaner,
-        ILogger<RecentSyncTask> logger)
+        ILogger<RecentSyncTask> logger,
+        ITaskManager tasks)
     {
+        _tasks = tasks;
         _channels = channels;
         _library = library;
         _users = users;
@@ -233,7 +237,28 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         await PlaceLibrariesAsync(targets).ConfigureAwait(false);
+        ScanAfterRenames();
         progress.Report(100);
+    }
+
+    /// <summary>
+    /// After a library was renamed (<see cref="FollowLibrary.TakeRenamed"/>), Jellyfin's own library scan, as its own
+    /// "rename library" does: the library's entry under its old folder can stay in everyone's list next to the new name
+    /// otherwise (until a restart; measured on a busy server 2026-12-06), and the scan is what drops an entry whose folder
+    /// is gone. Not when a scan is already running (it does the same).
+    /// </summary>
+    private void ScanAfterRenames()
+    {
+        if (!FollowLibrary.TakeRenamed())
+        {
+            return;
+        }
+
+        if (_tasks.ScheduledTasks.FirstOrDefault(t => t.ScheduledTask.Key == "RefreshLibrary") is { } scan && scan.State == TaskState.Idle)
+        {
+            _logger.LogInformation("Libraries were renamed: queueing a library scan to drop their old entries");
+            _tasks.QueueScheduledTask(scan.ScheduledTask, new TaskOptions());
+        }
     }
 
     /// <summary>
@@ -1559,9 +1584,17 @@ public sealed class RecentSyncTask : IScheduledTask
         }
     }
 
-    /// <summary>The release day a show's files were dated with (its tvshow.nfo <c>dateadded</c>), if it has any.</summary>
+    /// <summary>
+    /// The release day a show's files were dated with (its tvshow.nfo <c>dateadded</c>), if it has any -- its own date
+    /// when the rotation has it at the front for the day (<see cref="Rotation.NaturalMark"/>), not the day it was put there.
+    /// </summary>
     private static DateTime? WrittenAdded(string showDir)
     {
+        if (Rotation.Natural(showDir) is { } natural)
+        {
+            return natural;
+        }
+
         try
         {
             var nfo = Path.Combine(showDir, "tvshow.nfo");

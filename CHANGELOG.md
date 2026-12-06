@@ -30,6 +30,14 @@ and follow each person's taste, and rows built from what each person just watche
 - Series' `tvshow.nfo` now carries their TMDB id in a `portalito_tmdb` element, which Jellyfin ignores (a TMDB provider
   id could change what a series' watch data is keyed by). It fills in as series are refreshed, within a day.
 - `GET Portalito/ForYou` takes `startIndex`.
+- The web client's page is always sent fresh (`no-cache`, no `Last-Modified`), so switching "Destacados" and "Porque
+  viste X" off reaches browsers that loaded it before.
+
+### Fixed
+
+- A library the plugin renames (1.1.2.0's "Series nuevas", "En familia"...) could stay listed under its old name next to
+  the new one until the server restarted. The sync now queues Jellyfin's library scan after a rename, which drops the
+  old entry.
 
 ## 1.1.2.0 — 2026-12-06
 
