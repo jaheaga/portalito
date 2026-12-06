@@ -69,6 +69,29 @@ public sealed class RankedCardsTests : IDisposable
         Assert.Equal("1", File.ReadAllText(Path.Combine(_root, "T1", RankedCards.RankMark)).Split('|')[0]);
     }
 
+    [Fact]
+    public void A_card_that_is_just_the_backdrop_gets_the_logo_once()
+    {
+        var dir = Path.Combine(_root, "S");
+        Directory.CreateDirectory(dir);
+        var backdrop = Solid(SKColors.DarkGreen);
+        File.WriteAllBytes(Path.Combine(dir, "backdrop.png"), backdrop);
+        File.WriteAllBytes(Path.Combine(dir, "landscape.png"), backdrop);
+        File.WriteAllBytes(Path.Combine(dir, "logo.png"), Solid(SKColors.White));
+        var other = Path.Combine(_root, "O");
+        Directory.CreateDirectory(other);
+        File.WriteAllBytes(Path.Combine(other, "backdrop.png"), backdrop);
+        File.WriteAllBytes(Path.Combine(other, "landscape.png"), Solid(SKColors.Red));
+        File.WriteAllBytes(Path.Combine(other, "logo.png"), Solid(SKColors.White));
+        var folders = new Dictionary<string, string> { ["S"] = "S", ["O"] = "O" };
+
+        Assert.True(LogoCards.Apply(_root, folders));
+        Assert.True(File.Exists(Path.Combine(dir, "landscape.jpg")));
+        Assert.False(File.Exists(Path.Combine(dir, "landscape.png")));
+        Assert.True(File.Exists(Path.Combine(other, "landscape.png")));
+        Assert.False(LogoCards.Apply(_root, folders));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root))

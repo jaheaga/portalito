@@ -903,6 +903,18 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         var changed = synced.Changed;
+        if (Plugin.Instance?.Configuration.LogoOnCards == true)
+        {
+            try
+            {
+                changed |= LogoCards.Apply(root, ExistingFolders(root));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Novedades: couldn't draw the logos on {Library}'s cards", target.Spec.Name);
+            }
+        }
+
         if (target.Ranked)
         {
             try

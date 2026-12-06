@@ -392,6 +392,12 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool BecauseYouWatchedRows { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether a title with no landscape image of its own -- its wide card is then its
+    /// backdrop, without its name -- gets its logo drawn on that card (<see cref="Recent.LogoCards"/>). On by default.
+    /// </summary>
+    public bool LogoOnCards { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a user created on the server gets the access the home screen needs, once,
     /// shortly after they're created (so after the dashboard saved its own choices): every library and channel, no live TV
     /// (Portalito's live channels are in its "En vivo" libraries), hidden from the sign-in screen when

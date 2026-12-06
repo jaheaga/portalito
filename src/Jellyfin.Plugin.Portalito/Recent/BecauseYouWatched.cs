@@ -94,7 +94,7 @@ public sealed class BecauseYouWatched
         var index = CurrentIndex(config);
         var rows = new List<BecauseRow>();
         var used = new HashSet<Guid>();
-        foreach (var (title, key) in Watched(user, index).Take(Candidates))
+        foreach (var (title, key) in await WatchedAsync(user, index, tmdb, cancellationToken).ConfigureAwait(false))
         {
             if (rows.Count >= Rows)
             {
@@ -119,33 +119,83 @@ public sealed class BecauseYouWatched
         return rows;
     }
 
-    /// <summary>The titles the person watched lately (latest first, one per series) that have a TMDB id: (name, key).</summary>
-    private IEnumerable<(string Title, string Key)> Watched(User user, Index index)
+    /// <summary>
+    /// The titles the person watched lately, latest first, one per series: what they played or are in the middle of, in
+    /// the libraries or the channel, then their imported history -- each with its TMDB key ("m:603", "s:1396"), looked up
+    /// by name when the title carries none (cached by the TMDB client).
+    /// </summary>
+    private async Task<IReadOnlyList<(string Title, string Key)>> WatchedAsync(User user, Index index, Metadata.TmdbClient tmdb, CancellationToken cancellationToken)
     {
-        var played = _library.GetItemList(new InternalItemsQuery(user)
+        var recent = new List<(BaseItem Title, DateTime When)>();
+        foreach (var query in new[] { true, false })
         {
-            IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode },
-            IsPlayed = true,
-            OrderBy = new[] { (ItemSortBy.DatePlayed, SortOrder.Descending) },
-            Limit = 60,
-        });
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var item in played)
-        {
-            var title = item is Episode episode ? (BaseItem?)episode.Series : item;
-            if (title is null)
+            var items = _library.GetItemList(new InternalItemsQuery(user)
             {
-                continue;
-            }
-
-            var key = title is Series
-                ? index.ById.GetValueOrDefault(title.Id) ?? (title.GetProviderId(MetadataProvider.Tmdb) is { } tv ? "s:" + tv : null)
-                : title.GetProviderId(MetadataProvider.Tmdb) is { } movie ? "m:" + movie : null;
-            if (key is not null && seen.Add(key))
+                IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode },
+                IsPlayed = query ? true : null,
+                IsResumable = query ? null : true,
+                OrderBy = new[] { (ItemSortBy.DatePlayed, SortOrder.Descending) },
+                Limit = 60,
+            });
+            foreach (var item in items)
             {
-                yield return (title.Name, key);
+                if ((item is Episode episode ? (BaseItem?)episode.Series : item) is { } title && _userData.GetUserData(user, item)?.LastPlayedDate is { } when)
+                {
+                    recent.Add((title, when));
+                }
             }
         }
+
+        var keys = new List<(string Title, string Key)>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (title, _) in recent.OrderByDescending(r => r.When).DistinctBy(r => r.Title.Id))
+        {
+            if (keys.Count >= Candidates)
+            {
+                break;
+            }
+
+            var series = title is Series;
+            var key = series ? index.ById.GetValueOrDefault(title.Id) : null;
+            if (key is null && title.GetProviderId(MetadataProvider.Tmdb) is { } id)
+            {
+                key = (series ? "s:" : "m:") + id;
+            }
+
+            if (key is null)
+            {
+                var found = await tmdb.LookupAsync(new Metadata.TitleQuery(title.Name, title.OriginalTitle, title.ProductionYear, series, title.GetProviderId(MetadataProvider.Imdb)), cancellationToken).ConfigureAwait(false);
+                key = found?.Id is { } lookedUp ? (series ? "s:" : "m:") + lookedUp.ToString(CultureInfo.InvariantCulture) : null;
+            }
+
+            if (key is not null && seen.Add(key))
+            {
+                keys.Add((title.Name, key));
+            }
+        }
+
+        // Imported history (another server's) next, latest first.
+        var imported = ForYou.ImportedPath(_paths.DataPath, user.Id);
+        if (keys.Count < Candidates && File.Exists(imported))
+        {
+            foreach (var seed in ForYou.ParseImported(await File.ReadAllTextAsync(imported, cancellationToken).ConfigureAwait(false))
+                         .Where(s => s.TmdbId is not null)
+                         .OrderByDescending(s => s.LastPlayed ?? DateTime.MinValue))
+            {
+                if (keys.Count >= Candidates)
+                {
+                    break;
+                }
+
+                var key = (seed.IsSeries ? "s:" : "m:") + seed.TmdbId!.Value.ToString(CultureInfo.InvariantCulture);
+                if (seen.Add(key))
+                {
+                    keys.Add((seed.Title, key));
+                }
+            }
+        }
+
+        return keys;
     }
 
     private bool Watched(User user, Guid id)

@@ -158,6 +158,46 @@ public static class CollageRenderer
         return data.ToArray();
     }
 
+    /// <summary>
+    /// A landscape card from a backdrop without text: the backdrop, darkened toward the bottom left, with the title's
+    /// <paramref name="logo"/> there, as streaming services draw theirs. 1280x720 JPEG; null when either image doesn't decode.
+    /// </summary>
+    public static byte[]? RenderWithLogo(byte[] backdrop, byte[] logo)
+    {
+        using var back = TryDecode(backdrop);
+        using var mark = TryDecode(logo);
+        if (back is null || mark is null)
+        {
+            return null;
+        }
+
+        const int width = 1280, height = 720;
+        using var surface = SKSurface.Create(new SKImageInfo(width, height));
+        var canvas = surface.Canvas;
+        canvas.Clear(Background);
+        DrawInto(canvas, back, SKRect.Create(0, 0, width, height), CollageFit.Cover);
+        using (var fade = new SKPaint
+               {
+                   Shader = SKShader.CreateLinearGradient(new SKPoint(0, height), new SKPoint(width * 0.55f, height * 0.35f), new[] { new SKColor(0, 0, 0, 200), new SKColor(0, 0, 0, 0) }, SKShaderTileMode.Clamp),
+               })
+        {
+            canvas.DrawRect(SKRect.Create(0, 0, width, height), fade);
+        }
+
+        var box = SKRect.Create(width * 0.05f, height * 0.55f, width * 0.42f, height * 0.33f);
+        var scale = Math.Min(box.Width / mark.Width, box.Height / mark.Height);
+        var target = SKRect.Create(box.Left, box.Bottom - (mark.Height * scale), mark.Width * scale, mark.Height * scale);
+        using (var image = SKImage.FromBitmap(mark))
+        using (var paint = new SKPaint { IsAntialias = true })
+        {
+            canvas.DrawImage(image, target, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
+        }
+
+        using var snapshot = surface.Snapshot();
+        using var data = snapshot.Encode(SKEncodedImageFormat.Jpeg, 88);
+        return data.ToArray();
+    }
+
     private static SKBitmap? TryDecode(byte[] bytes)
     {
         try
