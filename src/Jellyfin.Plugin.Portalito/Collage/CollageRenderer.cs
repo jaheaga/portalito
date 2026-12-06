@@ -103,8 +103,8 @@ public static class CollageRenderer
     }
 
     /// <summary>
-    /// A "Top 10" card: <paramref name="art"/> (a landscape image) with its place, <paramref name="rank"/>, drawn large on
-    /// a dark fade at the left, as streaming services do. 1280x720 JPEG; null when the image doesn't decode.
+    /// A "Top 10" card: <paramref name="art"/> (a landscape image) with its place, <paramref name="rank"/>, drawn large and
+    /// outlined at the left, as streaming services do. 1280x720 JPEG; null when the image doesn't decode.
     /// </summary>
     public static byte[]? RenderRanked(byte[] art, int rank)
     {
@@ -114,37 +114,47 @@ public static class CollageRenderer
             return null;
         }
 
+        // The place on a dark strip at the left, the title's image whole at the right: neither covers the other (a
+        // landscape image often carries the title's name).
         const int width = 1280, height = 720;
+        const float strip = width * 0.27f;
         using var surface = SKSurface.Create(new SKImageInfo(width, height));
         var canvas = surface.Canvas;
-        canvas.Clear(Background);
-        DrawInto(canvas, bitmap, SKRect.Create(0, 0, width, height), CollageFit.Cover);
+        canvas.Clear(new SKColor(12, 12, 12));
 
-        using (var fade = new SKPaint
-               {
-                   Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(width * 0.45f, 0), new[] { new SKColor(0, 0, 0, 215), new SKColor(0, 0, 0, 0) }, SKShaderTileMode.Clamp),
-               })
+        var room = SKRect.Create(strip, 0, width - strip, height);
+        var scale = Math.Min(room.Width / bitmap.Width, room.Height / bitmap.Height);
+        var target = SKRect.Create(room.MidX - (bitmap.Width * scale / 2), room.MidY - (bitmap.Height * scale / 2), bitmap.Width * scale, bitmap.Height * scale);
+        using (var image = SKImage.FromBitmap(bitmap))
+        using (var paint = new SKPaint { IsAntialias = true })
         {
-            canvas.DrawRect(SKRect.Create(0, 0, width * 0.45f, height), fade);
+            canvas.DrawImage(image, target, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
         }
 
         var label = rank.ToString(System.Globalization.CultureInfo.InvariantCulture);
         using var typeface = SKTypeface.FromFamilyName("DejaVu Sans", SKFontStyle.Bold) ?? SKTypeface.Default;
-        using var font = new SKFont(typeface, height * 0.62f);
-        var x = width * 0.04f;
-        var baseline = height * 0.9f;
-        using (var outline = new SKPaint { Color = new SKColor(0, 0, 0, 230), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = height * 0.03f })
+        using var font = new SKFont(typeface, height * 0.6f);
+        var measured = font.MeasureText(label);
+        if (measured > strip * 0.9f)
+        {
+            font.Size *= strip * 0.9f / measured;
+            measured = font.MeasureText(label);
+        }
+
+        var x = (strip - measured) / 2f;
+        var baseline = (height / 2f) + (font.Metrics.CapHeight / 2f);
+        using (var outline = new SKPaint { Color = new SKColor(255, 255, 255, 235), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = height * 0.012f })
         {
             canvas.DrawText(label, x, baseline, SKTextAlign.Left, font, outline);
         }
 
-        using (var fill = new SKPaint { Color = SKColors.White, IsAntialias = true })
+        using (var fill = new SKPaint { Color = new SKColor(12, 12, 12), IsAntialias = true })
         {
             canvas.DrawText(label, x, baseline, SKTextAlign.Left, font, fill);
         }
 
-        using var image = surface.Snapshot();
-        using var data = image.Encode(SKEncodedImageFormat.Jpeg, 88);
+        using var snapshot = surface.Snapshot();
+        using var data = snapshot.Encode(SKEncodedImageFormat.Jpeg, 88);
         return data.ToArray();
     }
 

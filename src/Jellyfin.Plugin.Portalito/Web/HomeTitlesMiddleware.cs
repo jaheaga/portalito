@@ -28,14 +28,20 @@ public sealed partial class HomeTitlesMiddleware
         => path is not null && (path.EndsWith("/web/", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/web/index.html", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
-    /// The web client's page with the "Destacados" banner script (<c>Portalito/Web/banner.js</c>, relative to the page so
-    /// any base URL works) loaded before <c>&lt;/body&gt;</c>; unchanged when it has no body or already loads it.
+    /// The web client's page with the home script (<c>Portalito/Web/banner.js</c>, relative to the page so any base URL
+    /// works: the "Destacados" banner and the "Porque viste X" rows, each when switched on) loaded before
+    /// <c>&lt;/body&gt;</c>; unchanged when it has no body or already loads it.
     /// </summary>
-    public static string WithBanner(string html)
+    public static string WithBanner(string html, bool featured = true, bool because = true)
     {
-        const string Tag = "<script src=\"../Portalito/Web/banner.js\" defer></script>";
         var end = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
-        return end < 0 || html.Contains("Portalito/Web/banner.js", StringComparison.Ordinal) ? html : html.Insert(end, Tag);
+        if (end < 0 || html.Contains("Portalito/Web/banner.js", StringComparison.Ordinal))
+        {
+            return html;
+        }
+
+        var flags = "<script>window.ptlHome={featured:" + (featured ? "true" : "false") + ",because:" + (because ? "true" : "false") + "};</script>";
+        return html.Insert(end, flags + "<script src=\"../Portalito/Web/banner.js\" defer></script>");
     }
 
     /// <summary>Whether <paramref name="path"/> is one of jellyfin-web's language files (under any base URL).</summary>
@@ -150,7 +156,7 @@ public sealed partial class HomeTitlesMiddleware
         return changed ? root!.ToJsonString() : json;
     }
 
-    public async Task InvokeAsync(HttpContext context, ILibraryManager library, IUserManager users, IUserViewManager views)
+    public async Task InvokeAsync(HttpContext context, ILibraryManager library, IUserManager users, IUserViewManager views, Recent.BecauseYouWatched because)
     {
         if (HttpMethods.IsGet(context.Request.Method) && IsUserViews(context.Request.Path.Value) && Plugin.Instance?.Configuration.LibrariesEnabled == true)
         {
@@ -163,9 +169,9 @@ public sealed partial class HomeTitlesMiddleware
         }
 
         if (HttpMethods.IsGet(context.Request.Method) && IsWebIndex(context.Request.Path.Value)
-            && Plugin.Instance?.Configuration is { FeaturedRow: true, LibrariesEnabled: true })
+            && Plugin.Instance?.Configuration is { LibrariesEnabled: true } home && (home.FeaturedRow || home.BecauseYouWatchedRows))
         {
-            await RewriteBodyAsync(context, WithBanner).ConfigureAwait(false);
+            await RewriteBodyAsync(context, html => WithBanner(html, home.FeaturedRow, home.BecauseYouWatchedRows)).ConfigureAwait(false);
             return;
         }
 
@@ -178,9 +184,18 @@ public sealed partial class HomeTitlesMiddleware
         if (HttpMethods.IsGet(context.Request.Method) && IsWholphinHomeSettings(context.Request.Path.Value))
         {
             // Companion answers first (it signs the person in); its rows are then replaced by the person's own home.
-            await RewriteBodyAsync(context, json => Plugin.Instance?.Configuration.WholphinHome == true && Caller(context, users) is { } user
-                ? WholphinHome.Build(WholphinHome.Libraries(user, views), Plugin.Instance.Configuration.FeaturedRow)
-                : FixWholphinViewOptions(json)).ConfigureAwait(false);
+            await RewriteBodyAsync(context, async json =>
+            {
+                if (Plugin.Instance?.Configuration is not { WholphinHome: true } config || Caller(context, users) is not { } user)
+                {
+                    return FixWholphinViewOptions(json);
+                }
+
+                var titles = config.BecauseYouWatchedRows
+                    ? (await because.RowsAsync(user, context.RequestAborted).ConfigureAwait(false)).Select(r => r.Title).ToList()
+                    : new List<string>();
+                return WholphinHome.Build(WholphinHome.Libraries(user, views), config.FeaturedRow, titles);
+            }).ConfigureAwait(false);
             return;
         }
 
@@ -303,7 +318,11 @@ public sealed partial class HomeTitlesMiddleware
         => Guid.TryParse(context.User.FindFirst("Jellyfin-UserId")?.Value, out var id) ? users.GetUserById(id) : null;
 
     /// <summary>The response passed through <paramref name="rewrite"/> when it's a plain, uncompressed 200.</summary>
-    private async Task RewriteBodyAsync(HttpContext context, Func<string, string> rewrite)
+    private Task RewriteBodyAsync(HttpContext context, Func<string, string> rewrite)
+        => RewriteBodyAsync(context, body => Task.FromResult(rewrite(body)));
+
+    /// <summary>The response passed through <paramref name="rewrite"/> when it's a plain, uncompressed 200.</summary>
+    private async Task RewriteBodyAsync(HttpContext context, Func<string, Task<string>> rewrite)
     {
         context.Request.Headers.AcceptEncoding = "identity";
         context.Request.Headers.IfNoneMatch = default;
@@ -323,7 +342,7 @@ public sealed partial class HomeTitlesMiddleware
         var bytes = buffer.ToArray();
         if (context.Response.StatusCode == StatusCodes.Status200OK && context.Response.Headers.ContentEncoding.Count == 0)
         {
-            bytes = Encoding.UTF8.GetBytes(rewrite(Encoding.UTF8.GetString(bytes)));
+            bytes = Encoding.UTF8.GetBytes(await rewrite(Encoding.UTF8.GetString(bytes)).ConfigureAwait(false));
             context.Response.Headers.ETag = default;
         }
 

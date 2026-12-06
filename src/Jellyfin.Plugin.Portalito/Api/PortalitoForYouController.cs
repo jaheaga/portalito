@@ -33,9 +33,11 @@ public class PortalitoForYouController : ControllerBase
     private readonly IDtoService _dto;
     private readonly IApplicationPaths _paths;
     private readonly ILogger<PortalitoForYouController> _logger;
+    private readonly BecauseYouWatched _because;
 
-    public PortalitoForYouController(ILibraryManager library, IUserManager users, IDtoService dto, IApplicationPaths paths, ILogger<PortalitoForYouController> logger)
+    public PortalitoForYouController(ILibraryManager library, IUserManager users, IDtoService dto, IApplicationPaths paths, ILogger<PortalitoForYouController> logger, BecauseYouWatched because)
     {
+        _because = because;
         _library = library;
         _users = users;
         _dto = dto;
@@ -91,4 +93,52 @@ public class PortalitoForYouController : ControllerBase
             .ToList();
         return new QueryResult<BaseItemDto>(0, dtos.Count, dtos);
     }
+
+    /// <summary>
+    /// One of the caller's "Porque viste X" rows (<see cref="BecauseYouWatched"/>), by place: what a Wholphin row reads
+    /// (its title comes with the home, <see cref="Web.WholphinHome"/>). Empty when there's no such row.
+    /// </summary>
+    [HttpGet("~/Portalito/BecauseYouWatched")]
+    public async Task<ActionResult<QueryResult<BaseItemDto>>> Because([FromQuery] int slot, CancellationToken cancellationToken)
+    {
+        if (Caller() is not { } user)
+        {
+            return StatusCode(StatusCodes.Status401Unauthorized);
+        }
+
+        var rows = Plugin.Instance?.Configuration.BecauseYouWatchedRows == true ? await _because.RowsAsync(user, cancellationToken).ConfigureAwait(false) : Array.Empty<BecauseRow>();
+        var dtos = slot >= 0 && slot < rows.Count ? Dtos(rows[slot].Items, user) : new List<BaseItemDto>();
+        return new QueryResult<BaseItemDto>(0, dtos.Count, dtos);
+    }
+
+    /// <summary>All the caller's "Porque viste X" rows with their titles: what the web client's home adds.</summary>
+    [HttpGet("~/Portalito/BecauseYouWatched/Rows")]
+    public async Task<ActionResult<IReadOnlyList<BecauseRowDto>>> BecauseRows(CancellationToken cancellationToken)
+    {
+        if (Caller() is not { } user)
+        {
+            return StatusCode(StatusCodes.Status401Unauthorized);
+        }
+
+        var rows = Plugin.Instance?.Configuration.BecauseYouWatchedRows == true ? await _because.RowsAsync(user, cancellationToken).ConfigureAwait(false) : Array.Empty<BecauseRow>();
+        return rows.Select(r => new BecauseRowDto(r.Title, Dtos(r.Items, user))).ToList();
+    }
+
+    private Jellyfin.Database.Implementations.Entities.User? Caller()
+        => Guid.TryParse(User.FindFirst(UserIdClaim)?.Value, out var userId) ? _users.GetUserById(userId) : null;
+
+    private List<BaseItemDto> Dtos(IEnumerable<Guid> ids, Jellyfin.Database.Implementations.Entities.User user)
+    {
+        var items = ids.Select(id => _library.GetItemById(id)).OfType<BaseItem>().ToList();
+        var options = new DtoOptions
+        {
+            Fields = new[] { ItemFields.PrimaryImageAspectRatio, ItemFields.Overview, ItemFields.Genres },
+            EnableImages = true,
+            EnableUserData = true,
+        };
+        return _dto.GetBaseItemDtos(items, options, user).ToList();
+    }
 }
+
+/// <summary>A "Porque viste X" row as the web client's home reads it.</summary>
+public sealed record BecauseRowDto(string Title, IReadOnlyList<BaseItemDto> Items);

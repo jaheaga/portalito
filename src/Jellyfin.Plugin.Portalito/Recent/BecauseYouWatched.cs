@@ -1,0 +1,208 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Xml.Linq;
+using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Database.Implementations.Enums;
+using Jellyfin.Plugin.Portalito.Following;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.Portalito.Recent;
+
+/// <summary>One "Porque viste X" row: its title and the titles in it, best first.</summary>
+public sealed record BecauseRow(string Title, IReadOnlyList<Guid> Items);
+
+/// <summary>
+/// "Porque viste X" (owner decision 2026-12-06): up to <see cref="Rows"/> home rows per person, each of TMDB's
+/// recommendations for a title they watched lately that Portalito's libraries hold -- so every title plays like any
+/// other. A row needs at least <see cref="MinItems"/> titles; the latest titles watched are tried in turn until enough
+/// rows fill. Unwatched titles only, and none in two rows. Kept a while per person (<see cref="KeptFor"/>).
+/// </summary>
+public sealed class BecauseYouWatched
+{
+    /// <summary>How many rows a person gets at most.</summary>
+    public const int Rows = 2;
+
+    /// <summary>The fewest titles a row needs to be shown.</summary>
+    public const int MinItems = 5;
+
+    /// <summary>The most titles a row holds.</summary>
+    public const int MaxItems = 20;
+
+    private static readonly TimeSpan KeptFor = TimeSpan.FromMinutes(30);
+
+    /// <summary>How many of the latest titles watched are tried as a row's reason.</summary>
+    private const int Candidates = 8;
+
+    private readonly ILibraryManager _library;
+    private readonly IUserDataManager _userData;
+    private readonly IApplicationPaths _paths;
+    private readonly IPortalitoServicesProvider _services;
+    private readonly ILogger<BecauseYouWatched> _logger;
+    private readonly ConcurrentDictionary<Guid, (DateTime At, IReadOnlyList<BecauseRow> Rows)> _byUser = new();
+    private volatile Index? _index;
+
+    public BecauseYouWatched(ILibraryManager library, IUserDataManager userData, IApplicationPaths paths, IPortalitoServicesProvider services, ILogger<BecauseYouWatched> logger)
+    {
+        _library = library;
+        _userData = userData;
+        _paths = paths;
+        _services = services;
+        _logger = logger;
+    }
+
+    /// <summary>The titles of Portalito's libraries by TMDB id ("m:603", "s:1396"), and the reverse, at one moment.</summary>
+    private sealed record Index(DateTime At, IReadOnlyDictionary<string, Guid> ByTmdb, IReadOnlyDictionary<Guid, string> ById);
+
+    /// <summary>The person's rows (fewer when too little matches; none without a TMDB key or history).</summary>
+    public async Task<IReadOnlyList<BecauseRow>> RowsAsync(User user, CancellationToken cancellationToken)
+    {
+        if (_byUser.TryGetValue(user.Id, out var kept) && DateTime.UtcNow - kept.At < KeptFor)
+        {
+            return kept.Rows;
+        }
+
+        IReadOnlyList<BecauseRow> rows = Array.Empty<BecauseRow>();
+        try
+        {
+            rows = await BuildAsync(user, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or Portal.PortalException
+                                   || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            _logger.LogDebug("No \"Porque viste\" rows for {User} right now ({Reason})", user.Username, ex.Message);
+            return kept.Rows ?? Array.Empty<BecauseRow>();
+        }
+
+        _byUser[user.Id] = (DateTime.UtcNow, rows);
+        return rows;
+    }
+
+    private async Task<IReadOnlyList<BecauseRow>> BuildAsync(User user, CancellationToken cancellationToken)
+    {
+        if (Plugin.Instance?.Configuration is not { } config || _services.Get().Tmdb is not { } tmdb)
+        {
+            return Array.Empty<BecauseRow>();
+        }
+
+        var index = CurrentIndex(config);
+        var rows = new List<BecauseRow>();
+        var used = new HashSet<Guid>();
+        foreach (var (title, key) in Watched(user, index).Take(Candidates))
+        {
+            if (rows.Count >= Rows)
+            {
+                break;
+            }
+
+            var series = key.StartsWith("s:", StringComparison.Ordinal);
+            var recommended = await tmdb.RecommendationsAsync(int.Parse(key[2..], CultureInfo.InvariantCulture), series, cancellationToken).ConfigureAwait(false);
+            var items = recommended
+                .Select(r => index.ByTmdb.GetValueOrDefault((r.IsSeries ? "s:" : "m:") + r.Id))
+                .Where(id => id != Guid.Empty && !used.Contains(id) && !Watched(user, id))
+                .Distinct()
+                .Take(MaxItems)
+                .ToList();
+            if (items.Count >= MinItems)
+            {
+                used.UnionWith(items);
+                rows.Add(new BecauseRow("Porque viste " + title, items));
+            }
+        }
+
+        return rows;
+    }
+
+    /// <summary>The titles the person watched lately (latest first, one per series) that have a TMDB id: (name, key).</summary>
+    private IEnumerable<(string Title, string Key)> Watched(User user, Index index)
+    {
+        var played = _library.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode },
+            IsPlayed = true,
+            OrderBy = new[] { (ItemSortBy.DatePlayed, SortOrder.Descending) },
+            Limit = 60,
+        });
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in played)
+        {
+            var title = item is Episode episode ? (BaseItem?)episode.Series : item;
+            if (title is null)
+            {
+                continue;
+            }
+
+            var key = title is Series
+                ? index.ById.GetValueOrDefault(title.Id) ?? (title.GetProviderId(MetadataProvider.Tmdb) is { } tv ? "s:" + tv : null)
+                : title.GetProviderId(MetadataProvider.Tmdb) is { } movie ? "m:" + movie : null;
+            if (key is not null && seen.Add(key))
+            {
+                yield return (title.Name, key);
+            }
+        }
+    }
+
+    private bool Watched(User user, Guid id)
+        => _library.GetItemById(id) is { } item && (item is Series series
+            ? _library.GetItemList(new InternalItemsQuery(user) { IncludeItemTypes = new[] { BaseItemKind.Episode }, AncestorIds = new[] { series.Id }, IsPlayed = false, Limit = 1 }).Count == 0
+            : _userData.GetUserData(user, item)?.Played == true);
+
+    /// <summary>
+    /// The TMDB ids of the movies and series in Portalito's libraries (not "Para ti", which is one person's): movies from
+    /// their provider id, series from <see cref="FollowFiles.TmdbElement"/> in their <c>tvshow.nfo</c>. Rebuilt every
+    /// <see cref="KeptFor"/>.
+    /// </summary>
+    private Index CurrentIndex(Configuration.PluginConfiguration config)
+    {
+        if (_index is { } current && DateTime.UtcNow - current.At < KeptFor)
+        {
+            return current;
+        }
+
+        var root = RecentLibraries.Root(config, _paths.DataPath) + Path.DirectorySeparatorChar;
+        var forYou = RecentLibraries.ForYouRoot(config, _paths.DataPath) + Path.DirectorySeparatorChar;
+        var byTmdb = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var byId = new Dictionary<Guid, string>();
+        bool Ours(BaseItem item) => item.Path is { } path && path.StartsWith(root, StringComparison.Ordinal) && !path.StartsWith(forYou, StringComparison.Ordinal);
+
+        foreach (var movie in _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Movie } }).Where(Ours))
+        {
+            if (movie.GetProviderId(MetadataProvider.Tmdb) is { } id)
+            {
+                byTmdb.TryAdd("m:" + id, movie.Id);
+            }
+        }
+
+        foreach (var series in _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Series } }).Where(Ours))
+        {
+            if (ShowTmdbId(series.Path) is { } id)
+            {
+                byTmdb.TryAdd("s:" + id, series.Id);
+                byId[series.Id] = "s:" + id;
+            }
+        }
+
+        var index = new Index(DateTime.UtcNow, byTmdb, byId);
+        _index = index;
+        return index;
+    }
+
+    private static string? ShowTmdbId(string folder)
+    {
+        var nfo = Path.Combine(folder, "tvshow.nfo");
+        try
+        {
+            return File.Exists(nfo) && XDocument.Load(nfo).Root?.Element(FollowFiles.TmdbElement)?.Value is { Length: > 0 } id ? id : null;
+        }
+        catch (Exception ex) when (ex is IOException or System.Xml.XmlException)
+        {
+            return null;
+        }
+    }
+}

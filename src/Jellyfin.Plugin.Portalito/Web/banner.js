@@ -31,6 +31,11 @@
             '.ptlBanner-dots{position:absolute;right:3%;bottom:6%;z-index:1;display:flex;gap:.5em}',
             '.ptlBanner-dot{width:.7em;height:.7em;border-radius:50%;border:0;padding:0;background:rgba(255,255,255,.4);cursor:pointer}',
             '.ptlBanner-dot.ptlBanner-on{background:#fff}',
+            '.ptlBecause-scroller{display:flex;gap:.8em;overflow-x:auto;padding:.2em 3.3% 1em;scroll-snap-type:x proximity}',
+            '.ptlBecause-card{flex:0 0 auto;width:min(26vw,360px);min-width:200px;color:inherit;text-decoration:none;scroll-snap-align:start}',
+            '.ptlBecause-img{aspect-ratio:16/9;border-radius:.3em;background:#222 center/cover no-repeat}',
+            '.ptlBecause-card:focus .ptlBecause-img,.ptlBecause-card:hover .ptlBecause-img{outline:3px solid #00a4dc}',
+            '.ptlBecause-name{margin-top:.4em;font-size:.95em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '@media (max-width:50em){.ptlBanner{height:46vh}.ptlBanner-text{width:88%;bottom:14%}.ptlBanner-title{font-size:1.6em}.ptlBanner-overview{-webkit-line-clamp:2}.ptlBanner-logo{max-height:5em}}'
         ].join('\n');
         document.head.appendChild(css);
@@ -118,10 +123,85 @@
         return banner;
     }
 
+    // ---- "Porque viste X" rows, after the new titles' rows ----
+    var because = { at: 0, rows: null, loading: false };
+    var NEW_ROWS = ['Series nuevas', 'Películas nuevas', 'Anime nuevo'];
+
+    function image(api, item) {
+        if (item.ImageTags && item.ImageTags.Thumb) { return api.getImageUrl(item.Id, { type: 'Thumb', maxWidth: 640, tag: item.ImageTags.Thumb }); }
+        if (item.BackdropImageTags && item.BackdropImageTags.length) { return api.getImageUrl(item.Id, { type: 'Backdrop', maxWidth: 640, tag: item.BackdropImageTags[0] }); }
+        return item.ImageTags && item.ImageTags.Primary ? api.getImageUrl(item.Id, { type: 'Primary', maxWidth: 400, tag: item.ImageTags.Primary }) : '';
+    }
+
+    function becauseRow(api, row) {
+        var section = document.createElement('div');
+        section.className = 'verticalSection ptlBecause';
+        var head = document.createElement('div');
+        head.className = 'sectionTitleContainer sectionTitleContainer-cards padded-left';
+        var title = document.createElement('h2');
+        title.className = 'sectionTitle sectionTitle-cards';
+        title.textContent = row.Title;
+        head.appendChild(title);
+        var scroller = document.createElement('div');
+        scroller.className = 'ptlBecause-scroller';
+        row.Items.forEach(function (item) {
+            var card = document.createElement('a');
+            card.className = 'ptlBecause-card';
+            card.href = '#/details?id=' + encodeURIComponent(item.Id) + (item.ServerId ? '&serverId=' + encodeURIComponent(item.ServerId) : '');
+            var img = document.createElement('div');
+            img.className = 'ptlBecause-img';
+            var url = image(api, item);
+            if (url) { img.style.backgroundImage = 'url("' + url + '")'; }
+            var name = document.createElement('div');
+            name.className = 'ptlBecause-name';
+            name.textContent = item.Name;
+            card.appendChild(img);
+            card.appendChild(name);
+            scroller.appendChild(card);
+        });
+        section.appendChild(head);
+        section.appendChild(scroller);
+        return section;
+    }
+
+    function ensureBecause(api, sections) {
+        if (sections.querySelector('.ptlBecause')) { return; }
+        if (!because.rows || Date.now() - because.at > 600000) {
+            if (!because.loading) {
+                because.loading = true;
+                api.getJSON(api.getUrl('Portalito/BecauseYouWatched/Rows', { userId: api.getCurrentUserId() })).then(function (rows) {
+                    because = { at: Date.now(), rows: rows || [], loading: false };
+                    schedule();
+                }, function () { because = { at: Date.now(), rows: [], loading: false }; });
+            }
+            return;
+        }
+
+        var rows = because.rows.filter(function (r) { return r.Items && r.Items.length; });
+        var all = sections.querySelectorAll('.verticalSection:not(.ptlBecause)');
+        if (!rows.length || all.length < 3) { return; }
+        var anchor = null;
+        Array.prototype.forEach.call(all, function (section) {
+            var title = section.querySelector('.sectionTitle');
+            if (title && NEW_ROWS.indexOf(title.textContent.trim()) >= 0) { anchor = section; }
+        });
+        anchor = anchor || all[1];
+        rows.forEach(function (row, index) {
+            var node = becauseRow(api, row);
+            var after = index === 0 ? anchor : all[Math.min(Array.prototype.indexOf.call(all, anchor) + (index * 6), all.length - 1)];
+            after.parentNode.insertBefore(node, after.nextSibling);
+        });
+    }
+
     function ensure() {
         pending = false;
         var sections = document.querySelector('.homePage:not(.hide) .homeSectionsContainer');
-        if (!sections || loading || sections.parentNode.querySelector('.' + CLASS)) { return; }
+        if (sections && client() && (window.ptlHome || {}).because !== false) {
+            style();
+            ensureBecause(client(), sections);
+        }
+
+        if (!sections || loading || (window.ptlHome || {}).featured === false || sections.parentNode.querySelector('.' + CLASS)) { return; }
         var api = client();
         if (!api) { return; }
 

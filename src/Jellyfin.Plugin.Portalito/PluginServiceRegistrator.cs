@@ -56,6 +56,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddHostedService<Recent.RecentTrigger>();
         // Users: new ones get the access the home screen needs, everyone is hidden from the sign-in screen, and the web
         // home lists library tiles last (each once per user).
+        serviceCollection.AddSingleton<Recent.BecauseYouWatched>();
         serviceCollection.AddSingleton<Users.UserSetup>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Users.UserSetup>());
         serviceCollection.AddScoped<MediaBrowser.Controller.Events.IEventConsumer<Jellyfin.Data.Events.Users.UserCreatedEventArgs>, Users.NewUserConsumer>();

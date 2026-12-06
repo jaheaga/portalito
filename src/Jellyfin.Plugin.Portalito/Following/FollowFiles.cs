@@ -137,6 +137,9 @@ public static partial class FollowFiles
         return files;
     }
 
+    /// <summary>The <c>tvshow.nfo</c> element holding the show's TMDB id for the plugin (Jellyfin ignores it).</summary>
+    public const string TmdbElement = "portalito_tmdb";
+
     public static string ShowNfo(MirrorShow show)
     {
         var root = new XElement(
@@ -153,7 +156,11 @@ public static partial class FollowFiles
             new XElement("uniqueid", new XAttribute("type", "Custom"), CustomId(show.ShowId)),
             Optional("tag", HiddenTag),
             Optional("tag", show.OwnerTag),
-            Optional("dateadded", DateAdded(show.Added)));
+            Optional("dateadded", DateAdded(show.Added)),
+
+            // The show's TMDB id, for the plugin alone ("Porque viste", Recent.BecauseYouWatched): an element Jellyfin
+            // doesn't read, since a TMDB provider id on the series could change what its watch data is keyed by.
+            Optional(TmdbElement, show.TmdbId?.ToString(CultureInfo.InvariantCulture)));
         return Serialize(root);
     }
 

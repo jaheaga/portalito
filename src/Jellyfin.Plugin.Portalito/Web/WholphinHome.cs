@@ -28,7 +28,7 @@ public enum HomeRowKind
 }
 
 /// <summary>One of the user's libraries, in their order, as the Wholphin home sees it.</summary>
-public sealed record HomeLibrary(Guid Id, HomeRowKind Kind, string? Title = null);
+public sealed record HomeLibrary(Guid Id, HomeRowKind Kind, string? Title = null, bool IsNew = false);
 
 /// <summary>
 /// The Wholphin app's home screen, built per person (<c>WholphinHome</c>; owner decision 2026-12-06): the Wholphin
@@ -50,8 +50,26 @@ public static class WholphinHome
     /// <paramref name="featured"/>, it opens on "Destacados": their first "Para ti" titles as extra-large cards, so the
     /// app's header shows the first one's backdrop, logo and synopsis like a banner.
     /// </summary>
-    public static string Build(IReadOnlyList<HomeLibrary> libraries, bool featured = false)
+    public static string Build(IReadOnlyList<HomeLibrary> libraries, bool featured = false, IReadOnlyList<string>? because = null)
     {
+        because ??= Array.Empty<string>();
+
+        // "Porque viste X": the first after the new titles (else after "Para ti"), the next six rows later.
+        var lastNew = -1;
+        for (var i = 0; i < libraries.Count; i++)
+        {
+            if (libraries[i].IsNew || (lastNew < 0 && libraries[i].Kind is HomeRowKind.ForYou or HomeRowKind.Wide))
+            {
+                lastNew = i;
+            }
+        }
+
+        var becauseAfter = new Dictionary<int, int>();
+        for (var slot = 0; slot < because.Count; slot++)
+        {
+            becauseAfter[Math.Min(lastNew + (slot * 6), libraries.Count - 1)] = slot;
+        }
+
         var rows = new JsonArray();
         var forYouRow = libraries.Any(l => l.Kind == HomeRowKind.ForYou);
         if (featured && forYouRow)
@@ -64,8 +82,9 @@ public static class WholphinHome
         }
 
         rows.Add(Row("ContinueWatchingCombined", Options(160, "WIDE", "THUMB", titles: true)));
-        foreach (var library in libraries)
+        for (var at = 0; at < libraries.Count; at++)
         {
+            var library = libraries[at];
             switch (library.Kind)
             {
                 case HomeRowKind.ForYou:
@@ -88,6 +107,15 @@ public static class WholphinHome
                 case HomeRowKind.Library:
                     rows.Add(ByParent(library.Id, Options(172, "TALL", "PRIMARY")));
                     break;
+            }
+
+            if (becauseAfter.TryGetValue(at, out var slot))
+            {
+                var row = Row("CustomEndpoint", Options(172, "WIDE", "THUMB"));
+                row["title"] = because[slot];
+                row["endpoint"] = "Portalito/BecauseYouWatched";
+                row["query"] = Query(("slot", slot));
+                rows.Add(row);
             }
         }
 
@@ -131,7 +159,7 @@ public static class WholphinHome
 
         return library.CollectionType switch
         {
-            CollectionType.movies or CollectionType.tvshows or CollectionType.homevideos or null => new HomeLibrary(library.Id, HomeRowKind.Library),
+            CollectionType.movies or CollectionType.tvshows or CollectionType.homevideos or null => new HomeLibrary(library.Id, HomeRowKind.Library, IsNew: Has("portalito-novedades-*.txt")),
             _ => new HomeLibrary(library.Id, HomeRowKind.Skip),
         };
     }
