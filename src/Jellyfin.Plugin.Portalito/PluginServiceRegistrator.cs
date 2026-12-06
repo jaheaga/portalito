@@ -16,13 +16,17 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
 {
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
     {
-        serviceCollection.AddSingleton<IPortalitoServicesProvider>(_ => new PortalitoRuntime(
+        serviceCollection.AddSingleton<IPortalitoServicesProvider>(sp =>
+        {
+            PortalitoRuntime.TmdbCachePath = Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "tmdb-cache.json");
+            return new PortalitoRuntime(
             () => Plugin.Instance!.Configuration,
             () => Plugin.Instance!.SaveConfiguration(),
             TimeProvider.System,
             // Loopback, not the server's LAN address: ffmpeg runs on this same host, and in Docker the LAN address
             // changes whenever the container restarts, which left every .strm pointing at a dead IP.
-            () => applicationHost.GetApiUrlForLocalAccess(IPAddress.Loopback, true)));
+            () => applicationHost.GetApiUrlForLocalAccess(IPAddress.Loopback, true));
+        });
 
         // Jellyfin resolves ILiveTvService/IChannel from its own DI container, built from every plugin's
         // RegisterServices contribution -- it does NOT discover them by reflection-scanning plugin

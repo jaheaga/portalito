@@ -485,6 +485,60 @@ public sealed class TmdbClient
            && TmdbMatching.Normalize(latin) == TmdbMatching.Normalize(original)
            && TmdbMatching.Normalize(latin) != TmdbMatching.Normalize(portal);
 
+    /// <summary>One saved cache entry (<see cref="SaveCache"/>): <see cref="Miss"/> marks a remembered no-match.</summary>
+    private sealed record SavedEntry<T>(string Key, T? Value, DateTimeOffset At, bool Miss = false);
+
+    private sealed record SavedCache(
+        List<SavedEntry<TmdbInfo>>? Lookups,
+        List<SavedEntry<TmdbArtwork>>? Artwork,
+        List<SavedEntry<TmdbSeason>>? Seasons,
+        List<SavedEntry<string>>? Portuguese);
+
+    /// <summary>
+    /// Saves the lookups, artwork, finished seasons and Portuguese titles to <paramref name="path"/>, so a restart of the
+    /// server doesn't start them over (they live a week or two; a nightly sync asks for thousands). Best effort.
+    /// </summary>
+    public void SaveCache(string path)
+    {
+        try
+        {
+            var saved = new SavedCache(
+                _cache.Snapshot().Select(e => ReferenceEquals(e.Value, NoMatch) ? new SavedEntry<TmdbInfo>(e.Key, null, e.StoredAt, true) : new SavedEntry<TmdbInfo>(e.Key, e.Value, e.StoredAt)).ToList(),
+                _artwork.Snapshot().Select(e => new SavedEntry<TmdbArtwork>(e.Key, e.Value, e.StoredAt)).ToList(),
+                _completeSeasons.Snapshot().Select(e => new SavedEntry<TmdbSeason>(e.Key, e.Value, e.StoredAt)).ToList(),
+                _portuguese.Snapshot().Select(e => new SavedEntry<string>(e.Key, e.Value, e.StoredAt)).ToList());
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, System.Text.Json.JsonSerializer.Serialize(saved));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Not fatal: the answers are asked for again after a restart.
+        }
+    }
+
+    /// <summary>Loads what <see cref="SaveCache"/> wrote; a missing or unreadable file just starts empty.</summary>
+    public void LoadCache(string path)
+    {
+        try
+        {
+            if (!File.Exists(path) || System.Text.Json.JsonSerializer.Deserialize<SavedCache>(File.ReadAllText(path)) is not { } saved)
+            {
+                return;
+            }
+
+            _cache.Restore((saved.Lookups ?? new()).Where(e => e.Miss || e.Value is not null).Select(e => (e.Key, e.Miss ? NoMatch : e.Value!, e.At)));
+            _artwork.Restore((saved.Artwork ?? new()).Where(e => e.Value is not null).Select(e => (e.Key, e.Value!, e.At)));
+            _completeSeasons.Restore((saved.Seasons ?? new()).Where(e => e.Value is not null).Select(e => (e.Key, e.Value!, e.At)));
+            _portuguese.Restore((saved.Portuguese ?? new()).Where(e => e.Value is not null).Select(e => (e.Key, e.Value!, e.At)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NotSupportedException)
+        {
+            // Starts empty, as before.
+        }
+    }
+
     private async Task<IReadOnlyList<JsonObject>> ListPageAsync(string path, IReadOnlyDictionary<string, string> query, string language, int page, CancellationToken cancellationToken)
     {
         var full = new Dictionary<string, string>(query, StringComparer.Ordinal)

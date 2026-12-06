@@ -3,8 +3,12 @@ using System.Text.Json;
 namespace Jellyfin.Plugin.Portalito.Following;
 
 /// <summary>A show the "Siguiendo" library mirrors: where its files are and when its episode list was last fetched.</summary>
-/// <remarks><see cref="Stamp"/> is the <c>ShowMirror.FilesStamp</c> the files were written under (null before 0.1.1.6).</remarks>
-public sealed record FollowedShow(string ShowId, string Name, string Folder, IReadOnlyList<string> SeasonIds, DateTime AddedUtc, DateTime RefreshedUtc, string? Stamp = null);
+/// <remarks>
+/// <see cref="Stamp"/> is the <c>ShowMirror.FilesStamp</c> the files were written under (null before 0.1.1.6).
+/// <see cref="Signal"/> is the portal listing's fingerprint of the season that brought the show when it was fetched
+/// (<c>ShowMirror.Signal</c>; null when it came without one): unchanged, the show has nothing new to fetch.
+/// </remarks>
+public sealed record FollowedShow(string ShowId, string Name, string Folder, IReadOnlyList<string> SeasonIds, DateTime AddedUtc, DateTime RefreshedUtc, string? Stamp = null, string? Signal = null);
 
 /// <summary>
 /// The mirrored shows, saved as JSON next to the plugin's other data so a restart doesn't refetch every show. Also the

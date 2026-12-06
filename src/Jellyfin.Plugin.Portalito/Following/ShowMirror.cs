@@ -30,7 +30,74 @@ public sealed class ShowMirror
 
     // Shows already built by this instance: one sync writes a show into several libraries (Novedades and categories
     // overlap) with one fetch. An instance lives for one sync run, so nothing here goes stale.
-    private readonly Dictionary<string, (MirrorShow Show, IReadOnlyList<string> SeasonIds, IReadOnlyList<int> EmptySeasons)> _built = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (MirrorShow Show, IReadOnlyList<string> SeasonIds, IReadOnlyList<int> EmptySeasons)> _built = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// How long a show whose listing fingerprint (<see cref="Signal"/>) hasn't changed is trusted without fetching it
+    /// again: a weekly safety refetch catches what the fingerprint can't show (an episode replaced, a season added to a
+    /// show the row names by another season).
+    /// </summary>
+    public static readonly TimeSpan SignalTrust = TimeSpan.FromDays(7);
+
+    /// <summary>How many shows are fetched from the portal at once (each fetch is several calls in a row).</summary>
+    public const int FetchConcurrency = 3;
+
+    /// <summary>
+    /// A season's fingerprint from a portal listing or search item: its episodes uploaded, the episodes it'll have, and
+    /// when it last changed (<c>updateCount</c>, <c>volumnCount</c>, <c>updateTime</c> -- measured 2026-12-06 on the
+    /// listing and search answers). Null when the item carries none of them.
+    /// </summary>
+    public static string? Signal(JsonObject item)
+    {
+        var uploaded = PortalJson.Str(item["updateCount"]);
+        var total = PortalJson.Str(item["volumnCount"]);
+        var changed = PortalJson.Str(item["updateTime"]);
+        return uploaded is null && total is null && changed is null ? null : $"{PortalJson.Str(item["contentId"])}|{uploaded}|{total}|{changed}";
+    }
+
+    /// <summary>
+    /// Whether a show must be fetched from the portal this run: never written, written under another stamp, its folder
+    /// gone, or older than the refresh interval -- unless the listing's fingerprint is the one it was fetched with and
+    /// that was less than <see cref="SignalTrust"/> ago.
+    /// </summary>
+    public bool IsDue(FollowStore store, string root, string showId, string stamp, string? signal)
+    {
+        var known = store.Get(showId);
+        if (known is null || known.Stamp != stamp || !Directory.Exists(Path.Combine(root, known.Folder)))
+        {
+            return true;
+        }
+
+        var age = DateTime.UtcNow - known.RefreshedUtc;
+        return age >= _refresh && !(signal is not null && known.Signal == signal && age < SignalTrust);
+    }
+
+    /// <summary>
+    /// Fetches the shows from the portal a few at a time (<see cref="FetchConcurrency"/>) ahead of writing them, which
+    /// happens one by one: the fetch -- a detail call and one call per season -- is what took the nightly sync tens of
+    /// minutes when done in a row. A show that fails here is tried again, and logged, when it's written.
+    /// </summary>
+    public async Task PrefetchAsync(PortalitoServices services, IEnumerable<string> showIds, CancellationToken cancellationToken)
+    {
+        using var slots = new SemaphoreSlim(FetchConcurrency);
+        await Task.WhenAll(showIds.Distinct(StringComparer.Ordinal).Where(id => !_built.ContainsKey(id)).Select(async id =>
+        {
+            await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                _built[id] = await BuildAsync(services, id, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is PortalException or IOException or HttpRequestException
+                                       || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                // Left for MirrorAsync, which fetches it again and logs why it couldn't.
+            }
+            finally
+            {
+                slots.Release();
+            }
+        })).ConfigureAwait(false);
+    }
 
     /// <param name="label">How the log names the library ("Siguiendo", "Novedades").</param>
     /// <param name="refresh">How old a show's files may get before its episodes are refetched; <see cref="RefreshEvery"/> by default.</param>
@@ -85,10 +152,11 @@ public sealed class ShowMirror
         string stamp,
         Func<MirrorShow, MirrorShow>? adjust,
         CancellationToken cancellationToken,
-        Func<MirrorShow, CancellationToken, Task<MirrorShow>>? art = null)
+        Func<MirrorShow, CancellationToken, Task<MirrorShow>>? art = null,
+        string? signal = null)
     {
         var known = store.Get(showId);
-        if (known is not null && known.Stamp == stamp && DateTime.UtcNow - known.RefreshedUtc < _refresh && Directory.Exists(Path.Combine(root, known.Folder)))
+        if (!IsDue(store, root, showId, stamp, signal))
         {
             return false;
         }
@@ -123,7 +191,7 @@ public sealed class ShowMirror
 
             var changed = await writer.WriteAsync(show, services.Signer.PlayUrl, known?.Folder, cancellationToken).ConfigureAwait(false);
             var now = DateTime.UtcNow;
-            store.Set(new FollowedShow(showId, show.Name, FollowFiles.ShowFolder(show.Name, showId), seasonIds, known?.AddedUtc ?? now, now, stamp));
+            store.Set(new FollowedShow(showId, show.Name, FollowFiles.ShowFolder(show.Name, showId), seasonIds, known?.AddedUtc ?? now, now, stamp, signal));
             if (known is null)
             {
                 _logger.LogInformation("{Label}: now mirroring {Show} ({Episodes} episodes)", _label, show.Name, show.Episodes.Count);

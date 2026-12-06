@@ -252,6 +252,13 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         ScanAfterRenames();
+
+        // TMDB's answers from this run kept for the next one, even across a restart.
+        if (services.Tmdb is { } tmdbClient && PortalitoRuntime.TmdbCachePath is { } cachePath)
+        {
+            tmdbClient.SaveCache(cachePath);
+        }
+
         progress.Report(100);
     }
 
@@ -573,6 +580,23 @@ public sealed class RecentSyncTask : IScheduledTask
 
     private TmdbClient? _ownTmdb;
 
+    /// <summary>
+    /// The listing fingerprint of every series season seen this run (<see cref="ShowMirror.Signal"/>), by season id: what
+    /// tells a show with nothing new from one to fetch again, without asking the portal.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _signals = new(StringComparer.Ordinal);
+
+    private void RememberSignals(IEnumerable<JsonObject> items)
+    {
+        foreach (var item in items)
+        {
+            if (RecentPlanner.IsSeries(item) && PortalJson.Str(item["contentId"]) is { } season && ShowMirror.Signal(item) is { } signal)
+            {
+                _signals[season] = signal;
+            }
+        }
+    }
+
     /// <summary>A row's portal titles (a category library): its series seasons in row order, or its released movies.</summary>
     private async Task<Titles?> RowAsync(PortalitoServices services, DiscoveryBrowser browser, FeaturedRow definition, bool series, CancellationToken cancellationToken)
     {
@@ -589,6 +613,7 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         var items = row.Select(t => t.Item).ToList();
+        RememberSignals(items);
         return series
             ? new Titles(Array.Empty<RecentMovie>(), items.Where(RecentPlanner.IsSeries).Select(i => (PortalJson.Str(i["contentId"])!, RecentPlanner.Released(i))).Where(s => VodItemId.IsSafePart(s.Item1)).ToList())
             : new Titles(items.Where(i => !RecentPlanner.IsSeries(i)).Select(i => RecentPlanner.Movie(i, Runtime)).OfType<RecentMovie>().Where(m => m.Released.Date <= DateTime.Now.Date).ToList(), Array.Empty<(string, DateTime?)>());
@@ -702,6 +727,7 @@ public sealed class RecentSyncTask : IScheduledTask
         var today = DateTime.Now;
         var movies = new List<RecentMovie>();
         var seasons = new List<(string SeasonId, DateTime? Released)>();
+        RememberSignals(resolved.Select(r => r.Item));
         for (var rank = 0; rank < resolved.Count; rank++)
         {
             var item = resolved[rank].Item;
@@ -1519,6 +1545,7 @@ public sealed class RecentSyncTask : IScheduledTask
 
         // Season -> show (one portal call for a season not seen before), in the list's order, until the library is full.
         var current = new List<(string ShowId, DateTime? Released)>();
+        var signals = new Dictionary<string, string>(StringComparer.Ordinal);
         var taken = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (seasonId, released) in seasons)
         {
@@ -1531,6 +1558,10 @@ public sealed class RecentSyncTask : IScheduledTask
             if (await ShowOfSeasonAsync(services, store, seasonId, cancellationToken).ConfigureAwait(false) is { } showId && taken.Add(showId))
             {
                 current.Add((showId, released));
+                if (_signals.TryGetValue(seasonId, out var signal))
+                {
+                    signals[showId] = signal;
+                }
             }
         }
 
@@ -1549,6 +1580,12 @@ public sealed class RecentSyncTask : IScheduledTask
             .ToList();
         var all = current.Concat(keptShows).ToList();
         var today = DateTime.Now;
+
+        // Only the shows with something to fetch -- new, or changed in the listing, or past their refresh -- and those a
+        // few at a time; then each is written in order.
+        var due = all.Where(s => mirror.IsDue(store, root, s.ShowId, stamp, signals.GetValueOrDefault(s.ShowId))).Select(s => s.ShowId).ToList();
+        await mirror.PrefetchAsync(services, due, cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("Novedades: {Library}: {Due} of {Total} shows fetched from the portal ({UpToDate} up to date)", target.Spec.Name, due.Count, all.Count, all.Count - due.Count);
         for (var i = 0; i < all.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1567,7 +1604,7 @@ public sealed class RecentSyncTask : IScheduledTask
                 var hd = await HdShowAsync(services, root, show, target.OwnerTag, ct).ConfigureAwait(false);
                 artApplied = true;
                 return hd;
-            } : null).ConfigureAwait(false);
+            } : null, signals.GetValueOrDefault(showId)).ConfigureAwait(false);
             if (artApplied && store.Get(showId) is { } mirrored)
             {
                 MarkArt(Path.Combine(root, mirrored.Folder));
@@ -1662,6 +1699,7 @@ public sealed class RecentSyncTask : IScheduledTask
                 try
                 {
                     items = await services.Catalogs.ListPageAsync(services.Portal, catalogCode, year, page, cancellationToken).ConfigureAwait(false);
+                    RememberSignals(items);
                 }
                 catch (PortalException ex)
                 {

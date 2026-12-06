@@ -84,6 +84,42 @@ public sealed class TtlCache<TValue>
 
     // Each entry keeps its own list node: moving or dropping it is O(1) (a search of the list by value was O(n) under
     // the lock -- seconds of CPU across a catalog walk with the 20k-entry TMDB cache).
+    /// <summary>The live entries with when each was stored, least recently used first (to save them).</summary>
+    public IReadOnlyList<(string Key, TValue Value, DateTimeOffset StoredAt)> Snapshot()
+    {
+        lock (_gate)
+        {
+            var now = _clock.GetUtcNow();
+            return _lru.Select(key => (Key: key, Entry: _entries[key]))
+                .Where(e => now - e.Entry.StoredAt < _ttl)
+                .Select(e => (e.Key, e.Entry.Value, e.Entry.StoredAt))
+                .ToList();
+        }
+    }
+
+    /// <summary>Puts saved entries back (<see cref="Snapshot"/>), keeping when each was stored; expired ones are skipped.</summary>
+    public void Restore(IEnumerable<(string Key, TValue Value, DateTimeOffset StoredAt)> entries)
+    {
+        lock (_gate)
+        {
+            var now = _clock.GetUtcNow();
+            foreach (var (key, value, storedAt) in entries)
+            {
+                if (now - storedAt >= _ttl || _entries.ContainsKey(key))
+                {
+                    continue;
+                }
+
+                if (_entries.Count >= _capacity)
+                {
+                    EvictLeastRecentlyUsed();
+                }
+
+                _entries[key] = new Entry(value, storedAt, _lru.AddLast(key));
+            }
+        }
+    }
+
     private void Touch(LinkedListNode<string> node)
     {
         _lru.Remove(node);
