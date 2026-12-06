@@ -136,7 +136,14 @@ plugin's own proxy** (`/Portalito/...`), which fetches from the CDN with the rig
   opens it. Subtitles are downloaded to local files (`SubtitleFileCache`) because Jellyfin can't read
   http subtitle paths. Tracks are probed with ffprobe (`VodTracks`) so audio/subtitle selection works.
 - **Session cache.** Resolved CDN sessions are cached per channel/title and refreshed before they expire
-  (`StreamSessionCache`), so the many segment requests don't each hit the portal.
+  (`StreamSessionCache`), so the many segment requests don't each hit the portal. A VOD answer of 401/403 — or
+  404/409/410, what a license gone stale after a long pause gets on some edges — renews the session once.
+- **Breaks mid-stream.** ffmpeg takes a short read for the end of the file, so a CDN connection that drops mid-movie
+  used to just stop playback. `CopyResumingAsync` copies the body itself and, when reading from upstream fails part-way
+  through a file (VOD, `reopen` given), reopens it from the next byte (`Range: bytes=N-end`, checked to be the same
+  file by its total size) up to 3 times; the player never sees the break. A player closing the connection (ffprobe
+  reading the start, a seek, a stop) ends quietly; a failure before the first byte answers a plain 502/503/504 without
+  the upstream's length headers; one that can't be resumed aborts the connection, logged once.
 
 ## Continue Watching (resume)
 
@@ -153,8 +160,14 @@ marks it Played and drops the position on every progress report. The portal almo
   and `SeriesName`. Jellyfin copies those only when it first creates an item, so `SeriesRepairTask` ("Reparar series
   Portalito", at startup and weekly) fills them — and known runtimes — into items saved earlier.
 
-Continue Watching (`/UserItems/Resume`) includes channel items. **Next Up does not**: Jellyfin builds it from library
-folders only (`TVSeriesManager`), never channels — hence the "Siguiendo" library below.
+Continue Watching (`/UserItems/Resume`) includes channel items — **as long as the user's `LatestItemExcludes` is
+empty**: with any entry, Jellyfin keeps only items under the user's libraries, and every channel title drops out (found
+2026-12-06; "Para ti" libraries used to be put there, and no longer are — `FollowLibrary.HideAndShareAsync` takes them
+out). **Next Up does not**: Jellyfin builds it from library folders only (`TVSeriesManager`), never channels — hence the
+"Siguiendo" library below.
+
+A probe's runtime much shorter than the known one (under 80%) is taken for a bad ffprobe estimate and ignored
+(`RuntimeStore.Learn`): a runtime too short marks a title watched early and misplaces resume points.
 
 ## Show ids and what Jellyfin does with channel items
 
@@ -329,7 +342,9 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   - **Title:** while the picks are only trending titles, `.portalito-starter` in the user's folder makes the row
     "Populares para empezar" (`ForYou.TitleFor`): the web gets it through `/UserViews`, Wholphin in its home.
   - **Refresh:** `ForYouSyncTask` reruns just these when someone finishes a movie or episode, or marks a title watched,
-    unwatched or a favorite (`RecentTrigger`, `UserDataSaved`, at most every 30 min).
+    unwatched or a favorite (`RecentTrigger`, `UserDataSaved`, at most every 30 min) — only the "Para ti" of the
+    people who did (`ForYouSyncTask.Request`; a run by hand or for a new user does everyone's), checking only its
+    owner's watching, and leaving everyone's library order alone unless a library was created.
   - **`GET Portalito/ForYou`:** the caller's titles in row order, without what they watched (judged on the DTO, where a
     series' played state comes from its episodes).
 - **"Para ti" art** (`FanartClient`, `RecentSyncTask.HdMoviesAsync`/`HdShowAsync`). For each image kind, the first source

@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.2.4.0 — 2026-12-06
+
+Steadier playback and resume, and less work for the server.
+
+### Fixed
+
+- **Channel titles never showed in "Continuar viendo".** Their position was saved, but hiding each person's "Para ti"
+  from the others used a Jellyfin setting that, when set, limits Continue Watching to library titles. That setting is
+  no longer used (and is cleared on the next sync); "Para ti" stays hidden as before.
+- **A movie could stop partway when the portal's server dropped the connection.** The stream is now picked up again
+  from where it broke, up to three times, without the player noticing.
+- **Seeking or resuming after a long pause could fail for hours** when the portal answered the stale session with an
+  unusual error; the session is renewed.
+- **A wrong runtime estimate could mark a title watched early** or misplace where it resumes; a probe much shorter than
+  the known runtime is ignored.
+- **Episodes of "Siguiendo" could take too long to start** when the portal was slow to give subtitles: playback now
+  waits at most 6 seconds for them.
+- A rare race could open two sessions for the same live channel (a "license in use" error against itself).
+- The log no longer fills with "the response has already started" warnings each time a player closes a stream.
+
+### Changed
+
+- **"Para ti" refreshes only for the person who watched or marked something**, instead of everyone's (21 libraries on
+  a family server) each time.
+- Lighter recurring work: the Wholphin home is built from cached library kinds (about 10× faster after the first
+  request), "Siguiendo" reads only recent plays, the "Porque viste" index reads only Portalito's libraries, TMDB answers
+  are kept for a whole nightly sync, and the new-movie rows rate candidates without fetching artwork for all of them.
+
 ## 1.2.3.0 — 2026-12-06
 
 ### Added
