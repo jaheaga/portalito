@@ -416,13 +416,30 @@ The guide comes from `v3/getProgram` (`EpgMapper`); its times carry no zone, so 
 
 ## TMDB
 
-`TmdbClient` (optional, needs a key) does two things:
+`TmdbClient` (optional, needs a key) does three things:
 
 1. **Enrichment** — fills a listing's blank synopsis/poster (and year/rating when already looking one up),
    matched by IMDb id when the portal gives one, else by title + year. Bounded concurrency and budget per
    listing; answers cached a week (misses too).
 2. **Destacado lists** — fetches the configured TMDB lists for `DiscoveryBrowser` (see
    [DESTACADO.md](DESTACADO.md)).
+
+3. **Latin American names** — the portal files some titles under their Brazilian Portuguese name (often twice: a
+   Portuguese-named copy with the English name as `alias`, next to a Spanish-named one). No Portuguese names are shown
+   (owner decision 2026-12-06):
+   - `DiscoveryBrowser.PickMatch` prefers the copy whose own name is the es-MX title over one matched by its alias;
+   - library movies (`RecentMovie.ShownTitle`) and series (`MirrorShow.ShownName`) get `TmdbClient.LatinTitle`:
+     TMDB's es-MX title when it's a translation (differs from the original), or when the portal's name is the pt-BR
+     title (`PortugueseTitleAsync`; Latin America often keeps the English original); else the portal's name. Only the
+     nfo `title`/`showtitle` changes: the folder (and so the item and its watch data) keeps the portal's name;
+   - the channel (`PortalitoVodChannel.WithLatinNamesAsync`, `Catalog/LatinNames`): a name that looks Portuguese
+     (`MaybePortuguese`, a loose regex) is looked up once — es-MX lookup, else a pt-BR search
+     (`LookupByPortugueseAsync`) — and the answer kept in `portalito/latin-names.json` ("=" = keep the portal's
+     name). Lookups run in the background past the listing's budget, six at a time. Jellyfin copies a channel item's
+     name only when it first saves it, so `SaveNamesAsync` writes the new name onto the saved item; the channel's
+     `DataVersion` carries `LatinNames.Generation` (renamed count / 50) so cached listings (3 h) are rebuilt as names
+     are learned. A renamed title whose Spanish copy is in the same listing is left out;
+   - `TitleNames` (setting, `LatinNames.ParseOverrides`) names titles TMDB can't place, and wins over TMDB.
 
 TMDB never decides what plays: everything played is the portal's.
 
