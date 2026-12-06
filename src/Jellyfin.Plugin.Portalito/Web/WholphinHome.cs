@@ -106,7 +106,18 @@ public static class WholphinHome
                     rows.Add(forYou);
                     break;
                 case HomeRowKind.Wide:
-                    rows.Add(ByParent(library.Id, Options(180, "WIDE", "THUMB")));
+                    // A mixed library (movies and series, no collection type): Wholphin's ByParent row shows nothing for
+                    // one (measured on the owner's TV, 2026-12-06), so it's read as a plain item list, newest first --
+                    // the order the plugin gives it.
+                    var wide = Row("CustomEndpoint", Options(180, "WIDE", "THUMB"));
+                    wide["title"] = library.Title ?? string.Empty;
+                    wide["endpoint"] = "Items";
+                    wide["query"] = Query(
+                        ("parentId", library.Id.ToString("N", CultureInfo.InvariantCulture)),
+                        ("sortBy", "DateCreated"),
+                        ("sortOrder", "Descending"),
+                        ("limit", "20"));
+                    rows.Add(wide);
                     break;
                 case HomeRowKind.Live:
                     rows.Add(ByParent(library.Id, Options(110, "SQUARE", "PRIMARY", titles: true, scale: "FIT")));
@@ -156,7 +167,7 @@ public static class WholphinHome
 
         if (Has(RecentLibraries.Top.MarkerFile))
         {
-            return new HomeLibrary(library.Id, HomeRowKind.Wide);
+            return new HomeLibrary(library.Id, HomeRowKind.Wide, library.Name);
         }
 
         if (Has("portalito-envivo-*.txt"))
@@ -172,7 +183,10 @@ public static class WholphinHome
     }
 
     private static JsonArray Query(params (string Key, int Value)[] entries)
-        => new(entries.Select(e => (JsonNode)new JsonObject { ["key"] = e.Key, ["value"] = e.Value.ToString(CultureInfo.InvariantCulture) }).ToArray());
+        => Query(entries.Select(e => (e.Key, e.Value.ToString(CultureInfo.InvariantCulture))).ToArray());
+
+    private static JsonArray Query(params (string Key, string Value)[] entries)
+        => new(entries.Select(e => (JsonNode)new JsonObject { ["key"] = e.Key, ["value"] = e.Value }).ToArray());
 
     private static JsonObject Row(string type, JsonObject options) => new() { ["type"] = type, ["viewOptions"] = options };
 

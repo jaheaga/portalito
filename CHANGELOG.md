@@ -9,6 +9,11 @@
   ("Guardiões da Galáxia = Guardianes de la Galaxia"); a name here wins over TMDB's. In the channel, a title renamed
   to the name of its Spanish copy in the same folder shows once.
 
+### Fixed
+
+- **"Top 10 de hoy" didn't show in Wholphin.** Wholphin's library row shows nothing for a library mixing movies and
+  series, so the row now reads the library as a plain item list, newest first (its ranking).
+
 ## 1.2.2.0 — 2026-12-06
 
 No Portuguese names, in the libraries or the channel.
