@@ -212,10 +212,21 @@ public sealed class DiscoveryBrowser
             return null;
         }
 
+        // The portal can hold one title twice, filed under another language's name with the English one as its alias
+        // ("Vingadores: Ultimato", alias "Avengers: Endgame", next to "Avengers: Endgame"): the one whose own name is the
+        // Latin American title comes first, then one named by another of the titles, then one matched by its alias only.
+        var spanish = TmdbMatching.Normalize(entry.Title);
+        int Preference(JsonObject c)
+        {
+            var name = TmdbMatching.Normalize(SeasonGrouping.WithoutSeason(PortalJson.Str(c["name"])));
+            return name.Length > 0 && name == spanish ? 0 : wanted.Contains(name) ? 1 : 2;
+        }
+
         var matching = candidates
             .Where(c => SeriesTypes.Contains(PortalJson.Str(c["programType"]) ?? string.Empty) == entry.IsSeries)
             .Where(c => new[] { PortalJson.Str(c["name"]), PortalJson.Str(c["alias"]) }
                 .Any(t => wanted.Contains(TmdbMatching.Normalize(SeasonGrouping.WithoutSeason(t)))))
+            .OrderBy(Preference)
             .Select(c => (Item: c, Year: PortalJson.Year(c["releaseTime"])))
             .ToList();
 

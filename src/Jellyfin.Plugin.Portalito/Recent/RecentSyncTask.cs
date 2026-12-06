@@ -1278,8 +1278,13 @@ public sealed class RecentSyncTask : IScheduledTask
                 }
 
                 var art = info.Id is { } id ? await tmdb.MovieArtworkAsync(id, cancellationToken).ConfigureAwait(false) : null;
+                var portuguese = TmdbClient.NeedsPortuguese(movie.Title, info)
+                    ? await tmdb.PortugueseTitleAsync(info.Id!.Value, false, cancellationToken).ConfigureAwait(false)
+                    : null;
+                var shown = TmdbClient.LatinTitle(movie.Title, info, portuguese);
                 return movie with
                 {
+                    ShownTitle = shown == movie.Title ? null : shown,
                     Plot = movie.Plot ?? info.Overview,
                     PosterUrl = movie.PosterUrl ?? info.PosterUrl,
                     PosterFallbackUrl = info.PosterUrl,

@@ -217,7 +217,7 @@ public class HomeLayoutTests
         var rows = JsonNode.Parse(WholphinHome.Build(new[] { new HomeLibrary(Guid.NewGuid(), HomeRowKind.ForYou) }, featured: true))!["rows"]!.AsArray();
 
         Assert.Equal("Destacados", rows[0]!["title"]!.GetValue<string>());
-        Assert.Equal(260, rows[0]!["viewOptions"]!["heightDp"]!.GetValue<int>());
+        Assert.Equal(200, rows[0]!["viewOptions"]!["heightDp"]!.GetValue<int>()); // "Para ti"'s size
         Assert.Equal("limit", rows[0]!["query"]![0]!["key"]!.GetValue<string>());
         Assert.Equal("6", rows[0]!["query"]![0]!["value"]!.GetValue<string>());
         Assert.Equal("ContinueWatchingCombined", rows[1]!["type"]!.GetValue<string>());

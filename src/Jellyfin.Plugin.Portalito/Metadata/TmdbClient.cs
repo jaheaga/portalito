@@ -49,7 +49,9 @@ public sealed class HttpTmdbTransport : ITmdbTransport
 public sealed record TitleQuery(string Title, string? OriginalTitle, int? Year, bool IsSeries, string? ImdbId = null);
 
 /// <summary>What TMDB can fill in. Any field may be null. <see cref="Id"/> is the match's TMDB id; <see cref="Votes"/> how many voted its rating.</summary>
-public sealed record TmdbInfo(string? Overview, string? PosterUrl, int? Year = null, double? Rating = null, int? Id = null, int? Votes = null);
+/// <see cref="Title"/> is its Latin American (es-MX) title -- TMDB gives the original one when there's no translation --
+/// and <see cref="OriginalTitle"/> its original one.
+public sealed record TmdbInfo(string? Overview, string? PosterUrl, int? Year = null, double? Rating = null, int? Id = null, int? Votes = null, string? Title = null, string? OriginalTitle = null);
 
 /// <summary>A show's landscape art: a textless backdrop, a titled landscape (Jellyfin's Thumb), and its logo. Any may be null.</summary>
 public sealed record TmdbArtwork(string? BackdropUrl, string? ThumbUrl, string? LogoUrl)
@@ -139,6 +141,7 @@ public sealed class TmdbClient
 
     // Misses are cached too (as NoMatch), so a title TMDB doesn't know isn't looked up again on every listing.
     private readonly TtlCache<TmdbInfo> _cache;
+    private readonly TtlCache<string> _portuguese;
 
     // Trending/popular move during the day; six hours keeps a row fresh without refetching on every listing.
     private readonly TtlCache<IReadOnlyList<TmdbEntry>> _lists;
@@ -160,6 +163,7 @@ public sealed class TmdbClient
         _airingSeasons = new TtlCache<TmdbSeason>(clock, TimeSpan.FromHours(24), capacity: 2_048);
         _recommendations = new TtlCache<IReadOnlyList<TmdbEntry>>(clock, TimeSpan.FromDays(3), capacity: 4_096);
         _tvdb = new TtlCache<int>(clock, TimeSpan.FromDays(30), capacity: 4_096);
+        _portuguese = new TtlCache<string>(clock, TimeSpan.FromDays(7), capacity: 8_192);
     }
 
     private readonly TtlCache<int> _tvdb;
@@ -397,6 +401,51 @@ public sealed class TmdbClient
         return entries;
     }
 
+    /// <summary>
+    /// The title's Brazilian Portuguese (pt-BR) title, or null: what tells a portal name filed in Portuguese apart from a
+    /// Spanish one when the Latin American title is just the original (<see cref="LatinTitle"/>). Cached a week.
+    /// </summary>
+    public async Task<string?> PortugueseTitleAsync(int id, bool isSeries, CancellationToken cancellationToken)
+    {
+        var path = (isSeries ? "tv/" : "movie/") + id.ToString(CultureInfo.InvariantCulture);
+        if (_portuguese.TryGet(path, out var cached))
+        {
+            return cached.Length == 0 ? null : cached;
+        }
+
+        var query = new Dictionary<string, string>(StringComparer.Ordinal) { ["api_key"] = _apiKey, ["language"] = "pt-BR" };
+        var body = await _transport.GetAsync(path, query, cancellationToken).ConfigureAwait(false);
+        var title = body is null ? null : PortalJson.NonBlank(JsonNode.Parse(body)?[isSeries ? "name" : "title"]);
+        _portuguese.Set(path, title ?? string.Empty);
+        return title;
+    }
+
+    /// <summary>
+    /// The name a title is shown by: TMDB's Latin American title when TMDB translated it (it differs from the original),
+    /// or when the portal's name is the Portuguese one (<paramref name="portuguese"/>; Latin America often keeps the
+    /// original, "Avengers: Endgame"); otherwise the portal's own name, which may be a translation TMDB lacks.
+    /// </summary>
+    public static string LatinTitle(string portal, TmdbInfo? info, string? portuguese = null)
+    {
+        if (info?.Title is not { } latin || TmdbMatching.Normalize(latin) == TmdbMatching.Normalize(portal))
+        {
+            return portal;
+        }
+
+        if (info.OriginalTitle is not { } original || TmdbMatching.Normalize(latin) != TmdbMatching.Normalize(original))
+        {
+            return latin;
+        }
+
+        return portuguese is not null && TmdbMatching.Normalize(portuguese) == TmdbMatching.Normalize(portal) ? latin : portal;
+    }
+
+    /// <summary>Whether <see cref="LatinTitle"/> needs the Portuguese title to decide.</summary>
+    public static bool NeedsPortuguese(string portal, TmdbInfo? info)
+        => info is { Title: { } latin, OriginalTitle: { } original, Id: not null }
+           && TmdbMatching.Normalize(latin) == TmdbMatching.Normalize(original)
+           && TmdbMatching.Normalize(latin) != TmdbMatching.Normalize(portal);
+
     private async Task<IReadOnlyList<JsonObject>> ListPageAsync(string path, IReadOnlyDictionary<string, string> query, string language, int page, CancellationToken cancellationToken)
     {
         var full = new Dictionary<string, string>(query, StringComparer.Ordinal)
@@ -468,7 +517,9 @@ public sealed class TmdbClient
             PortalJson.Year(match[query.IsSeries ? "first_air_date" : "release_date"]),
             PortalJson.Str(match["vote_average"]) is { } v && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var rating) && rating > 0 ? rating : null,
             PortalJson.Int(match["id"]),
-            PortalJson.Int(match["vote_count"]));
+            PortalJson.Int(match["vote_count"]),
+            PortalJson.NonBlank(match[query.IsSeries ? "name" : "title"]),
+            PortalJson.NonBlank(match[query.IsSeries ? "original_name" : "original_title"]));
         _cache.Set(key, info);
         return info;
     }

@@ -47,7 +47,7 @@ public static class WholphinHome
 
     /// <summary>
     /// The home for a user whose libraries, in their order, are <paramref name="libraries"/>; with
-    /// <paramref name="featured"/>, it opens on "Destacados": their first "Para ti" titles as extra-large cards, so the
+    /// <paramref name="featured"/>, it opens on "Destacados": their first "Para ti" titles as wide cards ("Para ti"'s size), so the
     /// app's header shows the first one's backdrop, logo and synopsis like a banner.
     /// </summary>
     public static string Build(IReadOnlyList<HomeLibrary> libraries, bool featured = false, IReadOnlyList<string>? because = null)
@@ -81,7 +81,7 @@ public static class WholphinHome
         var forYouRow = libraries.Any(l => l.Kind == HomeRowKind.ForYou);
         if (featured && forYouRow)
         {
-            var top = Row("CustomEndpoint", Options(260, "WIDE", "THUMB"));
+            var top = Row("CustomEndpoint", Options(200, "WIDE", "THUMB"));
             top["title"] = "Destacados";
             top["endpoint"] = "Portalito/ForYou";
             top["query"] = Query(("limit", Featured));

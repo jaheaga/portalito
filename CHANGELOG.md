@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.1.0 — 2026-12-06
+
+Movie names as Latin America knows them, and a smaller "Destacados" in Wholphin.
+
+### Fixed
+
+- **Some movies were named in Portuguese** ("Vingadores: Ultimato", "Homem-Formiga e a Vespa"). The portal holds some
+  titles twice, once under their Portuguese name with the English one as an alias, and the libraries sometimes took that
+  one. Now:
+  - the libraries' movies are shown by their Latin American title from TMDB when TMDB translates it, or when the
+    portal's name is the Portuguese one ("Avengers: Endgame", "Ant-Man y la Avispa"); a Spanish name TMDB has no
+    translation for stays. Only the name shown changes: the folder, the item and its watch history stay;
+  - when the portal has a title twice, the copy named in Spanish is used for the TMDB rows ("Para ti", "Top 10 de hoy",
+    genres, platforms, "Porque viste X").
+
+  The channel's own listing (Portalito VOD) still shows the portal's names.
+
+### Changed
+
+- **"Destacados" in Wholphin is as large as "Para ti"** (it was larger).
+
 ## 1.2.0.0 — 2026-12-06
 
 A home screen like a streaming service's, on the web and in Wholphin: a banner, a Top 10, rows that change every day

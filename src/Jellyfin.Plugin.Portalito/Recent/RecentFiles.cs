@@ -24,7 +24,8 @@ public sealed record RecentMovie(
     string? PosterFallbackUrl = null,
     int? Votes = null,
     DateTime? Added = null,
-    string? OwnerTag = null);
+    string? OwnerTag = null,
+    string? ShownTitle = null);
 
 /// <summary>
 /// The "Novedades · Películas" library's on-disk layout, as Jellyfin's movie resolver reads it: one folder per movie,
@@ -72,7 +73,9 @@ public static class RecentFiles
         var released = movie.Released.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var root = new XElement(
             "movie",
-            new XElement("title", movie.Title),
+            // The name shown (TMDB's Latin American title when it's better, TmdbClient.LatinTitle); the folder keeps the
+            // portal's, so the title's item and watch history stay the same when it changes.
+            new XElement("title", movie.ShownTitle ?? movie.Title),
             FollowFiles.Optional("originaltitle", movie.OriginalTitle),
             FollowFiles.Optional("plot", movie.Plot),
             FollowFiles.Optional("year", movie.Year?.ToString(CultureInfo.InvariantCulture)),
