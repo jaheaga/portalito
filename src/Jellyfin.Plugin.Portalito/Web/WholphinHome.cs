@@ -150,7 +150,27 @@ public static class WholphinHome
             .Where(l => l.Kind != HomeRowKind.Skip)
             .ToList();
 
+    /// <summary>
+    /// Each library's kind by id, worked out from its folder's marker files at most once a minute: the home is asked
+    /// for on every app start, and each library otherwise cost several directory listings (thousands of entries for
+    /// the larger ones) per request.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (DateTime At, HomeLibrary Kind)> Classified = new();
+
     private static HomeLibrary Classify(CollectionFolder library)
+    {
+        var now = DateTime.UtcNow;
+        if (Classified.TryGetValue(library.Id, out var known) && now - known.At < TimeSpan.FromMinutes(1))
+        {
+            return known.Kind with { Title = known.Kind.Kind == HomeRowKind.ForYou ? library.PhysicalLocations.Select(ForYou.TitleFor).FirstOrDefault() : known.Kind.Title };
+        }
+
+        var kind = ClassifyNow(library);
+        Classified[library.Id] = (now, kind);
+        return kind;
+    }
+
+    private static HomeLibrary ClassifyNow(CollectionFolder library)
     {
         var locations = library.PhysicalLocations;
         bool Has(string pattern) => locations.Any(l => Directory.Exists(l) && Directory.EnumerateFiles(l, pattern).Any());

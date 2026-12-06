@@ -317,11 +317,21 @@ public sealed class FollowSyncTask : IScheduledTask
     /// someone was watching (measured on production 2026-10-01: two failed plays wiped the only progress, and the next
     /// sync deleted the show). Three queries, each bounded: played, in progress, and the most recent by play date.
     /// </summary>
+    /// <summary>The most played episodes read per user and scope: far more than anyone finishes within the activity window.</summary>
+    private const int PlayedPerUser = 500;
+
     private IEnumerable<(BaseItem Item, UserItemData Data)> RecentlyPlayed(User user, InternalItemsQuery query)
     {
         var cutoff = DateTime.UtcNow - FollowPlanner.ActivityWindow;
+
+        // Latest first and bounded: unbounded, this loaded every episode the user ever finished (every 30 min, for
+        // every user) only to drop all but the last weeks' -- which come first by play date.
         query.IsPlayed = true;
+        query.OrderBy = new[] { (ItemSortBy.DatePlayed, SortOrder.Descending) };
+        query.Limit = PlayedPerUser;
         var items = _library.GetItemList(query).ToList();
+        query.OrderBy = Array.Empty<(ItemSortBy, SortOrder)>();
+        query.Limit = null;
         query.IsPlayed = null;
         query.IsResumable = true;
         items.AddRange(_library.GetItemList(query));

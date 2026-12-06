@@ -51,6 +51,7 @@ public sealed class BecauseYouWatched
     private readonly ConcurrentDictionary<Guid, (DateTime At, IReadOnlyList<BecauseRow> Rows)> _byUser = new();
     private readonly ConcurrentDictionary<Guid, Lazy<Task<IReadOnlyList<BecauseRow>>>> _building = new();
     private volatile Index? _index;
+    private readonly object _indexGate = new();
 
     public BecauseYouWatched(ILibraryManager library, IUserDataManager userData, IApplicationPaths paths, IPortalitoServicesProvider services, ILogger<BecauseYouWatched> logger)
     {
@@ -296,13 +297,40 @@ public sealed class BecauseYouWatched
             return current;
         }
 
+        lock (_indexGate)
+        {
+            // Another caller may have rebuilt it while this one waited.
+            if (_index is { } fresh && DateTime.UtcNow - fresh.At < KeptFor)
+            {
+                return fresh;
+            }
+
+            return BuildIndex(config);
+        }
+    }
+
+    private Index BuildIndex(Configuration.PluginConfiguration config)
+    {
         var root = RecentLibraries.Root(config, _paths.DataPath) + Path.DirectorySeparatorChar;
         var forYou = RecentLibraries.ForYouRoot(config, _paths.DataPath) + Path.DirectorySeparatorChar;
         var byTmdb = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var byId = new Dictionary<Guid, string>();
         bool Ours(BaseItem item) => item.Path is { } path && path.StartsWith(root, StringComparison.Ordinal) && !path.StartsWith(forYou, StringComparison.Ordinal);
 
-        foreach (var movie in _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Movie } }).Where(Ours))
+        // Only the plugin's libraries are read (not every movie and series on the server, channel titles included).
+        var libraries = _library.GetVirtualFolders()
+            .Where(f => f.Locations.Any(l => (l + Path.DirectorySeparatorChar).StartsWith(root, StringComparison.Ordinal) && !(l + Path.DirectorySeparatorChar).StartsWith(forYou, StringComparison.Ordinal)))
+            .Select(f => Guid.TryParse(f.ItemId, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .ToArray();
+        if (libraries.Length == 0)
+        {
+            var empty = new Index(DateTime.UtcNow, byTmdb, byId);
+            _index = empty;
+            return empty;
+        }
+
+        foreach (var movie in _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Movie }, AncestorIds = libraries, Recursive = true }).Where(Ours))
         {
             if (movie.GetProviderId(MetadataProvider.Tmdb) is { } id)
             {
@@ -310,7 +338,7 @@ public sealed class BecauseYouWatched
             }
         }
 
-        foreach (var series in _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Series } }).Where(Ours))
+        foreach (var series in _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Series }, AncestorIds = libraries, Recursive = true }).Where(Ours))
         {
             if (ShowTmdbId(series.Path) is { } id)
             {
