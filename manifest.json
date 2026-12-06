@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.1.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.1.0/Portalito_1.2.1.0.zip",
+        "checksum": "3a762a568ba59d732b910b9eb447b6a7",
+        "changelog": "Movie names as Latin America knows them, and a smaller \"Destacados\" in Wholphin. ### Fixed Some movies were named in Portuguese (\"Vingadores: Ultimato\", \"Homem-Formiga e a Vespa\"). The portal holds some titles twice, once under their Portuguese name with the English one as an alias, and the\u2026",
+        "timestamp": "2026-12-06T11:50:23Z"
+      },
+      {
         "version": "1.2.0.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.0.0/Portalito_1.2.0.0.zip",
