@@ -184,17 +184,16 @@ public sealed partial class HomeTitlesMiddleware
         if (HttpMethods.IsGet(context.Request.Method) && IsWholphinHomeSettings(context.Request.Path.Value))
         {
             // Companion answers first (it signs the person in); its rows are then replaced by the person's own home.
-            await RewriteBodyAsync(context, async json =>
+            await RewriteBodyAsync(context, json =>
             {
                 if (Plugin.Instance?.Configuration is not { WholphinHome: true } config || Caller(context, users) is not { } user)
                 {
-                    return FixWholphinViewOptions(json);
+                    return Task.FromResult(FixWholphinViewOptions(json));
                 }
 
-                var titles = config.BecauseYouWatchedRows
-                    ? (await because.RowsAsync(user, context.RequestAborted).ConfigureAwait(false)).Select(r => r.Title).ToList()
-                    : new List<string>();
-                return WholphinHome.Build(WholphinHome.Libraries(user, views), config.FeaturedRow, titles);
+                // Only rows already worked out: the home answers at once, new ones show the next time it's opened.
+                var titles = config.BecauseYouWatchedRows ? because.RowsIfReady(user).Select(r => r.Title).ToList() : new List<string>();
+                return Task.FromResult(WholphinHome.Build(WholphinHome.Libraries(user, views), config.FeaturedRow, titles));
             }).ConfigureAwait(false);
             return;
         }

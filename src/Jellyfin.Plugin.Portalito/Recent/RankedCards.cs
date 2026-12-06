@@ -17,6 +17,9 @@ public static class RankedCards
     /// <summary>The place drawn on the card and the hash of the card written, so a fresh download is noticed.</summary>
     public const string RankMark = ".portalito-rank";
 
+    /// <summary>The card's design: a card drawn with an older one is drawn again.</summary>
+    private const string Design = "2";
+
     /// <summary>
     /// Numbers the cards of the library at <paramref name="root"/> by place (its titles' <c>dateadded</c>, newest first,
     /// the first <paramref name="count"/> of today's ranked ones) and restores the others. Returns whether a file changed.
@@ -56,7 +59,7 @@ public static class RankedCards
         {
             File.WriteAllBytes(source, current);
         }
-        else if (written[0] == rank.ToString(CultureInfo.InvariantCulture))
+        else if (written[0] == Design + ":" + rank.ToString(CultureInfo.InvariantCulture))
         {
             return false;
         }
@@ -73,7 +76,7 @@ public static class RankedCards
         }
 
         File.WriteAllBytes(target, card);
-        File.WriteAllText(mark, rank.ToString(CultureInfo.InvariantCulture) + "|" + Hash(card));
+        File.WriteAllText(mark, Design + ":" + rank.ToString(CultureInfo.InvariantCulture) + "|" + Hash(card));
         return true;
     }
 

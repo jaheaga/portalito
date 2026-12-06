@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.2.0.0 — 2026-12-06
+
+A home screen like a streaming service's, on the web and in Wholphin: a banner, a Top 10, rows that change every day
+and follow each person's taste, and rows built from what each person just watched.
+
+### Added
+
+- **"Destacados"** (`FeaturedRow`, on by default). Each person's home opens on their first six "Para ti" titles:
+  - on the web, as a rotating banner with backdrop, logo and synopsis (a script the plugin serves and adds to the web
+    client's page);
+  - in Wholphin, as a first row of extra-large cards, so the app's header shows the title's backdrop, logo and
+    synopsis. The "Para ti" row then continues from the seventh title.
+- **"Top 10 de hoy"** (key `top-10`). TMDB's ten most popular movies and series of the day that the portal has, ranked,
+  right after "Para ti", as wide cards with the place drawn large beside the image. Refreshed daily.
+- **"Porque viste X"** (`BecauseYouWatchedRows`, on by default). Up to two rows per person, after the new titles: TMDB's
+  recommendations for something they watched lately (or in their imported history), among Portalito's libraries. Web
+  and Wholphin. New endpoints `GET Portalito/BecauseYouWatched?slot=n` and `GET Portalito/BecauseYouWatched/Rows`.
+- **Rows that change every day** (`RotateRows`, on by default). Platform, genre, series and custom rows keep their four
+  newest titles first and bring twelve others from the whole library right after, different each day and the same for
+  everyone all day.
+- **Genre and series rows in each person's order** (`PersonalRowOrder`, on by default). Someone who watches horror gets
+  "Terror" first; someone who watches family films, "En familia". Matched from the genres of what they watched lately.
+- **Logos on wide cards** (`LogoOnCards`, on by default). A title with no landscape image of its own, whose wide card
+  was its plain backdrop, gets its logo drawn on it.
+
+### Changed
+
+- Series' `tvshow.nfo` now carries their TMDB id in a `portalito_tmdb` element, which Jellyfin ignores (a TMDB provider
+  id could change what a series' watch data is keyed by). It fills in as series are refreshed, within a day.
+- `GET Portalito/ForYou` takes `startIndex`.
+
 ## 1.1.2.0 — 2026-12-06
 
 A home screen that reads like a streaming service on the web and in Wholphin alike, "Para ti" without what people

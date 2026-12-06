@@ -357,6 +357,26 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
     (that authenticates the request); its body is then replaced by the caller's own rows -- "Continue watching", their
     "Para ti" (`CustomEndpoint` → `Portalito/ForYou`), then each library of their `UserViews` in order (`ByParent`,
     newest first; live ones as small squares). Channels, live TV, music, playlists and collections are skipped.
+- **Top 10 de hoy** (`RecentLibraries.Top`, `RecentSyncTask.TopAsync`): a shared mixed library like "Para ti"
+  (`Target.Ranked`; `Target.Mixed` covers both), TMDB `trending/all/day` resolved in the portal, ten titles dated by
+  place. `RankedCards` redraws each of the ten's landscape image with its place (`CollageRenderer.RenderRanked`),
+  keeping the title's own image in `.portalito-landscape-source` and restoring it when the title leaves the ten.
+- **Rotation** (`Rotation`, `RotateRows`): for category libraries, after the sync, the day's front (4 newest + 12
+  drawn by a hash of library, day and title) is re-dated with `RankAdded`; a title's own date waits in
+  `.portalito-natural` and comes back when it leaves the front. Own dates are whole days, re-dated ones never are.
+- **Personal order** (`PersonalRowOrder`): `RecentLibraries.Personal` reorders the genre and series libraries inside
+  their band by `RecentLibraries.Affinity` -- each library's three most common genres against the genre counts of the
+  person's last 200 played titles.
+- **Logo cards** (`LogoCards`): a folder whose landscape image is byte-identical to its backdrop gets
+  `CollageRenderer.RenderWithLogo`; `.portalito-logo-card` holds the size written.
+- **Porque viste X** (`BecauseYouWatched`, singleton): an index of the plugin's libraries' titles by TMDB id (movies by
+  provider id, series by `portalito_tmdb` in `tvshow.nfo`), rebuilt every 30 min; per person, the latest titles watched
+  (played, in progress, then imported) are tried in turn, each one's TMDB recommendations kept when 5+ are in the index
+  and unwatched. Kept 30 min per person.
+- **Web home script** (`Web/banner.js`, served by `PortalitoWebController`, added to `/web/index.html` by
+  `HomeTitlesMiddleware.WithBanner` with `window.ptlHome` flags): "Destacados" banner above the home sections
+  (`Portalito/ForYou?limit=6`) and "Porque viste X" rows after the new titles' rows. It watches the DOM, so it survives
+  the web client's page changes; a failure leaves the home as it was.
 - **Users** (`Users/UserSetup`, an `IHostedService`; `NewUserConsumer` for Jellyfin's `UserCreatedEventArgs`): each
   step once per user, remembered in `portalito/users.json` so later admin changes stay.
   - **New user** (`NewUserSetup`): 20 s after creation (the dashboard saves its access choices right after creating),

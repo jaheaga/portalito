@@ -242,6 +242,12 @@ public class HomeLayoutTests
         Assert.False(HomeTitlesMiddleware.IsWebIndex("/web/main.js"));
     }
 
+    [Theory]
+    [InlineData("Scrubs (2026)", "Scrubs")]
+    [InlineData("Doctor Who", "Doctor Who")]
+    [InlineData("1917", "1917")]
+    public void Row_titles_drop_a_trailing_year(string name, string expected) => Assert.Equal(expected, BecauseYouWatched.CleanTitle(name));
+
     // ---- refresh and users ----
 
     [Fact]

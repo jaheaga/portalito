@@ -363,6 +363,40 @@ public sealed class TmdbClient
         return entries;
     }
 
+    /// <summary>
+    /// TMDB's recommendations, then its similar titles, three pages of each, in that order without repeats: a wider list
+    /// than <see cref="RecommendationsAsync"/>, for matching against a fixed set of titles ("Porque viste X"). Ids and kinds
+    /// only matter there, so only the Spanish pages are read. Cached like the recommendations.
+    /// </summary>
+    public async Task<IReadOnlyList<TmdbEntry>> RelatedAsync(int id, bool isSeries, CancellationToken cancellationToken)
+    {
+        var path = (isSeries ? "tv/" : "movie/") + id.ToString(CultureInfo.InvariantCulture);
+        if (_recommendations.TryGet(path + "#related", out var cached))
+        {
+            return cached;
+        }
+
+        var empty = new Dictionary<string, string>(StringComparer.Ordinal);
+        var english = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var all = new List<TmdbEntry>();
+        foreach (var kind in new[] { "/recommendations", "/similar" })
+        {
+            for (var page = 1; page <= 3; page++)
+            {
+                var results = await ListPageAsync(path + kind, empty, Language, page, cancellationToken).ConfigureAwait(false);
+                all.AddRange(TmdbLists.ToEntries(results, english, isSeries, PosterBase));
+                if (results.Count < 20)
+                {
+                    break;
+                }
+            }
+        }
+
+        var entries = all.DistinctBy(e => e.Id).ToList();
+        _recommendations.Set(path + "#related", entries);
+        return entries;
+    }
+
     private async Task<IReadOnlyList<JsonObject>> ListPageAsync(string path, IReadOnlyDictionary<string, string> query, string language, int page, CancellationToken cancellationToken)
     {
         var full = new Dictionary<string, string>(query, StringComparer.Ordinal)

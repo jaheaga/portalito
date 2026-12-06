@@ -53,7 +53,7 @@ public sealed class RankedCardsTests : IDisposable
         Assert.True(RankedCards.Apply(_root, folders, Today, 10));
         Assert.True(File.Exists(Path.Combine(_root, "T0", "landscape.jpg")));
         Assert.False(File.Exists(Path.Combine(_root, "T0", "landscape.png")));
-        Assert.Equal("1", File.ReadAllText(Path.Combine(_root, "T0", RankedCards.RankMark)).Split('|')[0]);
+        Assert.Equal("1", File.ReadAllText(Path.Combine(_root, "T0", RankedCards.RankMark)).Split('|')[0].Split(':')[1]);
         Assert.True(File.Exists(Path.Combine(_root, "T10", "landscape.png")));
         Assert.False(File.Exists(Path.Combine(_root, "T10", RankedCards.SourceMark)));
 
@@ -66,7 +66,7 @@ public sealed class RankedCardsTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_root, "T0", RankedCards.SourceMark)));
         Assert.Equal(Solid(new SKColor(0, 40, 90)), File.ReadAllBytes(Path.Combine(_root, "T0", "landscape.png")));
         Assert.False(File.Exists(Path.Combine(_root, "T0", "landscape.jpg")));
-        Assert.Equal("1", File.ReadAllText(Path.Combine(_root, "T1", RankedCards.RankMark)).Split('|')[0]);
+        Assert.Equal("1", File.ReadAllText(Path.Combine(_root, "T1", RankedCards.RankMark)).Split('|')[0].Split(':')[1]);
     }
 
     [Fact]

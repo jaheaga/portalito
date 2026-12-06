@@ -31,11 +31,11 @@
             '.ptlBanner-dots{position:absolute;right:3%;bottom:6%;z-index:1;display:flex;gap:.5em}',
             '.ptlBanner-dot{width:.7em;height:.7em;border-radius:50%;border:0;padding:0;background:rgba(255,255,255,.4);cursor:pointer}',
             '.ptlBanner-dot.ptlBanner-on{background:#fff}',
-            '.ptlBecause-scroller{display:flex;gap:.8em;overflow-x:auto;padding:.2em 3.3% 1em;scroll-snap-type:x proximity}',
-            '.ptlBecause-card{flex:0 0 auto;width:min(26vw,360px);min-width:200px;color:inherit;text-decoration:none;scroll-snap-align:start}',
+            '.ptlBecause-scroller{display:flex;gap:1.2em;overflow-x:auto;padding-top:.2em;padding-bottom:1em;scroll-snap-type:x proximity;scrollbar-width:none}',
+            '.ptlBecause-card{flex:0 0 auto;width:clamp(200px,17.5vw,320px);color:inherit;text-decoration:none;scroll-snap-align:start}',
             '.ptlBecause-img{aspect-ratio:16/9;border-radius:.3em;background:#222 center/cover no-repeat}',
             '.ptlBecause-card:focus .ptlBecause-img,.ptlBecause-card:hover .ptlBecause-img{outline:3px solid #00a4dc}',
-            '.ptlBecause-name{margin-top:.4em;font-size:.95em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+            '.ptlBecause-name{margin-top:.5em;font-size:.95em;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '@media (max-width:50em){.ptlBanner{height:46vh}.ptlBanner-text{width:88%;bottom:14%}.ptlBanner-title{font-size:1.6em}.ptlBanner-overview{-webkit-line-clamp:2}.ptlBanner-logo{max-height:5em}}'
         ].join('\n');
         document.head.appendChild(css);
@@ -143,7 +143,7 @@
         title.textContent = row.Title;
         head.appendChild(title);
         var scroller = document.createElement('div');
-        scroller.className = 'ptlBecause-scroller';
+        scroller.className = 'ptlBecause-scroller padded-left padded-right';
         row.Items.forEach(function (item) {
             var card = document.createElement('a');
             card.className = 'ptlBecause-card';

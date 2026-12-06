@@ -60,6 +60,24 @@ public sealed class BecauseYouWatched
     /// <summary>The titles of Portalito's libraries by TMDB id ("m:603", "s:1396"), and the reverse, at one moment.</summary>
     private sealed record Index(DateTime At, IReadOnlyDictionary<string, Guid> ByTmdb, IReadOnlyDictionary<Guid, string> ById);
 
+    /// <summary>
+    /// The person's rows if they're known already (even a while old), without waiting; otherwise none, while they're worked
+    /// out in the background for the next time. For a home that must answer fast (Wholphin's).
+    /// </summary>
+    public IReadOnlyList<BecauseRow> RowsIfReady(User user)
+    {
+        if (!_byUser.TryGetValue(user.Id, out var kept) || DateTime.UtcNow - kept.At >= KeptFor)
+        {
+            _ = Task.Run(() => RowsAsync(user, CancellationToken.None));
+        }
+
+        return kept.Rows ?? Array.Empty<BecauseRow>();
+    }
+
+    /// <summary>A watched title's name for a row's title: without a trailing year ("Scrubs (2026)" is "Scrubs").</summary>
+    public static string CleanTitle(string name)
+        => System.Text.RegularExpressions.Regex.Replace(name, @"\s*\(\d{4}\)\s*$", string.Empty);
+
     /// <summary>The person's rows (fewer when too little matches; none without a TMDB key or history).</summary>
     public async Task<IReadOnlyList<BecauseRow>> RowsAsync(User user, CancellationToken cancellationToken)
     {
@@ -102,7 +120,7 @@ public sealed class BecauseYouWatched
             }
 
             var series = key.StartsWith("s:", StringComparison.Ordinal);
-            var recommended = await tmdb.RecommendationsAsync(int.Parse(key[2..], CultureInfo.InvariantCulture), series, cancellationToken).ConfigureAwait(false);
+            var recommended = await tmdb.RelatedAsync(int.Parse(key[2..], CultureInfo.InvariantCulture), series, cancellationToken).ConfigureAwait(false);
             var items = recommended
                 .Select(r => index.ByTmdb.GetValueOrDefault((r.IsSeries ? "s:" : "m:") + r.Id))
                 .Where(id => id != Guid.Empty && !used.Contains(id) && !Watched(user, id))
@@ -112,7 +130,7 @@ public sealed class BecauseYouWatched
             if (items.Count >= MinItems)
             {
                 used.UnionWith(items);
-                rows.Add(new BecauseRow("Porque viste " + title, items));
+                rows.Add(new BecauseRow("Porque viste " + CleanTitle(title), items));
             }
         }
 
