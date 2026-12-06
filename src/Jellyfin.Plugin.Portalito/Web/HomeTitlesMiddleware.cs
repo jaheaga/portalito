@@ -23,6 +23,21 @@ public sealed partial class HomeTitlesMiddleware
 
     public HomeTitlesMiddleware(RequestDelegate next) => _next = next;
 
+    /// <summary>Whether <paramref name="path"/> is the web client's page (<c>/web/</c> or <c>/web/index.html</c>, under any base URL).</summary>
+    public static bool IsWebIndex(string? path)
+        => path is not null && (path.EndsWith("/web/", StringComparison.OrdinalIgnoreCase) || path.EndsWith("/web/index.html", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The web client's page with the "Destacados" banner script (<c>Portalito/Web/banner.js</c>, relative to the page so
+    /// any base URL works) loaded before <c>&lt;/body&gt;</c>; unchanged when it has no body or already loads it.
+    /// </summary>
+    public static string WithBanner(string html)
+    {
+        const string Tag = "<script src=\"../Portalito/Web/banner.js\" defer></script>";
+        var end = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
+        return end < 0 || html.Contains("Portalito/Web/banner.js", StringComparison.Ordinal) ? html : html.Insert(end, Tag);
+    }
+
     /// <summary>Whether <paramref name="path"/> is one of jellyfin-web's language files (under any base URL).</summary>
     public static bool IsLanguageFile(string? path)
         => path is not null && path.Contains("/web/", StringComparison.OrdinalIgnoreCase) && LanguageFile().IsMatch(path);
@@ -147,6 +162,13 @@ public sealed partial class HomeTitlesMiddleware
             }
         }
 
+        if (HttpMethods.IsGet(context.Request.Method) && IsWebIndex(context.Request.Path.Value)
+            && Plugin.Instance?.Configuration is { FeaturedRow: true, LibrariesEnabled: true })
+        {
+            await RewriteBodyAsync(context, WithBanner).ConfigureAwait(false);
+            return;
+        }
+
         if (HttpMethods.IsGet(context.Request.Method) && IsBrandingCss(context.Request.Path.Value))
         {
             await RewriteAsync(context, ForYouCss(ForYouLibraries(library))).ConfigureAwait(false);
@@ -157,7 +179,7 @@ public sealed partial class HomeTitlesMiddleware
         {
             // Companion answers first (it signs the person in); its rows are then replaced by the person's own home.
             await RewriteBodyAsync(context, json => Plugin.Instance?.Configuration.WholphinHome == true && Caller(context, users) is { } user
-                ? WholphinHome.Build(WholphinHome.Libraries(user, views))
+                ? WholphinHome.Build(WholphinHome.Libraries(user, views), Plugin.Instance.Configuration.FeaturedRow)
                 : FixWholphinViewOptions(json)).ConfigureAwait(false);
             return;
         }

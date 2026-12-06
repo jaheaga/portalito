@@ -378,6 +378,13 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool WholphinHome { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether each person's home opens on "Destacados": their first "Para ti" titles in
+    /// large -- a rotating banner on the web, a row of extra-large cards in Wholphin (whose header then shows the title's
+    /// backdrop, logo and synopsis). On by default.
+    /// </summary>
+    public bool FeaturedRow { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a user created on the server gets the access the home screen needs, once,
     /// shortly after they're created (so after the dashboard saved its own choices): every library and channel, no live TV
     /// (Portalito's live channels are in its "En vivo" libraries), hidden from the sign-in screen when

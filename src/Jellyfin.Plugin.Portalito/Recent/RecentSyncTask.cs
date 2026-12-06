@@ -134,7 +134,15 @@ public sealed class RecentSyncTask : IScheduledTask
         Func<PortalitoServices, CancellationToken, Task<Titles?>> Fetch,
         string? LiveFolder = null,
         ForYouUser? ForUser = null,
-        bool Rotates = false);
+        bool Rotates = false,
+        bool Ranked = false)
+    {
+        /// <summary>A library of movies and series side by side ("Para ti", "Top 10 de hoy"), with art in high resolution.</summary>
+        public bool Mixed => ForUser is not null || Ranked;
+
+        /// <summary>The tag its titles carry so only their owner sees them ("Para ti"); null for a shared library.</summary>
+        public string? OwnerTag => ForUser is null ? null : FollowLibrary.OwnerTag(ForUser.Id);
+    }
 
     public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
         => RunAsync(progress, forYouOnly: false, cancellationToken);
@@ -288,7 +296,7 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         var ours = found.Select(f => f.Id!.Value).ToList();
-        var lead = found.Where(f => f.Plan.Group == LibraryGroup.ForYou).Select(f => f.Id!.Value).ToHashSet();
+        var lead = found.Where(f => f.Plan.Group is LibraryGroup.ForYou or LibraryGroup.Top).Select(f => f.Id!.Value).ToHashSet();
         var seasonal = found.Where(f => inSeason.Contains(f.Plan.Name)).Select(f => f.Id!.Value).ToHashSet();
         var last = found.Where(f => f.Plan.Group == LibraryGroup.Live).Select(f => f.Id!.Value).ToHashSet();
 
@@ -371,6 +379,16 @@ public sealed class RecentSyncTask : IScheduledTask
                 }
 
                 targets.Add(new Target(library.Key, spec, root, store, false, "recomendaciones", ForYou.Cap, DatedByEpisodes: false, GuardPartial: false, (s, ct) => ForYouAsync(s, browser, who, channelId, ct), ForUser: who));
+                continue;
+            }
+
+            if (library.Group == LibraryGroup.Top)
+            {
+                if (browser is not null)
+                {
+                    targets.Add(new Target(library.Key, spec, root, store, false, "tendencias de hoy", RecentLibraries.TopCount, DatedByEpisodes: false, GuardPartial: false, (s, ct) => TopAsync(s, browser, ct), Ranked: true));
+                }
+
                 continue;
             }
 
@@ -629,6 +647,12 @@ public sealed class RecentSyncTask : IScheduledTask
             ForYou.MarkStarter(Path.Combine(RecentLibraries.ForYouRoot(config, _paths.DataPath), who.Id.ToString("N", CultureInfo.InvariantCulture)), ranked.Count == 0);
         }
 
+        return InRankOrder(resolved);
+    }
+
+    /// <summary>Titles matched in the portal as movies and series seasons, each dated by its place so the home row keeps that order.</summary>
+    private Titles InRankOrder(IReadOnlyList<RowTitle> resolved)
+    {
         var today = DateTime.Now;
         var movies = new List<RecentMovie>();
         var seasons = new List<(string SeasonId, DateTime? Released)>();
@@ -649,6 +673,40 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         return new Titles(movies, seasons);
+    }
+
+    /// <summary>TMDB's trending movies and series of the day: what "Top 10 de hoy" ranks.</summary>
+    private static readonly FeaturedRow TrendingToday = new("Top 10 de hoy", "trending", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["window"] = "day" });
+
+    /// <summary>
+    /// "Top 10 de hoy": TMDB's trending titles of the day, in their order, that the portal has (the first
+    /// <see cref="RecentLibraries.TopCount"/>). Null when it can't tell right now (the library stays as it was).
+    /// </summary>
+    private async Task<Titles?> TopAsync(PortalitoServices services, DiscoveryBrowser browser, CancellationToken cancellationToken)
+    {
+        if (services.Tmdb is not { } tmdb)
+        {
+            return null;
+        }
+
+        try
+        {
+            var trending = await tmdb.ListAsync(TrendingToday, cancellationToken).ConfigureAwait(false);
+            var (resolved, failed) = await browser.ResolveAllAsync(services.Portal, trending, RecentLibraries.TopCount, cancellationToken).ConfigureAwait(false);
+            if (failed > 0 && resolved.Count < RecentLibraries.TopCount)
+            {
+                _logger.LogWarning("Novedades: the portal didn't answer {Failed} searches for \"Top 10 de hoy\"; left as it was", failed);
+                return null;
+            }
+
+            return InRankOrder(resolved);
+        }
+        catch (Exception ex) when (ex is PortalException or HttpRequestException or System.Text.Json.JsonException
+                                   || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            _logger.LogWarning("Novedades: \"Top 10 de hoy\" couldn't be built ({Reason})", ex.Message);
+            return null;
+        }
     }
 
     private static string ForYouName(ForYouUser who) => RecentLibraries.ForYou(who).Name;
@@ -810,7 +868,7 @@ public sealed class RecentSyncTask : IScheduledTask
 
         var library = await host.FindNamedAsync(root).ConfigureAwait(false);
         var usersChanged = library is null ? 0 : await host.HideAndShareAsync(library.Id, channelId).ConfigureAwait(false);
-        var mixed = target.ForUser is not null;
+        var mixed = target.Mixed;
         var watched = library is null ? new HashSet<string>(StringComparer.Ordinal)
             : mixed ? InProgress(library)
             : InUse(library, target.Shows);
@@ -845,6 +903,18 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         var changed = synced.Changed;
+        if (target.Ranked)
+        {
+            try
+            {
+                changed |= RankedCards.Apply(root, ExistingFolders(root), DateTime.Now, target.ShowCap);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Novedades: couldn't number the cards of {Library}", target.Spec.Name);
+            }
+        }
+
         if (target.Rotates)
         {
             try
@@ -1065,14 +1135,14 @@ public sealed class RecentSyncTask : IScheduledTask
     {
         var root = target.Root;
         var newest = await WithTmdbAsync(services, movies, cancellationToken).ConfigureAwait(false);
-        if (target.ForUser is not null)
+        if (target.Mixed)
         {
-            newest = await HdMoviesAsync(services, newest, FollowLibrary.OwnerTag(target.ForUser.Id), cancellationToken).ConfigureAwait(false);
+            newest = await HdMoviesAsync(services, newest, target.OwnerTag, cancellationToken).ConfigureAwait(false);
         }
 
         progress.Report(35);
 
-        var existing = ExistingFolders(root, target.ForUser is null ? null : folder => File.Exists(Path.Combine(root, folder, RecentFiles.MovieStem + ".strm")));
+        var existing = ExistingFolders(root, !target.Mixed ? null : folder => File.Exists(Path.Combine(root, folder, RecentFiles.MovieStem + ".strm")));
         var changed = false;
         for (var i = 0; i < newest.Count; i++)
         {
@@ -1080,7 +1150,7 @@ public sealed class RecentSyncTask : IScheduledTask
             var movie = newest[i];
             try
             {
-                if (target.ForUser is not null)
+                if (target.Mixed)
                 {
                     changed |= ResetArt(Path.Combine(root, RecentFiles.MovieFolder(movie)));
                 }
@@ -1091,7 +1161,7 @@ public sealed class RecentSyncTask : IScheduledTask
                     RecentFiles.Images(movie),
                     existing.GetValueOrDefault(movie.ContentId),
                     cancellationToken).ConfigureAwait(false);
-                if (target.ForUser is not null)
+                if (target.Mixed)
                 {
                     MarkArt(Path.Combine(root, RecentFiles.MovieFolder(movie)));
                 }
@@ -1131,9 +1201,9 @@ public sealed class RecentSyncTask : IScheduledTask
             }
 
             // In "Para ti" it no longer is a pick: after the ranked ones, not where it once ranked.
-            if (target.ForUser is not null)
+            if (target.Mixed)
             {
-                changed |= RecentFiles.RedateMovie(Path.Combine(root, folder), RecentPlanner.RankAdded(DateTime.Now, ForYou.Cap + kept + 1));
+                changed |= RecentFiles.RedateMovie(Path.Combine(root, folder), RecentPlanner.RankAdded(DateTime.Now, target.ShowCap + kept + 1));
             }
 
             kept += watched.Contains(id) ? 1 : 0;
@@ -1245,7 +1315,7 @@ public sealed class RecentSyncTask : IScheduledTask
     /// Movies' art in high resolution: fanart.tv's (with the key) first, else TMDB's at its larger sizes, else what they
     /// had; the portal's poster stays as the last fallback.
     /// </summary>
-    private async Task<IReadOnlyList<RecentMovie>> HdMoviesAsync(PortalitoServices services, IReadOnlyList<RecentMovie> movies, string owner, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<RecentMovie>> HdMoviesAsync(PortalitoServices services, IReadOnlyList<RecentMovie> movies, string? owner, CancellationToken cancellationToken)
     {
         var fanart = FanartClient.For(Plugin.Instance?.Configuration.FanartApiKey);
         using var slots = new SemaphoreSlim(TmdbConcurrency);
@@ -1282,7 +1352,7 @@ public sealed class RecentSyncTask : IScheduledTask
     }
 
     /// <summary>A show's art in high resolution, as for movies (fanart.tv knows series by TVDB id, which TMDB gives).</summary>
-    private async Task<MirrorShow> HdShowAsync(PortalitoServices services, string root, MirrorShow show, string owner, CancellationToken cancellationToken)
+    private async Task<MirrorShow> HdShowAsync(PortalitoServices services, string root, MirrorShow show, string? owner, CancellationToken cancellationToken)
     {
         var art = FanartArt.None;
         if (FanartClient.For(Plugin.Instance?.Configuration.FanartApiKey) is { } fanart && show.TmdbId is { } tmdbId && services.Tmdb is { } tmdb)
@@ -1397,9 +1467,9 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         progress.Report(15);
-        var forYou = target.ForUser is not null;
+        var forYou = target.Mixed;
         var stamp = (forYou ? "p2:" : "n1:") + ShowMirror.FilesStamp(services);
-        var existing = ExistingFolders(root, target.ForUser is null ? null : folder => File.Exists(Path.Combine(root, folder, "tvshow.nfo")));
+        var existing = ExistingFolders(root, !target.Mixed ? null : folder => File.Exists(Path.Combine(root, folder, "tvshow.nfo")));
         var partial = target.GuardPartial && RecentPlanner.LooksPartial(current.Count, existing.Count);
         var changed = false;
 
@@ -1407,7 +1477,7 @@ public sealed class RecentSyncTask : IScheduledTask
         // short -- and still refreshed (new episodes, re-signed files), dated as they were last written.
         // In "Para ti" a kept show is no longer a pick: dated after the ranked ones.
         var keptShows = existing.Keys.Where(id => !taken.Contains(id) && (partial || watched.Contains(id)))
-            .Select((id, n) => (ShowId: id, Released: forYou ? RecentPlanner.RankAdded(DateTime.Now, ForYou.Cap + n + 1) : WrittenAdded(Path.Combine(root, existing[id]))))
+            .Select((id, n) => (ShowId: id, Released: forYou ? RecentPlanner.RankAdded(DateTime.Now, target.ShowCap + n + 1) : WrittenAdded(Path.Combine(root, existing[id]))))
             .ToList();
         var all = current.Concat(keptShows).ToList();
         var today = DateTime.Now;
@@ -1426,7 +1496,7 @@ public sealed class RecentSyncTask : IScheduledTask
             var artApplied = false;
             changed |= await mirror.MirrorAsync(services, writer, store, root, showId, stamp, date, cancellationToken, forYou ? async (show, ct) =>
             {
-                var hd = await HdShowAsync(services, root, show, FollowLibrary.OwnerTag(target.ForUser!.Id), ct).ConfigureAwait(false);
+                var hd = await HdShowAsync(services, root, show, target.OwnerTag, ct).ConfigureAwait(false);
                 artApplied = true;
                 return hd;
             } : null).ConfigureAwait(false);

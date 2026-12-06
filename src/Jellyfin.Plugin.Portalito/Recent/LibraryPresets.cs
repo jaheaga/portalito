@@ -6,6 +6,9 @@ public enum LibraryGroup
     /// <summary>"Para ti": one library per user, recommended from what they watched, first of all (key <c>for-you-&lt;user id&gt;</c>).</summary>
     ForYou,
 
+    /// <summary>"Top 10 de hoy": today's most popular movies and series the portal has, ranked, right after "Para ti" (key <c>top-10</c>).</summary>
+    Top,
+
     /// <summary>The three ranked "Novedades" libraries, each fed by a portal catalog.</summary>
     Novedades,
 

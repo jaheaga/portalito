@@ -89,7 +89,7 @@ public class PortalitoAdminController : ControllerBase
                 ? _library.GetItemsResult(new InternalItemsQuery
                 {
                     IncludeItemTypes = p.LiveFolder is not null ? new[] { BaseItemKind.Video }
-                        : p.ForUser is not null ? new[] { BaseItemKind.Movie, BaseItemKind.Series }
+                        : p.ForUser is not null || p.Group == LibraryGroup.Top ? new[] { BaseItemKind.Movie, BaseItemKind.Series }
                         : new[] { p.Shows ? BaseItemKind.Series : BaseItemKind.Movie },
                     AncestorIds = new[] { libraryId },
                     Recursive = true,

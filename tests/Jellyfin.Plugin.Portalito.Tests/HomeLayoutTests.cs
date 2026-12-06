@@ -185,6 +185,63 @@ public class HomeLayoutTests
         Assert.Equal("FIT", rows[3]!["viewOptions"]!["contentScale"]!.GetValue<string>());
     }
 
+    [Fact]
+    public void Top_10_is_a_shared_mixed_library_right_after_para_ti_that_needs_tmdb()
+    {
+        var plan = RecentLibraries.Plan(new PluginConfiguration { TmdbApiKey = "k" }, Data, new[] { new ForYouUser(Guid.NewGuid(), "Ana") });
+
+        Assert.Equal(new[] { LibraryGroup.ForYou, LibraryGroup.Top }, plan.Take(2).Select(p => p.Group));
+        var top = plan[1];
+        Assert.Equal("Top 10 de hoy", top.Name);
+        Assert.Null(top.Spec!.Type);
+        Assert.Null(top.Spec.OnlyFor);
+        Assert.True(top.Active);
+        Assert.True(RecentLibraries.IsMarker(top.Marker!));
+
+        Assert.Equal("Needs a TMDB API key", RecentLibraries.Plan(new PluginConfiguration(), Data).Single(p => p.Key == RecentLibraries.TopKey).Problem);
+        Assert.False(RecentLibraries.Plan(new PluginConfiguration { TmdbApiKey = "k", DisabledLibraries = "top-10" }, Data).Single(p => p.Key == RecentLibraries.TopKey).Enabled);
+    }
+
+    [Fact]
+    public void Wholphin_draws_top_10_as_wide_cards()
+    {
+        var rows = JsonNode.Parse(WholphinHome.Build(new[] { new HomeLibrary(Guid.NewGuid(), HomeRowKind.Wide) }))!["rows"]!.AsArray();
+
+        Assert.Equal("WIDE", rows[1]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
+        Assert.Equal("THUMB", rows[1]!["viewOptions"]!["imageType"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Destacados_leads_the_wholphin_home_and_para_ti_continues_after_it()
+    {
+        var rows = JsonNode.Parse(WholphinHome.Build(new[] { new HomeLibrary(Guid.NewGuid(), HomeRowKind.ForYou) }, featured: true))!["rows"]!.AsArray();
+
+        Assert.Equal("Destacados", rows[0]!["title"]!.GetValue<string>());
+        Assert.Equal(260, rows[0]!["viewOptions"]!["heightDp"]!.GetValue<int>());
+        Assert.Equal("limit", rows[0]!["query"]![0]!["key"]!.GetValue<string>());
+        Assert.Equal("6", rows[0]!["query"]![0]!["value"]!.GetValue<string>());
+        Assert.Equal("ContinueWatchingCombined", rows[1]!["type"]!.GetValue<string>());
+        Assert.Equal("startIndex", rows[2]!["query"]![0]!["key"]!.GetValue<string>());
+
+        // Without a "Para ti" there's nothing to feature.
+        var plain = JsonNode.Parse(WholphinHome.Build(new[] { new HomeLibrary(Guid.NewGuid(), HomeRowKind.Library) }, featured: true))!["rows"]!.AsArray();
+        Assert.Equal("ContinueWatchingCombined", plain[0]!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void The_web_page_loads_the_banner_once()
+    {
+        var page = "<html><body><div id=app></div></body></html>";
+        var once = HomeTitlesMiddleware.WithBanner(page);
+
+        Assert.Contains("<script src=\"../Portalito/Web/banner.js\" defer></script></body>", once, StringComparison.Ordinal);
+        Assert.Equal(once, HomeTitlesMiddleware.WithBanner(once));
+        Assert.Equal("no body", HomeTitlesMiddleware.WithBanner("no body"));
+        Assert.True(HomeTitlesMiddleware.IsWebIndex("/web/index.html"));
+        Assert.True(HomeTitlesMiddleware.IsWebIndex("/jellyfin/web/"));
+        Assert.False(HomeTitlesMiddleware.IsWebIndex("/web/main.js"));
+    }
+
     // ---- refresh and users ----
 
     [Fact]

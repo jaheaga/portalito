@@ -161,6 +161,23 @@ public static partial class RecentLibraries
         new[] { "Movie", "Series", "Season", "Episode" },
         OnlyFor: user.Id);
 
+    /// <summary>The "Top 10 de hoy" library's key in <c>DisabledLibraries</c>.</summary>
+    public const string TopKey = "top-10";
+
+    /// <summary>How many titles "Top 10 de hoy" holds.</summary>
+    public const int TopCount = 10;
+
+    /// <summary>
+    /// "Top 10 de hoy": today's ten most popular movies and series on TMDB that the portal has, ranked -- a mixed library
+    /// like "Para ti" (wide cards on the web), shared with everyone, with its own folder under <c>categorias</c>.
+    /// </summary>
+    public static readonly MirrorLibrarySpec Top = new(
+        "Top 10 de hoy",
+        null,
+        CategoryMarker("Top 10 de hoy"),
+        Hidden: false,
+        new[] { "Movie", "Series", "Season", "Episode" });
+
     /// <summary>
     /// Parses <c>LiveLibraryFolders</c>: "TV en vivo" folder names separated by <c>;</c> or new lines, in order; blanks
     /// and repeats (by folder slug) skipped.
@@ -397,6 +414,20 @@ public static partial class RecentLibraries
                 spec.MarkerFile,
                 ForUser: user.Id));
         }
+
+        // "Top 10 de hoy" right after (owner decision 2026-12-06).
+        list.Add(new PlannedLibrary(
+            TopKey,
+            Top.Name,
+            LibraryGroup.Top,
+            on && !disabled.Contains(TopKey),
+            hasTmdb ? null : "Needs a TMDB API key",
+            Top,
+            CategoryRoot(config, dataPath, Top.Name),
+            false,
+            null,
+            null,
+            Top.MarkerFile));
 
         void AddLive()
         {

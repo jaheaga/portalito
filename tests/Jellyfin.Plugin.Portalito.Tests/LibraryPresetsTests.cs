@@ -204,7 +204,7 @@ public class LibraryPresetsTests
             .Where(p => p.Spec is not null)
             .Select(p => new ExistingLibrary(p.Name, p.Root!, p.Spec!.MarkerFile))
             .ToList();
-        Assert.Equal(24, existing.Count);
+        Assert.Equal(25, existing.Count);
 
         // The TMDB key cleared for a while, the catalogs blanked by mistake, the Destacado row renamed: nothing goes.
         var broken = Config(tmdb: false, catalogs: false, custom: "Populares = Mis populares");

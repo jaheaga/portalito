@@ -20,6 +20,9 @@ public enum HomeRowKind
     /// <summary>One of the plugin's "En vivo" libraries: small square channel logos with names.</summary>
     Live,
 
+    /// <summary>A ranked row of movies and series ("Top 10 de hoy"): wide cards.</summary>
+    Wide,
+
     /// <summary>Any other library: posters, newest first.</summary>
     Library,
 }
@@ -39,10 +42,28 @@ public static class WholphinHome
     /// <summary>The app's settings version this answer is written for (Wholphin 1.1: <c>SUPPORTED_HOME_PAGE_SETTINGS_VERSION</c>).</summary>
     public const int Version = 1;
 
-    /// <summary>The home for a user whose libraries, in their order, are <paramref name="libraries"/>.</summary>
-    public static string Build(IReadOnlyList<HomeLibrary> libraries)
+    /// <summary>How many of a person's "Para ti" titles lead the home as "Destacados" (the "Para ti" row starts after them).</summary>
+    public const int Featured = 6;
+
+    /// <summary>
+    /// The home for a user whose libraries, in their order, are <paramref name="libraries"/>; with
+    /// <paramref name="featured"/>, it opens on "Destacados": their first "Para ti" titles as extra-large cards, so the
+    /// app's header shows the first one's backdrop, logo and synopsis like a banner.
+    /// </summary>
+    public static string Build(IReadOnlyList<HomeLibrary> libraries, bool featured = false)
     {
-        var rows = new JsonArray { Row("ContinueWatchingCombined", Options(160, "WIDE", "THUMB", titles: true)) };
+        var rows = new JsonArray();
+        var forYouRow = libraries.Any(l => l.Kind == HomeRowKind.ForYou);
+        if (featured && forYouRow)
+        {
+            var top = Row("CustomEndpoint", Options(260, "WIDE", "THUMB"));
+            top["title"] = "Destacados";
+            top["endpoint"] = "Portalito/ForYou";
+            top["query"] = Query(("limit", Featured));
+            rows.Add(top);
+        }
+
+        rows.Add(Row("ContinueWatchingCombined", Options(160, "WIDE", "THUMB", titles: true)));
         foreach (var library in libraries)
         {
             switch (library.Kind)
@@ -51,7 +72,15 @@ public static class WholphinHome
                     var forYou = Row("CustomEndpoint", Options(200, "WIDE", "THUMB"));
                     forYou["title"] = library.Title ?? ForYou.Title;
                     forYou["endpoint"] = "Portalito/ForYou";
+                    if (featured)
+                    {
+                        forYou["query"] = Query(("startIndex", Featured));
+                    }
+
                     rows.Add(forYou);
+                    break;
+                case HomeRowKind.Wide:
+                    rows.Add(ByParent(library.Id, Options(180, "WIDE", "THUMB")));
                     break;
                 case HomeRowKind.Live:
                     rows.Add(ByParent(library.Id, Options(110, "SQUARE", "PRIMARY", titles: true, scale: "FIT")));
@@ -90,6 +119,11 @@ public static class WholphinHome
             return new HomeLibrary(library.Id, HomeRowKind.Skip);
         }
 
+        if (Has(RecentLibraries.Top.MarkerFile))
+        {
+            return new HomeLibrary(library.Id, HomeRowKind.Wide);
+        }
+
         if (Has("portalito-envivo-*.txt"))
         {
             return new HomeLibrary(library.Id, HomeRowKind.Live);
@@ -101,6 +135,9 @@ public static class WholphinHome
             _ => new HomeLibrary(library.Id, HomeRowKind.Skip),
         };
     }
+
+    private static JsonArray Query(params (string Key, int Value)[] entries)
+        => new(entries.Select(e => (JsonNode)new JsonObject { ["key"] = e.Key, ["value"] = e.Value.ToString(CultureInfo.InvariantCulture) }).ToArray());
 
     private static JsonObject Row(string type, JsonObject options) => new() { ["type"] = type, ["viewOptions"] = options };
 

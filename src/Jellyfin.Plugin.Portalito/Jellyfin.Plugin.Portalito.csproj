@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Configuration\configPage.html" />
+    <EmbeddedResource Include="Web\banner.js" LogicalName="Jellyfin.Plugin.Portalito.Web.banner.js" />
     <!-- The channel's built-in images; the source files and the script that draws them live in assets/branding. -->
     <EmbeddedResource Include="..\..\assets\branding\portalito-icon.png" LogicalName="Jellyfin.Plugin.Portalito.Branding.icon.png" />
     <EmbeddedResource Include="..\..\assets\branding\portalito-banner.png" LogicalName="Jellyfin.Plugin.Portalito.Branding.banner.png" />
