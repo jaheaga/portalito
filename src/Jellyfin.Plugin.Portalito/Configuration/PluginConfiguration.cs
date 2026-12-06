@@ -349,6 +349,20 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool ArrangeLibraries { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the platform, genre, series and custom libraries' home rows change every
+    /// day: their newest titles stay first and the day brings others from the whole library right after
+    /// (<see cref="Recent.Rotation"/>), the same for everyone all day. Off, they're ordered by release only. On by default.
+    /// </summary>
+    public bool RotateRows { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether each person's genre and series rows are ordered by their taste -- the genres
+    /// of what they watched lately against each library's main genres -- instead of the set order. Only with
+    /// <see cref="ArrangeLibraries"/>; someone who watched nothing yet gets the set order. On by default.
+    /// </summary>
+    public bool PersonalRowOrder { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets the libraries moved up to just after "Para ti" during part of the year: entries separated by
     /// <c>;</c> or new lines, each a library name and the days it's in season, <c>Navidad: 12-01 - 01-06</c>. Only with
     /// <see cref="ArrangeLibraries"/>; outside its days a library takes its usual place.

@@ -272,9 +272,9 @@ public static partial class RecentLibraries
     /// the user sees now in their current order; libraries they ordered but can't see keep a place after. Null when the
     /// order is already that.
     /// </summary>
-    public static Guid[]? Arrange(IReadOnlyList<Guid> displayed, IReadOnlyList<Guid> ordered, IReadOnlyList<Guid> ours, IReadOnlyCollection<Guid> lead, IReadOnlyCollection<Guid> seasonal, IReadOnlyCollection<Guid> last)
+    public static Guid[]? Arrange(IReadOnlyList<Guid> displayed, IReadOnlyList<Guid> ordered, IReadOnlyList<Guid> ours, IReadOnlyCollection<Guid> lead, IReadOnlyCollection<Guid> seasonal, IReadOnlyCollection<Guid> last, IReadOnlyDictionary<Guid, double>? affinity = null)
     {
-        var mine = ours.Where(displayed.Contains).ToList();
+        var mine = Personal(ours, affinity).Where(displayed.Contains).ToList();
         var result = mine.Where(lead.Contains)
             .Concat(mine.Where(id => seasonal.Contains(id) && !lead.Contains(id)))
             .Concat(displayed.Where(id => !ours.Contains(id)))
@@ -284,6 +284,30 @@ public static partial class RecentLibraries
         result.AddRange(ordered.Where(id => !result.Contains(id)));
         return result.SequenceEqual(ordered) ? null : result.ToArray();
     }
+
+    /// <summary>
+    /// <paramref name="ours"/> with the libraries <paramref name="affinity"/> scores (a person's genre and series rows)
+    /// reordered among their own places, best score first; ties, and every other library, keep the plan's order.
+    /// </summary>
+    public static IReadOnlyList<Guid> Personal(IReadOnlyList<Guid> ours, IReadOnlyDictionary<Guid, double>? affinity)
+    {
+        if (affinity is null || affinity.Count < 2)
+        {
+            return ours;
+        }
+
+        var band = ours.Where(affinity.ContainsKey).ToList();
+        var sorted = band.Select((id, i) => (id, i)).OrderByDescending(x => affinity[x.id]).ThenBy(x => x.i).Select(x => x.id).ToList();
+        var next = 0;
+        return ours.Select(id => affinity.ContainsKey(id) ? sorted[next++] : id).ToList();
+    }
+
+    /// <summary>
+    /// How much a person's taste matches a library: for each of the library's main genres (<paramref name="libraryGenres"/>),
+    /// how many of the titles they watched lately carry it (<paramref name="watched"/>, genre -> titles).
+    /// </summary>
+    public static double Affinity(IReadOnlyCollection<string> libraryGenres, IReadOnlyDictionary<string, int> watched)
+        => libraryGenres.Sum(g => watched.TryGetValue(g, out var n) ? n : 0);
 
     /// <summary>
     /// Parses <c>SeasonalLibraries</c>: entries separated by <c>;</c> or new lines, each a library name and the days it's

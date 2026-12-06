@@ -42,6 +42,31 @@ public class HomeLayoutTests
         Assert.Null(RecentLibraries.Arrange(order!, order!, ours, new[] { paraTi }, Array.Empty<Guid>(), Array.Empty<Guid>()));
     }
 
+    [Fact]
+    public void Genre_and_series_rows_follow_each_persons_taste_inside_their_band()
+    {
+        Guid nuevas = Guid.NewGuid(), netflix = Guid.NewGuid(), accion = Guid.NewGuid(), terror = Guid.NewGuid(), familia = Guid.NewGuid(), live = Guid.NewGuid();
+        var ours = new[] { nuevas, netflix, accion, terror, familia, live };
+        var taste = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Terror"] = 5, ["Suspense"] = 2, ["Familia"] = 1 };
+        var affinity = new Dictionary<Guid, double>
+        {
+            [accion] = RecentLibraries.Affinity(new[] { "Acción", "Aventura" }, taste),
+            [terror] = RecentLibraries.Affinity(new[] { "terror", "Suspense" }, taste),
+            [familia] = RecentLibraries.Affinity(new[] { "Familia", "Animación" }, taste),
+        };
+
+        Assert.Equal(new[] { nuevas, netflix, terror, familia, accion, live }, RecentLibraries.Personal(ours, affinity));
+        Assert.Equal(ours, RecentLibraries.Personal(ours, null));
+    }
+
+    [Fact]
+    public void A_person_with_no_history_keeps_the_set_order()
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
+
+        Assert.Equal(new[] { a, b }, RecentLibraries.Personal(new[] { a, b }, new Dictionary<Guid, double> { [a] = 0, [b] = 0 }));
+    }
+
     [Theory]
     [InlineData(2026, 12, 1, true)]
     [InlineData(2026, 12, 31, true)]

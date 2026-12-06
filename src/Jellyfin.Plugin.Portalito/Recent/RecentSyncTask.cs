@@ -133,7 +133,8 @@ public sealed class RecentSyncTask : IScheduledTask
         bool GuardPartial,
         Func<PortalitoServices, CancellationToken, Task<Titles?>> Fetch,
         string? LiveFolder = null,
-        ForYouUser? ForUser = null);
+        ForYouUser? ForUser = null,
+        bool Rotates = false);
 
     public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
         => RunAsync(progress, forYouOnly: false, cancellationToken);
@@ -290,11 +291,19 @@ public sealed class RecentSyncTask : IScheduledTask
         var lead = found.Where(f => f.Plan.Group == LibraryGroup.ForYou).Select(f => f.Id!.Value).ToHashSet();
         var seasonal = found.Where(f => inSeason.Contains(f.Plan.Name)).Select(f => f.Id!.Value).ToHashSet();
         var last = found.Where(f => f.Plan.Group == LibraryGroup.Live).Select(f => f.Id!.Value).ToHashSet();
+
+        // A person's genre and series rows follow their taste: each library's main genres, matched against what they watched.
+        var profiles = config.PersonalRowOrder
+            ? found.Where(f => f.Plan.Group is LibraryGroup.Genres or LibraryGroup.Series && !seasonal.Contains(f.Id!.Value))
+                .ToDictionary(f => f.Id!.Value, f => LibraryGenres(f.Id!.Value))
+            : new Dictionary<Guid, IReadOnlyCollection<string>>();
         var arranged = 0;
         foreach (var user in FollowLibrary.AllUsers(_users))
         {
             var displayed = _views.GetUserViews(new MediaBrowser.Model.Library.UserViewQuery { User = user }).Select(v => v.Id).ToList();
-            if (RecentLibraries.Arrange(displayed, user.GetPreferenceValues<Guid>(PreferenceKind.OrderedViews), ours, lead, seasonal, last) is { } order)
+            var taste = profiles.Count > 1 ? WatchedGenres(user) : null;
+            var affinity = taste is { Count: > 0 } ? profiles.ToDictionary(p => p.Key, p => RecentLibraries.Affinity(p.Value, taste)) : null;
+            if (RecentLibraries.Arrange(displayed, user.GetPreferenceValues<Guid>(PreferenceKind.OrderedViews), ours, lead, seasonal, last, affinity) is { } order)
             {
                 user.SetPreference(PreferenceKind.OrderedViews, order);
                 await _users.UpdateUserAsync(user).ConfigureAwait(false);
@@ -308,6 +317,35 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         return arranged;
+    }
+
+    /// <summary>A library's main genres: the three its titles carry most (in Spanish, as the libraries write them).</summary>
+    private IReadOnlyCollection<string> LibraryGenres(Guid libraryId)
+        => _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series }, AncestorIds = new[] { libraryId }, Limit = 200 })
+            .SelectMany(i => i.Genres.Select(GenreLabels.ToSpanish).Distinct(StringComparer.OrdinalIgnoreCase))
+            .GroupBy(g => g, StringComparer.OrdinalIgnoreCase)
+            .OrderByDescending(g => g.Count())
+            .Take(3)
+            .Select(g => g.Key)
+            .ToList();
+
+    /// <summary>How many of the titles a person watched lately carry each genre (a series counted once, by its own genres).</summary>
+    private Dictionary<string, int> WatchedGenres(User user)
+    {
+        var played = _library.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode },
+            IsPlayed = true,
+            OrderBy = new[] { (ItemSortBy.DatePlayed, SortOrder.Descending) },
+            Limit = 200,
+        });
+        return played
+            .Select(i => i is MediaBrowser.Controller.Entities.TV.Episode e ? (BaseItem?)e.Series : i)
+            .OfType<BaseItem>()
+            .DistinctBy(i => i.Id)
+            .SelectMany(i => i.Genres.Select(GenreLabels.ToSpanish).Distinct(StringComparer.OrdinalIgnoreCase))
+            .GroupBy(g => g, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Whether the library <paramref name="key"/> is still switched on (and buildable) in the latest saved settings.</summary>
@@ -370,7 +408,8 @@ public sealed class RecentSyncTask : IScheduledTask
                 CategoryCap,
                 DatedByEpisodes: true,
                 GuardPartial: true,
-                (s, ct) => RowAsync(s, browser, definition, series, ct)));
+                (s, ct) => RowAsync(s, browser, definition, series, ct),
+                Rotates: Plugin.Instance?.Configuration.RotateRows == true));
         }
 
         return targets;
@@ -806,6 +845,17 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         var changed = synced.Changed;
+        if (target.Rotates)
+        {
+            try
+            {
+                changed |= Rotation.Apply(root, ExistingFolders(root), target.Key, DateTime.Now);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Novedades: couldn't rotate {Library} today; its row keeps yesterday's order", target.Spec.Name);
+            }
+        }
 
         if (!StillWanted(target.Key))
         {

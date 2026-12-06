@@ -317,6 +317,20 @@
                         </label>
                         <div class="fieldDescription checkboxFieldDescription">Each person&rsquo;s &ldquo;Para ti&rdquo; first, then libraries in season, then this server&rsquo;s own libraries, then Portalito&rsquo;s in the order below, live TV last &mdash; on the web and in Wholphin. Off, people keep the order they set and new libraries go after theirs.</div>
                     </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="PersonalRowOrder" type="checkbox" is="emby-checkbox" />
+                            <span>Genre and series rows in each person&rsquo;s order</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">Someone who watches horror gets &ldquo;Terror&rdquo; first; someone who watches family films, &ldquo;En familia&rdquo;. Matched from the genres of what they watched lately. Needs &ldquo;Arrange everyone&rsquo;s home rows&rdquo;.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="RotateRows" type="checkbox" is="emby-checkbox" />
+                            <span>Rows change every day</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">The platform, genre, series and custom rows keep their 4 newest titles first and bring 12 others from the whole library right after, different every day and the same for everyone all day. Off, they&rsquo;re ordered by release only.</div>
+                    </div>
                     <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="SeasonalLibraries">Seasonal libraries</label>
                         <input id="SeasonalLibraries" type="text" is="emby-input" aria-describedby="SeasonalLibraries-desc" />
@@ -625,7 +639,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['SeasonalLibraries', 'text'], ['WholphinHome', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['WholphinHome', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
@@ -633,7 +647,7 @@
                 ['ProxyBaseUrl', 'text']
             ].map(function (f) { return { id: f[0], type: f[1] }; });
             // The server's defaults for settings a blank import or a missing value falls back to.
-            var defaults = { PlaybackSource: 'PortalOnly', LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
+            var defaults = { PlaybackSource: 'PortalOnly', LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, RotateRows: true, PersonalRowOrder: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
 
             // The Novedades libraries' catalog pickers live inside their library cards (built below), so they're created
             // up front -- the registry needs them before the library list arrives. Plain selects styled like
