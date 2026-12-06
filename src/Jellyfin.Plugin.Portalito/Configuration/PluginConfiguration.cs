@@ -406,6 +406,13 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool LogoOnCards { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether smart TVs that play through a browser engine (LG webOS, Samsung Tizen) get
+    /// Portalito's titles encoded to H.264 from the first request (<see cref="Following.TvPlaybackFilter"/>): their
+    /// players stopped 40-60 s into the portal's HEVC. On by default.
+    /// </summary>
+    public bool TvSafePlayback { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a user created on the server gets the access the home screen needs, once,
     /// shortly after they're created (so after the dashboard saved its own choices): every library and channel, no live TV
     /// (Portalito's live channels are in its "En vivo" libraries), hidden from the sign-in screen when

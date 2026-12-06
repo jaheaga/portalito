@@ -6,7 +6,7 @@ namespace Jellyfin.Plugin.Portalito.Metadata;
 
 /// <summary>
 /// One configured "Destacado" row: a label, a TMDB list <see cref="Source"/> (see <see cref="TmdbLists.Sources"/>) and
-/// its optional parameters (<c>window</c>, <c>type</c>, <c>country</c>, <c>lang</c>, <c>genre</c>, <c>nogenre</c>,
+/// its optional parameters (<c>window</c>, <c>type</c>, <c>country</c>, <c>lang</c>, <c>genre</c>, <c>nogenre</c>, <c>person</c>, <c>maxruntime</c>,
 /// <c>keyword</c>, <c>nokeyword</c>, <c>network</c>, <c>provider</c>, <c>region</c>, <c>sort</c>, <c>year</c>,
 /// <c>minvotes</c>, <c>pages</c>).
 /// </summary>
@@ -130,6 +130,11 @@ public static class TmdbLists
             // for -- e.g. keyword=237451 (isekai), 207826 (shounen), 9914 (slice of life). Comma lists OR.
             Add(query, "with_keywords", Or(Get(p, "keyword")));
             Add(query, "without_keywords", Or(Get(p, "nokeyword")));
+            // TMDB people in the cast (comma lists OR): what finds titles TMDB tags nothing for -- Latin American stand-up
+            // specials carry no "stand-up comedy" keyword, but each lists its comedian.
+            Add(query, "with_cast", Or(Get(p, "person")));
+            // Minutes at most: a comedian's specials (about an hour) without the feature films they act in.
+            Add(query, "with_runtime.lte", Get(p, "maxruntime"));
             Add(query, "with_networks", Ids(Get(p, "network"), Networks));
             if (Ids(Get(p, "provider"), Providers) is { } providers)
             {

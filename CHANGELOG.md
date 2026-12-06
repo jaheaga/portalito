@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.5.0 — 2026-12-06
+
+Smooth playback on LG and Samsung TVs, stand-up rows, and new people's homes in order from the start.
+
+### Fixed
+
+- **LG (webOS) and Samsung (Tizen) TVs stopped 40-60 seconds into a title.** Their app couldn't play the portal's
+  HEVC as it comes and retried. The retry ran under a play session the app never reported, so Jellyfin deleted that
+  stream's files. These TVs now get the video encoded to H.264 from the first request (setting **Smooth playback on
+  LG and Samsung TVs**, on by default). Other apps are unchanged. Hardware acceleration on the server is recommended.
+- **A new person's home listed the libraries A-Z** until the whole "Para ti" run finished (about 15 minutes on a
+  20-person server). It is now in the plugin's order within a minute of creating them.
+
+### Added
+
+- **The log names any player that loses its stream:** "Playback: … asked for a part of a stream Jellyfin had already
+  deleted". A TV that still stops shows up in the log even if nobody reports it.
+- **Two new options for TMDB rows** (`CategoryLibraries`, `FeaturedRows`):
+  - `person=` lists titles with any of those people in the cast.
+  - `maxruntime=` sets the longest runtime, in minutes.
+
+  Together they make a Latin American stand-up row. TMDB tags those specials with no "stand-up" keyword, but each
+  one lists its comedian. Example in DESTACADO.md.
+
 ## 1.2.4.0 — 2026-12-06
 
 Steadier playback and resume, a nightly sync that fetches only what changed, and less work for the server.

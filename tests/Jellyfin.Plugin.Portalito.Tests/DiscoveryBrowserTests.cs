@@ -84,6 +84,15 @@ public class DiscoveryBrowserTests
     }
 
     [Fact]
+    public void A_person_row_lists_titles_with_any_of_those_people_in_the_cast()
+    {
+        var endpoint = TmdbLists.Endpoint(DiscoveryBrowser.ParseRows("Stand-up latino | discover-movies | person=2021651,1678526 genre=35 maxruntime=85").Single())!.Value;
+
+        Assert.Equal("2021651|1678526", endpoint.Query["with_cast"]);
+        Assert.Equal("85", endpoint.Query["with_runtime.lte"]);
+    }
+
+    [Fact]
     public void A_provider_row_lists_what_streams_there_in_a_region()
     {
         var inColombia = TmdbLists.Endpoint(DiscoveryBrowser.ParseRows("En Prime | discover-movies | provider=prime region=co").Single())!.Value;
