@@ -371,6 +371,13 @@
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
+                            <input id="TvSafePlayback" type="checkbox" is="emby-checkbox" />
+                            <span>Smooth playback on LG and Samsung TVs</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">The Jellyfin apps for LG (webOS) and Samsung (Tizen) get titles encoded to H.264 from the start; copied as they come, they stopped within a minute. Uses the server&rsquo;s transcoding (hardware acceleration recommended). Other apps are unaffected.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
                             <input id="NewUserSetup" type="checkbox" is="emby-checkbox" />
                             <span>Set up new users</span>
                         </label>
@@ -665,7 +672,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
@@ -673,7 +680,7 @@
                 ['ProxyBaseUrl', 'text']
             ].map(function (f) { return { id: f[0], type: f[1] }; });
             // The server's defaults for settings a blank import or a missing value falls back to.
-            var defaults = { PlaybackSource: 'PortalOnly', LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, RotateRows: true, PersonalRowOrder: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, FeaturedRow: true, BecauseYouWatchedRows: true, LogoOnCards: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
+            var defaults = { PlaybackSource: 'PortalOnly', LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, RotateRows: true, PersonalRowOrder: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, FeaturedRow: true, BecauseYouWatchedRows: true, LogoOnCards: true, TvSafePlayback: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
 
             // The Novedades libraries' catalog pickers live inside their library cards (built below), so they're created
             // up front -- the registry needs them before the library list arrives. Plain selects styled like

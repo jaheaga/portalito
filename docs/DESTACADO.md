@@ -82,6 +82,9 @@ Rows with no label or an unknown source are skipped.
 | `lang` | discover | `with_original_language` (ISO 639-1) | `lang=ko` |
 | `genre` | discover | `with_genres` (TMDB genre id) | `genre=16` |
 | `nogenre` | discover | `without_genres` | `nogenre=16,10764,10767` |
+| `keyword` / `nokeyword` | discover | `with_keywords` / `without_keywords` (TMDB keyword ids, comma = or) | `keyword=9716` (stand-up comedy) |
+| `person` | discover | `with_cast` (TMDB person ids, comma = or): for titles TMDB tags nothing for, such as Latin American stand-up specials | `person=2021651,1678526` |
+| `maxruntime` | discover | `with_runtime.lte` (minutes) | `maxruntime=85` (specials, not feature films) |
 | `sort` | discover | `sort_by` (default `popularity.desc`) | `sort=vote_average.desc` |
 | `year` | discover | `primary_release_year` / `first_air_date_year` | `year=2024` |
 | `minvotes` | discover | `vote_count.gte` (filters obscure titles) | `minvotes=20` |
@@ -117,6 +120,10 @@ Series mejor valoradas | top-tv
 ```
 
 - **Anime (Japanese/Korean only):** `discover-tv` with `country=JP,KR genre=16` (animation from Japan or Korea).
+- **Stand-up:** `Stand-up | discover-movies | keyword=9716 minvotes=10 pages=12`. Latin American specials carry no
+  keyword on TMDB, so they're found by their comedians, among short comedies:
+  `Stand-up latino | discover-movies | person=2021651,1678526,1740803 genre=35 nogenre=18,10749,28,12,16,10751,80,27,14,878,53,9648,10752,37,36 maxruntime=85 pages=4`
+  (Franco Escamilla, Sofía Niño de Rivera, Carlos Ballarta…; add the person ids of the comedians you want).
 - **A platform's originals:** `Originales Netflix | discover-tv | network=netflix nogenre=10762,10763,10764,10767 minvotes=100 pages=3`.
 - **What's on a platform in your country** (movies too): `En Prime Video | discover-movies | provider=prime region=CO minvotes=100`.
 - **Korean TV series:** `discover-tv` with `country=KR`, excluding animation, reality and talk shows

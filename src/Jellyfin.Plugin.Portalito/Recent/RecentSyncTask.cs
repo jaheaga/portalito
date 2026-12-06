@@ -217,6 +217,14 @@ public sealed class RecentSyncTask : IScheduledTask
         // the way still gets placed.
         var placeAll = !forYouOnly || onlyUsers is not { Count: > 0 } || targets.Any(t => new FollowLibrary(_library, _users, _logger, t.Spec).Find(t.Root) is null);
         var mirror = new ShowMirror(_runtimes, _logger, "Novedades", ShowRefresh);
+
+        // Someone just created has no library order yet, so until the end of this run (minutes, with every "Para ti")
+        // their home would list the libraries A-Z. They get the plugin's order now; the full arrangement still runs after.
+        if (placeAll && Plugin.Instance?.Configuration is { ArrangeLibraries: true } arrangeNow)
+        {
+            await ArrangeLibrariesAsync(arrangeNow, onlyUnordered: true).ConfigureAwait(false);
+        }
+
         for (var i = 0; i < targets.Count; i++)
         {
             var target = targets[i];
@@ -328,7 +336,7 @@ public sealed class RecentSyncTask : IScheduledTask
     /// Puts every user's libraries in the plugin's order (<see cref="RecentLibraries.Arrange"/>, <c>ArrangeLibraries</c>):
     /// the same order the web client's home rows and the Wholphin home (<see cref="Web.WholphinHome"/>) follow.
     /// </summary>
-    internal async Task<int> ArrangeLibrariesAsync(PluginConfiguration config, TmdbClient? tmdb = null)
+    internal async Task<int> ArrangeLibrariesAsync(PluginConfiguration config, TmdbClient? tmdb = null, bool onlyUnordered = false)
     {
         var inSeason = RecentLibraries.InSeason(config.SeasonalLibraries, DateTime.Now);
         var found = RecentLibraries.Plan(config, _paths.DataPath, ForYouAudience.Users(_users, _library))
@@ -354,6 +362,11 @@ public sealed class RecentSyncTask : IScheduledTask
         var arranged = 0;
         foreach (var user in FollowLibrary.AllUsers(_users))
         {
+            if (onlyUnordered && user.GetPreferenceValues<Guid>(PreferenceKind.OrderedViews).Length > 0)
+            {
+                continue;
+            }
+
             var displayed = _views.GetUserViews(new MediaBrowser.Model.Library.UserViewQuery { User = user }).Select(v => v.Id).ToList();
             var taste = profiles.Count > 1 ? await TasteAsync(user, tmdb).ConfigureAwait(false) : null;
             var affinity = taste is { Count: > 0 } ? profiles.ToDictionary(p => p.Key, p => RecentLibraries.Affinity(p.Value, taste)) : null;
