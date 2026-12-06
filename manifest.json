@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.4.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.4.0/Portalito_1.2.4.0.zip",
+        "checksum": "6f18185ca7c8c1ed2c4bff4397c589cc",
+        "changelog": "Steadier playback and resume, a nightly sync that fetches only what changed, and less work for the server. ### Fixed Channel titles never showed in \"Continuar viendo\". Their position was saved, but hiding each person's \"Para ti\" from the others used a Jellyfin setting that, when set, limits\u2026",
+        "timestamp": "2026-12-06T21:00:28Z"
+      },
+      {
         "version": "1.2.3.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.3.0/Portalito_1.2.3.0.zip",
