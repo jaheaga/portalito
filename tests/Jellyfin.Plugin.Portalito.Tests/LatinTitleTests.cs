@@ -44,4 +44,39 @@ public sealed class LatinTitleTests
 
         Assert.Equal("es", pick?["contentId"]?.GetValue<string>());
     }
+
+    [Theory]
+    [InlineData("Vingadores: Ultimato", true)]
+    [InlineData("A Família Mitchell e a Revolta das Máquinas", true)]
+    [InlineData("10 Coisas que Eu Odeio em Você", true)]
+    [InlineData("Ant-Man y la Avispa", false)]
+    [InlineData("El Hombre Araña 3", false)]
+    [InlineData("Shingeki no Kyojin", false)]
+    public void Portuguese_looking_names_are_checked(string name, bool check)
+        => Assert.Equal(check, LatinNames.MaybePortuguese(name));
+
+    [Fact]
+    public void A_looked_up_name_is_kept_and_saved()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ptl-latin-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            var names = new LatinNames(path);
+            var key = LatinNames.KeyFor(false, "Homem de Ferro", 2008);
+            Assert.False(names.TryGet(key, out _));
+            names.Record(key, "Iron Man: El hombre de hierro");
+            names.Record(LatinNames.KeyFor(false, "A Dona do Pedaço", 2019), null);
+            names.Flush();
+
+            var again = new LatinNames(path);
+            Assert.True(again.TryGet(key, out var shown));
+            Assert.Equal("Iron Man: El hombre de hierro", shown);
+            Assert.True(again.TryGet(LatinNames.KeyFor(false, "A Dona do Pedaço", 2019), out var kept));
+            Assert.Null(kept);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

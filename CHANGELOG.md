@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.2.0 — 2026-12-06
+
+No Portuguese names, in the libraries or the channel.
+
+### Fixed
+
+- **Series in the libraries named in Portuguese** get their Latin American title too, as movies did in 1.2.1.0 (their
+  files are rewritten once).
+- **The Portalito VOD channel showed titles under the portal's Portuguese names** (about a thousand movies and eight
+  hundred series). A title whose name looks Portuguese is checked on TMDB once and shown by its Latin American title;
+  when the portal has its Spanish-named copy in the same folder, the Portuguese one is left out. The answers are kept
+  (`portalito/latin-names.json` in the data folder), so each title is checked only once; those not checked while a
+  folder lists are checked in the background, and folders list again as names are learned. A Brazilian title with no
+  Spanish name keeps its own.
+
+  A title TMDB can't find by its Spanish name is searched by its Portuguese one. Titles already saved by Jellyfin get
+  the new name too (Jellyfin copies a channel title's name only when it first saves it), so search shows it as well.
+
+  To rename the whole channel at once rather than as people browse, run "Indexar catálogo Portalito" twice: the first
+  run learns the names, the second puts them on every title.
+
 ## 1.2.1.0 — 2026-12-06
 
 Movie names as Latin America knows them, and a smaller "Destacados" in Wholphin.

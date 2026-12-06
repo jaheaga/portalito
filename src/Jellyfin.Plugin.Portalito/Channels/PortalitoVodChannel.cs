@@ -81,6 +81,8 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     /// <param name="shows">The name-keyed show ids (see <see cref="ShowIndex"/>); in-memory only when not given.</param>
     /// <param name="channelLogos">The durable TV IPTV channel-logo backfill map; in-memory only when not given.</param>
     /// <param name="logoResolver">Looks up a missing channel logo in a community set; off (no backfill) when not given.</param>
+    private readonly LatinNames _latinNames;
+
     public PortalitoVodChannel(
         IPortalitoServicesProvider services,
         IVodTrackProbe probe,
@@ -91,8 +93,10 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         ILibraryManager? library = null,
         ShowIndex? shows = null,
         ChannelLogoStore? channelLogos = null,
-        CommunityLogoResolver? logoResolver = null)
+        CommunityLogoResolver? logoResolver = null,
+        LatinNames? latinNames = null)
     {
+        _latinNames = latinNames ?? new LatinNames(null);
         _runtimes = runtimes ?? new RuntimeStore(null);
         _shows = shows ?? new ShowIndex(null);
         _channelLogos = channelLogos ?? new ChannelLogoStore(null);
@@ -185,7 +189,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     /// </summary>
     // "v33" -> "v34" (2026-11-23): TV IPTV live-channel names are cleaned for display (country/quality/operator
     // moved into a "· AR HD" suffix; confusable glyphs and leetspeak fixed), so saved listings must re-render.
-    public string DataVersion => $"v34:{DateTime.UtcNow:yyyyMMdd}";
+    public string DataVersion => $"v36:{DateTime.UtcNow:yyyyMMdd}:{_latinNames.Generation}";
 
     public string HomePageUrl => string.Empty;
 
@@ -1337,9 +1341,11 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     private async Task<IReadOnlyList<ChannelItemInfo>> MapAsync(PortalitoServices services, IReadOnlyList<JsonObject> content, IReadOnlyList<double?>? ratings, CancellationToken cancellationToken)
     {
         var grouped = GroupCatalogItems(content, services.Signer, _runtimes, _shows, ratings);
+        IReadOnlyCollection<ChannelItemInfo> renamed = Array.Empty<ChannelItemInfo>();
         if (services.Tmdb is { } tmdb)
         {
             await FillBlanksFromTmdbAsync(tmdb, grouped, cancellationToken).ConfigureAwait(false);
+            (grouped, renamed) = await WithLatinNamesAsync(tmdb, grouped, cancellationToken).ConfigureAwait(false);
         }
 
         // Done after the TMDB fill so a year it supplied counts too. Only series: the portal carries a show and its
@@ -1353,6 +1359,12 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
             {
                 item.Name = SeasonGrouping.WithYear(item.Name, year);
             }
+        }
+
+        // Their final names (a series' with its year) onto the titles Jellyfin already saved.
+        if (renamed.Count > 0)
+        {
+            await SaveNamesAsync(renamed, cancellationToken).ConfigureAwait(false);
         }
 
         return grouped.Select(g => g.Item).ToList();
@@ -1700,6 +1712,99 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         }
 
         return await FeaturedListingAsync(services, content, null, window, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Shows titles the portal files under a Portuguese name by their Latin American one (<see cref="LatinNames"/>):
+    /// known ones at once, new ones looked up within <see cref="TmdbBudget"/> (the rest on a later listing). A renamed
+    /// title whose Spanish-named copy is in the same listing is left out, so the title shows once.
+    /// </summary>
+    private async Task<(IReadOnlyList<(ChannelItemInfo Item, TitleQuery Query)> Listing, IReadOnlyCollection<ChannelItemInfo> Renamed)> WithLatinNamesAsync(TmdbClient tmdb, IReadOnlyList<(ChannelItemInfo Item, TitleQuery Query)> listing, CancellationToken cancellationToken)
+    {
+        var unknown = listing
+            .Where(g => LatinNames.MaybePortuguese(g.Query.Title) && !_latinNames.TryGet(LatinNames.KeyFor(g.Query.IsSeries, g.Query.Title, g.Query.Year), out _))
+            .Select(g => g.Query)
+            .ToList();
+        if (unknown.Count > 0)
+        {
+            // Waited for up to TMDB's budget; what's left goes on in the background and reaches the next listing.
+            var lookups = _latinNames.LookUpAsync(unknown, query => LatinNameAsync(tmdb, query));
+            await Task.WhenAny(lookups, Task.Delay(TmdbBudget, cancellationToken)).ConfigureAwait(false);
+        }
+
+        var renamed = new HashSet<ChannelItemInfo>();
+        foreach (var (item, query) in listing)
+        {
+            if (_latinNames.TryGet(LatinNames.KeyFor(query.IsSeries, query.Title, query.Year), out var shown) && shown is not null)
+            {
+                item.Name = shown;
+                renamed.Add(item);
+            }
+        }
+
+        if (renamed.Count == 0)
+        {
+            return (listing, renamed);
+        }
+
+        // The portal's Spanish-named copy of a renamed title, when it's in the listing too, is the one kept.
+        string Key((ChannelItemInfo Item, TitleQuery Query) g) => (g.Query.IsSeries ? "s|" : "m|") + TmdbMatching.Normalize(g.Item.Name) + "|" + (g.Item.ProductionYear ?? g.Query.Year);
+        var spanish = listing.Where(g => !renamed.Contains(g.Item)).Select(Key).ToHashSet(StringComparer.Ordinal);
+        return (listing.Where(g => !renamed.Contains(g.Item) || !spanish.Contains(Key(g))).ToList(), renamed);
+    }
+
+    /// <summary>
+    /// Gives the titles Jellyfin already saved their Latin American name: it copies a channel item's name only when it
+    /// first creates it (folders aside), so a title saved under its Portuguese name -- in search, "Continuar viendo" --
+    /// would keep it. Includes a copy left out of the listing for its Spanish twin, which search can still find.
+    /// </summary>
+    private async Task SaveNamesAsync(IEnumerable<ChannelItemInfo> items, CancellationToken cancellationToken)
+    {
+        if (_library is null)
+        {
+            return;
+        }
+
+        var failed = 0;
+        foreach (var item in items)
+        {
+            try
+            {
+                // Same id Jellyfin gives the item (see SaveRatingsAsync).
+                var type = item.Type == ChannelItemType.Folder ? typeof(MediaBrowser.Controller.Entities.TV.Series) : typeof(MediaBrowser.Controller.Entities.Movies.Movie);
+                if (_library.GetItemById(_library.GetNewItemId(item.Id + Name + "16", type)) is { } saved && !string.Equals(saved.Name, item.Name, StringComparison.Ordinal))
+                {
+                    saved.Name = item.Name;
+                    saved.ForcedSortName = null;
+                    await saved.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (failed++ == 0)
+                {
+                    _logger.LogWarning(ex, "Couldn't save the Latin American name of {Item}; it keeps the portal's for now", item.Id);
+                }
+            }
+        }
+    }
+
+    /// <summary>A title's Latin American name, or null to keep the portal's (see <see cref="TmdbClient.LatinTitle"/>).</summary>
+    private static async Task<string?> LatinNameAsync(TmdbClient tmdb, TitleQuery query)
+    {
+        var info = await tmdb.LookupAsync(query, CancellationToken.None).ConfigureAwait(false);
+        var portuguese = info?.Id is { } id && TmdbClient.NeedsPortuguese(query.Title, info)
+            ? await tmdb.PortugueseTitleAsync(id, query.IsSeries, CancellationToken.None).ConfigureAwait(false)
+            : null;
+        var latin = TmdbClient.LatinTitle(query.Title, info, portuguese);
+
+        // Not matched in Spanish (or matched as the same name): found by its Portuguese name instead, which it then is.
+        if (latin == query.Title && await tmdb.LookupByPortugueseAsync(query, CancellationToken.None).ConfigureAwait(false) is { } found)
+        {
+            latin = TmdbClient.LatinTitle(query.Title, found, query.Title);
+        }
+
+        return latin == query.Title ? null : latin;
     }
 
     /// <summary>

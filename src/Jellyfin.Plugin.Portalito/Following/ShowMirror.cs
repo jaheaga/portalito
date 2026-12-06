@@ -17,8 +17,11 @@ public sealed class ShowMirror
     /// <summary>How often a mirrored show's episode list is refetched from the portal (new episodes, new seasons).</summary>
     public static readonly TimeSpan RefreshEvery = TimeSpan.FromHours(12);
 
-    /// <summary>Bumped when what the files hold changes. "2": tvshow.nfo carries a Custom id and the hidden tag (0.1.1.6).</summary>
-    private const string FilesFormat = "3";
+    /// <summary>
+    /// Bumped when what the files hold changes. "2": tvshow.nfo carries a Custom id and the hidden tag (0.1.1.6). "4":
+    /// shows are named by their Latin American title (1.2.2.0).
+    /// </summary>
+    private const string FilesFormat = "4";
 
     private readonly RuntimeStore _runtimes;
     private readonly ILogger _logger;
@@ -162,6 +165,7 @@ public sealed class ShowMirror
         var year = PortalJson.Year(asset["releaseTime"]);
         var artwork = TmdbArtwork.None;
         int? tmdbId = null;
+        string? shownName = null;
         if (services.Tmdb is { } tmdb)
         {
             // TMDB fills what the portal leaves blank, and gives the show the landscape art and episode stills a local
@@ -178,6 +182,9 @@ public sealed class ShowMirror
                     if (info.Id is { } id)
                     {
                         artwork = await tmdb.ArtworkAsync(id, cancellationToken).ConfigureAwait(false);
+                        var portuguese = TmdbClient.NeedsPortuguese(name, info) ? await tmdb.PortugueseTitleAsync(id, true, cancellationToken).ConfigureAwait(false) : null;
+                        var latin = TmdbClient.LatinTitle(name, info, portuguese);
+                        shownName = latin == name ? null : latin;
                     }
                 }
             }
@@ -239,7 +246,7 @@ public sealed class ShowMirror
         }
 
         var genres = PortalJson.CommaList(asset["tags"]).Select(GenreLabels.ToSpanish).ToList();
-        var show = new MirrorShow(showId, name, episodes, plot, year, genres, poster, backdrop, artwork.ThumbUrl ?? backdrop, artwork.LogoUrl, TmdbId: tmdbId, TmdbPosterUrl: tmdbPoster);
+        var show = new MirrorShow(showId, name, episodes, plot, year, genres, poster, backdrop, artwork.ThumbUrl ?? backdrop, artwork.LogoUrl, TmdbId: tmdbId, TmdbPosterUrl: tmdbPoster, ShownName: shownName);
         return (show, seasons.Select(s => s.ContentId).ToList(), emptySeasons);
     }
 

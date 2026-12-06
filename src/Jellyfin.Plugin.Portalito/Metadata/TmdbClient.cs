@@ -421,6 +421,43 @@ public sealed class TmdbClient
     }
 
     /// <summary>
+    /// A title found by its Brazilian Portuguese name (TMDB's search in pt-BR), with its Latin American and original
+    /// titles: for a portal name in Portuguese the Spanish lookup can't match (no English alias to fall back on). Null
+    /// when TMDB has no confident match. Cached like the other lookups.
+    /// </summary>
+    public async Task<TmdbInfo?> LookupByPortugueseAsync(TitleQuery query, CancellationToken cancellationToken)
+    {
+        var key = "pt|" + (query.IsSeries ? "tv|" : "movie|") + TmdbMatching.Normalize(query.Title) + "|" + query.Year?.ToString(CultureInfo.InvariantCulture);
+        if (_cache.TryGet(key, out var cached))
+        {
+            return ReferenceEquals(cached, NoMatch) ? null : cached;
+        }
+
+        var match = await SearchAsync(query.Title, query with { OriginalTitle = null, ImdbId = null }, "pt-BR", cancellationToken).ConfigureAwait(false);
+        if (PortalJson.Int(match?["id"]) is not { } id)
+        {
+            _cache.Set(key, NoMatch);
+            return null;
+        }
+
+        var path = (query.IsSeries ? "tv/" : "movie/") + id.ToString(CultureInfo.InvariantCulture);
+        var body = await _transport.GetAsync(path, new Dictionary<string, string> { ["api_key"] = _apiKey, ["language"] = Language }, cancellationToken).ConfigureAwait(false);
+        if (body is null || JsonNode.Parse(body) is not JsonObject details)
+        {
+            return null;
+        }
+
+        var info = new TmdbInfo(
+            PortalJson.NonBlank(details["overview"]),
+            null,
+            Id: id,
+            Title: PortalJson.NonBlank(details[query.IsSeries ? "name" : "title"]),
+            OriginalTitle: PortalJson.NonBlank(details[query.IsSeries ? "original_name" : "original_title"]));
+        _cache.Set(key, info);
+        return info;
+    }
+
+    /// <summary>
     /// The name a title is shown by: TMDB's Latin American title when TMDB translated it (it differs from the original),
     /// or when the portal's name is the Portuguese one (<paramref name="portuguese"/>; Latin America often keeps the
     /// original, "Avengers: Endgame"); otherwise the portal's own name, which may be a translation TMDB lacks.

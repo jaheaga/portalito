@@ -76,6 +76,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton(_ => new Metadata.CommunityLogoResolver(
             new Metadata.HttpCommunityLogoTransport(CreateLogoSetClient()),
             TimeProvider.System));
+        // Latin American names for the channel's titles the portal files under a Portuguese name, looked up once and kept.
+        serviceCollection.AddSingleton(sp => new Catalog.LatinNames(
+            Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "latin-names.json")));
         serviceCollection.AddHostedService<Channels.RemovalMonitor>();
         serviceCollection.AddSingleton<ILiveTvService, PortalitoLiveTvService>();
         serviceCollection.AddSingleton<IChannel, PortalitoVodChannel>();

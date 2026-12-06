@@ -37,7 +37,8 @@ public sealed record MirrorShow(
     DateTime? Added = null,
     int? TmdbId = null,
     string? TmdbPosterUrl = null,
-    string? OwnerTag = null);
+    string? OwnerTag = null,
+    string? ShownName = null);
 
 /// <summary>
 /// The "Siguiendo" library's on-disk layout, as Jellyfin's TV resolver reads it: <c>Show [ptl-id]/tvshow.nfo</c>, one
@@ -144,7 +145,8 @@ public static partial class FollowFiles
     {
         var root = new XElement(
             "tvshow",
-            new XElement("title", show.Name),
+            // The name shown (TMDB's Latin American title when better, TmdbClient.LatinTitle); the folder keeps the portal's.
+            new XElement("title", show.ShownName ?? show.Name),
             Optional("plot", show.Plot),
             Optional("year", show.Year?.ToString(CultureInfo.InvariantCulture)),
             (show.Genres ?? Array.Empty<string>()).Select(g => new XElement("genre", g)),
@@ -180,7 +182,7 @@ public static partial class FollowFiles
         var root = new XElement(
             "episodedetails",
             new XElement("title", episode.Title),
-            new XElement("showtitle", show.Name),
+            new XElement("showtitle", show.ShownName ?? show.Name),
             new XElement("season", episode.Season.ToString(CultureInfo.InvariantCulture)),
             new XElement("episode", episode.Episode.ToString(CultureInfo.InvariantCulture)),
             Optional("plot", episode.Plot),
