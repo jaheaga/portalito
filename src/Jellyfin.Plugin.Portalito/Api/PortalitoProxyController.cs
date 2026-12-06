@@ -197,7 +197,12 @@ public class PortalitoProxyController : ControllerBase
             Request.Headers.Range.ToString(),
             Request.Headers.IfRange.ToString(),
             cancellationToken).ConfigureAwait(false);
-        return await RelayAsync(upstream, "video/mp4", forwardRangeHeaders: true, cancellationToken).ConfigureAwait(false);
+        return await RelayAsync(
+            upstream,
+            "video/mp4",
+            forwardRangeHeaders: true,
+            cancellationToken,
+            (range, ct) => services.Proxy.OpenVodAsync(contentId, seriesId, HttpMethod.Get, range, null, ct)).ConfigureAwait(false);
     }
 
     // The container extension is in the PATH (xvod/{id}.{ext}) so ffmpeg can detect the format; the kind, expiry and
@@ -227,7 +232,12 @@ public class PortalitoProxyController : ControllerBase
                     Request.Headers.Range.ToString(),
                     Request.Headers.IfRange.ToString(),
                     cancellationToken).ConfigureAwait(false);
-                return await RelayAsync(upstream, "video/mp4", forwardRangeHeaders: true, cancellationToken).ConfigureAwait(false);
+                return await RelayAsync(
+                    upstream,
+                    "video/mp4",
+                    forwardRangeHeaders: true,
+                    cancellationToken,
+                    (range, ct) => services.Proxy.OpenDirectAsync(upstreamUri, HttpMethod.Get, range, null, ct)).ConfigureAwait(false);
             },
             cancellationToken);
 
@@ -348,7 +358,21 @@ public class PortalitoProxyController : ControllerBase
         return buffer.ToArray();
     }
 
-    private async Task<IActionResult> RelayAsync(HttpResponseMessage upstream, string contentType, bool forwardRangeHeaders, CancellationToken cancellationToken)
+    /// <summary>Marks a request whose body has begun streaming (its status can't change any more).</summary>
+    private const string StreamingKey = "portalito-streaming";
+
+    /// <summary>Whether the response is under way: Kestrel says so, or bytes of the body were already sent.</summary>
+    private bool Started => Response.HasStarted || HttpContext.Items.ContainsKey(StreamingKey);
+
+    /// <summary>How many times a video's upstream connection is reopened when it breaks mid-stream.</summary>
+    internal const int MaxResumes = 3;
+
+    /// <param name="reopen">
+    /// For a file (VOD): opens the same file again from a byte range (<c>bytes=N-M</c>), so a CDN connection that breaks
+    /// mid-stream is picked up where it stopped instead of ending the player's stream early (ffmpeg takes a short read
+    /// for the end of the file and playback just stops). Null for live segments (short, and retried by the player).
+    /// </param>
+    private async Task<IActionResult> RelayAsync(HttpResponseMessage upstream, string contentType, bool forwardRangeHeaders, CancellationToken cancellationToken, Func<string, CancellationToken, Task<HttpResponseMessage>>? reopen = null)
     {
         // ffmpeg (transcoding, not just relaying) can read this response far slower and burstier than a plain
         // client -- Kestrel's default MinResponseDataRate (240 B/s, enforced per write, not averaged) silently
@@ -401,12 +425,99 @@ public class PortalitoProxyController : ControllerBase
 
         if (!HttpMethods.IsHead(Request.Method))
         {
-            await using var body = await upstream.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            await body.CopyToAsync(Response.Body, cancellationToken).ConfigureAwait(false);
+            await CopyResumingAsync(upstream, reopen, cancellationToken).ConfigureAwait(false);
         }
 
         return new EmptyResult();
     }
+
+    /// <summary>
+    /// Copies the upstream body to the player. When reading from upstream fails part-way through a ranged-capable file
+    /// (<paramref name="reopen"/> given, a 200 or 206 with a known extent), the rest is fetched again from the next byte
+    /// -- up to <see cref="MaxResumes"/> times -- and the player never sees the break. A failure writing to the player
+    /// (it went away) just ends the copy.
+    /// </summary>
+    private async Task CopyResumingAsync(HttpResponseMessage upstream, Func<string, CancellationToken, Task<HttpResponseMessage>>? reopen, CancellationToken cancellationToken)
+    {
+        var extent = Extent(upstream);
+        var total = upstream.StatusCode == System.Net.HttpStatusCode.PartialContent ? upstream.Content.Headers.ContentRange?.Length : upstream.Content.Headers.ContentLength;
+        var position = extent?.From ?? 0;
+        var resumes = 0;
+        var buffer = new byte[81920];
+        var current = upstream;
+        var body = await current.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            while (true)
+            {
+                int read;
+                try
+                {
+                    read = await body.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (extent is { } done && position > done.To && IsUpstreamBreak(ex, cancellationToken))
+                {
+                    // Every byte was already sent; upstream just closed badly after the last one.
+                    return;
+                }
+                catch (Exception ex) when (reopen is not null && extent is { } range && position <= range.To && resumes < MaxResumes
+                                           && IsUpstreamBreak(ex, cancellationToken))
+                {
+                    resumes++;
+                    _logger.LogInformation("{Path}: upstream broke at byte {Position} of {Total} ({Reason}); resuming ({Attempt}/{Max})", Request.Path, position, range.To + 1, ex.Message, resumes, MaxResumes);
+                    var next = await reopen($"bytes={position}-{range.To}", cancellationToken).ConfigureAwait(false);
+                    // The same file: the range asked for, out of the same total (a re-resolved session could point at
+                    // another copy whose bytes don't line up).
+                    var resumed = next.Content.Headers.ContentRange;
+                    if (next.StatusCode != System.Net.HttpStatusCode.PartialContent || resumed?.From != position
+                        || (total is { } size && resumed.Length is { } length && length != size))
+                    {
+                        next.Dispose();
+                        _logger.LogWarning("{Path}: upstream wouldn't resume at byte {Position}; the stream ends early", Request.Path, position);
+                        throw;
+                    }
+
+                    await body.DisposeAsync().ConfigureAwait(false);
+                    Response.RegisterForDispose(next);
+                    current = next;
+                    body = await current.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                if (read == 0)
+                {
+                    return;
+                }
+
+                HttpContext.Items[StreamingKey] = true;
+                await Response.Body.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                position += read;
+            }
+        }
+        finally
+        {
+            await body.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The absolute byte range a response carries: its Content-Range, or the whole file for a plain 200 with a length.</summary>
+    internal static (long From, long To)? Extent(HttpResponseMessage response)
+    {
+        var headers = response.Content.Headers;
+        if (response.StatusCode == System.Net.HttpStatusCode.PartialContent && headers.ContentRange is { From: { } from, To: { } to })
+        {
+            return (from, to);
+        }
+
+        return response.StatusCode == System.Net.HttpStatusCode.OK && headers.ContentLength is > 0 and var length
+            ? (0, length - 1)
+            : null;
+    }
+
+    /// <summary>Whether a read failed because the upstream connection broke (not because the player went away).</summary>
+    internal static bool IsUpstreamBreak(Exception ex, CancellationToken cancellationToken)
+        => !cancellationToken.IsCancellationRequested
+           && ex is HttpRequestException or IOException or OperationCanceledException;
 
     // Maps failures to gateway-style statuses. Once the body has started streaming the status can no longer change, so
     // those exceptions propagate and Kestrel aborts the connection.
@@ -416,27 +527,57 @@ public class PortalitoProxyController : ControllerBase
         {
             return await action().ConfigureAwait(false);
         }
+        // The player closed the connection (ffprobe reading just the start, a seek, a stop): nothing went wrong, and the
+        // exception would only reach Jellyfin's middleware as "the response has already started" noise.
+        catch (Exception ex) when (cancellationToken.IsCancellationRequested && ex is OperationCanceledException or IOException or HttpRequestException)
+        {
+            _logger.LogDebug("{Path}: the player closed the connection", Request.Path);
+            return new EmptyResult();
+        }
         // Every failure is logged with its reason: ffmpeg only ever reports the bare status, which is all the
         // server log had to go on when live playback broke (a 503 with the portal's reason nowhere to be seen).
-        catch (ArgumentException ex) when (!Response.HasStarted)
+        catch (ArgumentException ex) when (!Started)
         {
             _logger.LogWarning("{Path}: bad request ({Reason})", Request.Path, ex.Message);
-            return BadRequest();
+            return Failed(StatusCodes.Status400BadRequest);
         }
-        catch (PortalException ex) when (!Response.HasStarted)
+        catch (PortalException ex) when (!Started)
         {
             _logger.LogWarning("{Path}: portal failure, answering 503 ({Reason})", Request.Path, ex.Message);
-            return StatusCode(StatusCodes.Status503ServiceUnavailable);
+            return Failed(StatusCodes.Status503ServiceUnavailable);
         }
-        catch (HttpRequestException ex) when (!Response.HasStarted)
+        // HttpIOException ("the response ended prematurely") is an IOException: upstream failing before the first byte.
+        catch (Exception ex) when (!Started && ex is HttpRequestException or IOException)
         {
             _logger.LogWarning("{Path}: upstream unreachable, answering 502 ({Reason})", Request.Path, ex.Message);
-            return StatusCode(StatusCodes.Status502BadGateway);
+            return Failed(StatusCodes.Status502BadGateway);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !Response.HasStarted)
+        catch (OperationCanceledException) when (!Started)
         {
             _logger.LogWarning("{Path}: upstream timed out, answering 504", Request.Path);
-            return StatusCode(StatusCodes.Status504GatewayTimeout);
+            return Failed(StatusCodes.Status504GatewayTimeout);
         }
+        // Upstream broke after the stream had started and couldn't be resumed: the connection is aborted (so the player
+        // sees an error, not a clean end), with the reason logged once here.
+        catch (Exception ex) when (Started && ex is IOException or HttpRequestException or OperationCanceledException)
+        {
+            _logger.LogWarning("{Path}: upstream broke mid-stream ({Reason}); aborting the player's connection", Request.Path, ex.Message);
+            HttpContext.Abort();
+            return new EmptyResult();
+        }
+    }
+
+    /// <summary>
+    /// An error status, without the upstream's length/range headers a relay may already have copied (Kestrel would
+    /// reset the connection over a Content-Length the error body doesn't have).
+    /// </summary>
+    private IActionResult Failed(int status)
+    {
+        Response.Headers.ContentRange = default;
+        Response.Headers.AcceptRanges = default;
+        Response.Headers.ETag = default;
+        Response.Headers.LastModified = default;
+        Response.ContentLength = null;
+        return StatusCode(status);
     }
 }

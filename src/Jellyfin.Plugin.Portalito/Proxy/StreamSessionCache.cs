@@ -39,8 +39,22 @@ public sealed class StreamSessionCache<T>
             return fresh;
         }
 
-        var gate = _gates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        SemaphoreSlim gate;
+        while (true)
+        {
+            gate = _gates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+            // A sweep may have dropped this gate between GetOrAdd and the wait; resolving under a gate nobody else will
+            // find would let a second request resolve the same key at once (two licenses: a live 409 against itself).
+            if (_gates.TryGetValue(key, out var current) && ReferenceEquals(current, gate))
+            {
+                break;
+            }
+
+            gate.Release();
+        }
+
         try
         {
             // Whoever held the gate before us may have just resolved it.
@@ -100,8 +114,8 @@ public sealed class StreamSessionCache<T>
             }
         }
 
-        // And their gates: one per title ever played otherwise. A gate in use (count 0) stays; at worst a key whose gate
-        // goes away mid-request resolves once more.
+        // And their gates: one per title ever played otherwise. A gate in use (count 0) stays; a request that took a gate
+        // just before it was dropped notices after its wait and takes the current one (GetAsync).
         foreach (var pair in _gates)
         {
             if (!_entries.ContainsKey(pair.Key) && pair.Value.CurrentCount == 1)

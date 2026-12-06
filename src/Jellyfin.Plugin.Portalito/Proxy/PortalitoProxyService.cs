@@ -406,7 +406,7 @@ public sealed partial class PortalitoProxyService
                 continue;
             }
 
-            if (!renewedAuth && IsAuthFailure(response.StatusCode))
+            if (!renewedAuth && (IsAuthFailure(response.StatusCode) || IsStaleVodSession(response.StatusCode)))
             {
                 renewedAuth = true;
                 response.Dispose();
@@ -417,6 +417,14 @@ public sealed partial class PortalitoProxyService
             return response;
         }
     }
+
+    /// <summary>
+    /// A VOD answer that may only mean the cached session went stale (a license replaced or expired after a long pause
+    /// answers 404/409/410 on some edges, not 401/403): worth one fresh session before it reaches the player, or every
+    /// seek and resume would fail until the cached session ages out.
+    /// </summary>
+    internal static bool IsStaleVodSession(System.Net.HttpStatusCode status)
+        => status is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Conflict or System.Net.HttpStatusCode.Gone;
 
     /// <summary>
     /// Fetches a poster from the portal's public image CDN. Unlike video, images need no Content-Auth/license --

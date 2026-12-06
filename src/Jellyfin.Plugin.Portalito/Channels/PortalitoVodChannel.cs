@@ -428,7 +428,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         // Remember the runtime, and fall back to a remembered one when this probe failed.
         if (tracks?.RunTimeTicks is > 0 and var probed)
         {
-            _runtimes.Set(contentId, probed, DateTime.UtcNow);
+            source.RunTimeTicks = _runtimes.Learn(contentId, probed, DateTime.UtcNow);
         }
         else if (_runtimes.TryGet(contentId, out var known))
         {
@@ -561,9 +561,10 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
             source.Bitrate = tracks.Bitrate;
         }
 
-        if (source.RunTimeTicks is > 0 and var runtime)
+        if (source.RunTimeTicks is > 0 and var probed)
         {
-            _runtimes.Set(probeKey, runtime, DateTime.UtcNow);
+            var runtime = _runtimes.Learn(probeKey, probed, DateTime.UtcNow);
+            source.RunTimeTicks = runtime;
             await GiveItemRuntimeAsync(id, item.Kind, runtime, cancellationToken).ConfigureAwait(false);
         }
 

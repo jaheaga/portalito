@@ -158,9 +158,11 @@ public sealed class TmdbClient
         _apiKey = apiKey;
         _cache = new TtlCache<TmdbInfo>(clock, TimeSpan.FromDays(7), capacity: 20_000);
         _lists = new TtlCache<IReadOnlyList<TmdbEntry>>(clock, TimeSpan.FromHours(6), capacity: 256);
-        _artwork = new TtlCache<TmdbArtwork>(clock, TimeSpan.FromDays(7), capacity: 512);
-        _completeSeasons = new TtlCache<TmdbSeason>(clock, TimeSpan.FromDays(14), capacity: 2_048);
-        _airingSeasons = new TtlCache<TmdbSeason>(clock, TimeSpan.FromHours(24), capacity: 2_048);
+        // Sized for a whole nightly sync (~1,300 library movies, ~1,000 shows, their seasons) so the next night's run
+        // reuses them: at 512/2,048 most entries were evicted before they were asked for again.
+        _artwork = new TtlCache<TmdbArtwork>(clock, TimeSpan.FromDays(7), capacity: 8_192);
+        _completeSeasons = new TtlCache<TmdbSeason>(clock, TimeSpan.FromDays(14), capacity: 8_192);
+        _airingSeasons = new TtlCache<TmdbSeason>(clock, TimeSpan.FromHours(24), capacity: 8_192);
         _recommendations = new TtlCache<IReadOnlyList<TmdbEntry>>(clock, TimeSpan.FromDays(3), capacity: 4_096);
         _tvdb = new TtlCache<int>(clock, TimeSpan.FromDays(30), capacity: 4_096);
         _portuguese = new TtlCache<string>(clock, TimeSpan.FromDays(7), capacity: 8_192);

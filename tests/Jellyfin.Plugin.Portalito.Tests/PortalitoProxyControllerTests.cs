@@ -228,6 +228,116 @@ public class PortalitoProxyControllerTests
         Assert.Equal(10, _body.Length);
     }
 
+    /// <summary>A body that gives its first <c>breakAt</c> bytes and then fails, like a CDN connection dropping.</summary>
+    private sealed class BreakingStream : Stream
+    {
+        private readonly byte[] _data;
+        private readonly int _breakAt;
+        private int _position;
+
+        public BreakingStream(byte[] data, int breakAt)
+        {
+            _data = data;
+            _breakAt = breakAt;
+        }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => _data.Length;
+
+        public override long Position { get => _position; set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_position >= _breakAt)
+            {
+                throw new IOException("The response ended prematurely.");
+            }
+
+            var n = Math.Min(count, _breakAt - _position);
+            Array.Copy(_data, _position, buffer, offset, n);
+            _position += n;
+            return n;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private static byte[] File1000() => Enumerable.Range(0, 1000).Select(i => (byte)(i % 251)).ToArray();
+
+    [Fact]
+    public async Task Vod_that_breaks_mid_stream_is_resumed_from_the_next_byte_and_the_player_gets_it_whole()
+    {
+        var file = File1000();
+        _upstream.Respond = request =>
+        {
+            if (request.Header("Range") is not { Length: > 0 } range)
+            {
+                var whole = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BreakingStream(file, 400)) };
+                whole.Content.Headers.ContentLength = file.Length;
+                return whole;
+            }
+
+            Assert.Equal("bytes=400-999", range);
+            var rest = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(file[400..]) };
+            rest.Content.Headers.ContentRange = new System.Net.Http.Headers.ContentRangeHeaderValue(400, 999, 1000);
+            return rest;
+        };
+        var (e, s) = Params(_signer.VodUrl("CONTENT1", string.Empty, TimeSpan.FromHours(1)));
+
+        await _controller.Vod("CONTENT1", null, e, s, default);
+
+        Assert.Equal(2, _upstream.Requests.Count);
+        Assert.Equal(200, _controller.Response.StatusCode);
+        Assert.Equal(file, _body.ToArray());
+    }
+
+    [Fact]
+    public async Task Vod_whose_upstream_wont_resume_ends_with_an_aborted_connection_not_an_exception()
+    {
+        var file = File1000();
+        _upstream.Respond = request =>
+        {
+            var whole = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BreakingStream(file, 400)) };
+            whole.Content.Headers.ContentLength = file.Length;
+            return whole; // a second 200 from the start isn't a resume
+        };
+        var (e, s) = Params(_signer.VodUrl("CONTENT1", string.Empty, TimeSpan.FromHours(1)));
+
+        var result = await _controller.Vod("CONTENT1", null, e, s, default);
+
+        Assert.IsType<EmptyResult>(result);
+        Assert.Equal(400, _body.Length);
+    }
+
+    [Fact]
+    public async Task Vod_the_player_closes_ends_quietly()
+    {
+        using var closed = new CancellationTokenSource();
+        _upstream.Respond = _ =>
+        {
+            closed.Cancel(); // the player went away while the upstream answer arrived
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BreakingStream(File1000(), 400)) };
+        };
+        var (e, s) = Params(_signer.VodUrl("CONTENT1", string.Empty, TimeSpan.FromHours(1)));
+
+        var result = await _controller.Vod("CONTENT1", null, e, s, closed.Token);
+
+        Assert.True(result is EmptyResult or StatusCodeResult);
+    }
+
     [Fact]
     public async Task Vod_head_request_sends_no_body()
     {

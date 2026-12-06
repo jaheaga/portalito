@@ -46,7 +46,7 @@ public sealed class TtlCache<TValue>
         {
             if (_entries.TryGetValue(key, out var entry) && _clock.GetUtcNow() - entry.StoredAt < _ttl)
             {
-                Touch(key);
+                Touch(entry.Node);
                 value = entry.Value;
                 return true;
             }
@@ -78,21 +78,24 @@ public sealed class TtlCache<TValue>
                 EvictLeastRecentlyUsed();
             }
 
-            _entries[key] = new Entry(value, _clock.GetUtcNow());
-            _lru.AddLast(key);
+            _entries[key] = new Entry(value, _clock.GetUtcNow(), _lru.AddLast(key));
         }
     }
 
-    private void Touch(string key)
+    // Each entry keeps its own list node: moving or dropping it is O(1) (a search of the list by value was O(n) under
+    // the lock -- seconds of CPU across a catalog walk with the 20k-entry TMDB cache).
+    private void Touch(LinkedListNode<string> node)
     {
-        _lru.Remove(key);
-        _lru.AddLast(key);
+        _lru.Remove(node);
+        _lru.AddLast(node);
     }
 
     private void Remove(string key)
     {
-        _entries.Remove(key);
-        _lru.Remove(key);
+        if (_entries.Remove(key, out var entry))
+        {
+            _lru.Remove(entry.Node);
+        }
     }
 
     private void EvictLeastRecentlyUsed()
@@ -104,5 +107,5 @@ public sealed class TtlCache<TValue>
         }
     }
 
-    private readonly record struct Entry(TValue Value, DateTimeOffset StoredAt);
+    private readonly record struct Entry(TValue Value, DateTimeOffset StoredAt, LinkedListNode<string> Node);
 }

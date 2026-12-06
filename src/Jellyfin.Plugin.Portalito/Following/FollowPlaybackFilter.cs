@@ -95,7 +95,17 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
             // Before the action: its re-probe of the .strm is what picks up the subtitle files written here.
             if (!live && Caller(context) is { } user && item.IsVisible(user, false))
             {
-                await _subtitles.EnsureAsync(item.Path, context.HttpContext.RequestAborted).ConfigureAwait(false);
+                // Bounded: a slow portal starts the episode without subtitles rather than past the client's own timeout.
+                using var budget = CancellationTokenSource.CreateLinkedTokenSource(context.HttpContext.RequestAborted);
+                budget.CancelAfter(FollowSubtitles.StartBudget);
+                try
+                {
+                    await _subtitles.EnsureAsync(item.Path, budget.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!context.HttpContext.RequestAborted.IsCancellationRequested)
+                {
+                    _subtitles.TooSlow(item.Path);
+                }
             }
         }
 

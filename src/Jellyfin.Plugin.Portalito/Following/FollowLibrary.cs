@@ -252,7 +252,13 @@ public sealed class FollowLibrary
                 // Someone else's "Para ti": out of this user's library list and home rows. The owner's own: in both.
                 var others = user.Id != owner;
                 dirty |= Exclude(user, PreferenceKind.MyMediaExcludes, libraryId, others);
-                dirty |= Exclude(user, PreferenceKind.LatestItemExcludes, libraryId, others);
+
+                // Never in LatestItemExcludes (taken out where an earlier version put it): a non-empty list makes
+                // Jellyfin's Continue Watching keep only items under the user's libraries, which drops every channel
+                // title (verified 2026-12-06: an in-progress channel movie came back once the list was empty). The
+                // library is already out of their home rows -- those come from the user's views, which leave out
+                // MyMediaExcludes -- and its titles are blocked by tag below.
+                dirty |= Exclude(user, PreferenceKind.LatestItemExcludes, libraryId, false);
 
                 // Its titles too (search, genres, people): each carries its owner's tag, blocked for everyone else.
                 var tags = user.GetPreference(PreferenceKind.BlockedTags);

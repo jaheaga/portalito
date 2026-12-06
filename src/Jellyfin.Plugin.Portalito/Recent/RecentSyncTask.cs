@@ -495,9 +495,16 @@ public sealed class RecentSyncTask : IScheduledTask
             return new Titles(movies.Take(RecentPlanner.TitlesPerLibrary).ToList(), Array.Empty<(string, DateTime?)>());
         }
 
-        var enriched = await WithTmdbAsync(services, movies.Where(m => m.Released.Date > since).ToList(), cancellationToken).ConfigureAwait(false);
+        // Ranked by TMDB's rating alone (a cached lookup each); the full enrichment -- artwork, names -- is for the ones
+        // kept, when the library is written (SyncMoviesAsync), not for every candidate.
+        var ratedMovies = await RateAsync(
+            movies.Where(m => m.Released.Date > since).ToList(),
+            m => new TitleQuery(m.Title, m.OriginalTitle, m.Year, IsSeries: false, m.ImdbId),
+            m => m.Released,
+            services.Tmdb,
+            cancellationToken).ConfigureAwait(false);
         var top = RecentPlanner.TopRated(
-            enriched.Select(m => new Rated<RecentMovie>(m, m.Released, m.Votes is > 0 ? m.Rating : null, m.Votes)).ToList(),
+            ratedMovies.Select(r => r with { Item = r.Item with { Rating = (float?)r.Rating ?? r.Item.Rating, Votes = r.Votes } }).ToList(),
             today,
             minVotes,
             RecentPlanner.MinFill,

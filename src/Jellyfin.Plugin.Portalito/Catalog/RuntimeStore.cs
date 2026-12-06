@@ -49,6 +49,23 @@ public sealed class RuntimeStore
         return true;
     }
 
+    /// <summary>
+    /// A probe's runtime, checked against the one known: a probe much shorter than it (ffprobe reads a few seconds of a
+    /// .ts file and estimates its length from the bitrate) is taken for a bad estimate, and the known one kept -- a
+    /// runtime too short makes Jellyfin mark the title watched early and place resume points wrong. Returns the runtime
+    /// to use, recording the probe's when it's kept.
+    /// </summary>
+    public long Learn(string contentId, long probed, DateTime nowUtc)
+    {
+        if (_runtimes.TryGetValue(contentId, out var known) && probed < known.Ticks * 4 / 5)
+        {
+            return known.Ticks;
+        }
+
+        Set(contentId, probed, nowUtc);
+        return probed;
+    }
+
     /// <summary>Writes pending changes now (tests).</summary>
     public void Flush()
     {

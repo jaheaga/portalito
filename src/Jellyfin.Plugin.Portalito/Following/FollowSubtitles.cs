@@ -25,6 +25,12 @@ namespace Jellyfin.Plugin.Portalito.Following;
 public sealed class FollowSubtitles
 {
     private static readonly TimeSpan CheckedFor = TimeSpan.FromHours(12);
+
+    /// <summary>How long playback start waits for the subtitles at most: past it the episode starts without them.</summary>
+    internal static readonly TimeSpan StartBudget = TimeSpan.FromSeconds(6);
+
+    /// <summary>How long a failed or too-slow attempt isn't repeated: a slow portal mustn't delay every start.</summary>
+    private static readonly TimeSpan FailedFor = TimeSpan.FromMinutes(10);
     private static readonly string[] CacheFields = { "_cache", "_fileCache", "_filePathCache" };
 
     private readonly IPortalitoServicesProvider _services;
@@ -34,6 +40,7 @@ public sealed class FollowSubtitles
 
     // Episodes already looked at (most have no subtitles at all): one portal call per episode per 12 h, not per playback-info call.
     private readonly ConcurrentDictionary<string, DateTime> _checked = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, DateTime> _failed = new(StringComparer.Ordinal);
 
     public FollowSubtitles(IPortalitoServicesProvider services, SubtitleFileCache files, IDirectoryService directoryService, ILogger<FollowSubtitles> logger)
     {
@@ -44,12 +51,20 @@ public sealed class FollowSubtitles
     }
 
     /// <summary>Makes sure the episode at <paramref name="strmPath"/> has its subtitle files beside it. Never throws for a portal or file problem.</summary>
+    /// <summary>Remembers that fetching an episode's subtitles took longer than playback start could wait.</summary>
+    public void TooSlow(string strmPath)
+    {
+        _failed[strmPath] = DateTime.UtcNow;
+        _logger.LogWarning("Siguiendo: subtitles for {Episode} took over {Seconds} s; it starts without them", strmPath, StartBudget.TotalSeconds);
+    }
+
     public async Task EnsureAsync(string strmPath, CancellationToken cancellationToken)
     {
         // Only the plugin's own .strm files: anything else in the folder could be a whole video file.
         var now = DateTime.UtcNow;
         if (!strmPath.EndsWith(".strm", StringComparison.OrdinalIgnoreCase)
-            || (_checked.TryGetValue(strmPath, out var at) && now - at < CheckedFor))
+            || (_checked.TryGetValue(strmPath, out var at) && now - at < CheckedFor)
+            || (_failed.TryGetValue(strmPath, out var failedAt) && now - failedAt < FailedFor))
         {
             return;
         }
@@ -86,7 +101,8 @@ public sealed class FollowSubtitles
         catch (Exception ex) when (ex is PortalException or IOException or UnauthorizedAccessException or HttpRequestException
             || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            // Not remembered as checked: the next playback tries again. The episode still plays, without subtitles.
+            // Not remembered as checked: a playback after FailedFor tries again. The episode still plays, without subtitles.
+            _failed[strmPath] = DateTime.UtcNow;
             _logger.LogWarning("Siguiendo: no subtitles for {Episode} this time ({Reason})", strmPath, ex.Message);
         }
     }
