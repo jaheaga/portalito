@@ -1261,9 +1261,14 @@ public sealed class RecentSyncTask : IScheduledTask
     /// </summary>
     private async Task<IReadOnlyList<RecentMovie>> WithTmdbAsync(PortalitoServices services, IReadOnlyList<RecentMovie> movies, CancellationToken cancellationToken)
     {
+        // The TitleNames setting wins over TMDB's name.
+        var overrides = LatinNames.CurrentOverrides();
+        IReadOnlyList<RecentMovie> Named(IEnumerable<RecentMovie> list)
+            => list.Select(m => LatinNames.Override(overrides, m.Title) is { } name ? m with { ShownTitle = name } : m).ToList();
+
         if (services.Tmdb is not { } tmdb)
         {
-            return movies;
+            return Named(movies);
         }
 
         using var slots = new SemaphoreSlim(TmdbConcurrency);
@@ -1307,7 +1312,7 @@ public sealed class RecentSyncTask : IScheduledTask
                 slots.Release();
             }
         })).ConfigureAwait(false);
-        return enriched;
+        return Named(enriched);
     }
 
     // ---- high-resolution art ("Para ti") ----

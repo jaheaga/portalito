@@ -44,6 +44,48 @@ public sealed partial class LatinNames
     /// </summary>
     public static bool MaybePortuguese(string? name) => name is not null && Portuguese().IsMatch(name);
 
+    /// <summary>
+    /// The <c>TitleNames</c> setting: <c>Portal name = Name to show</c> entries separated by <c>;</c> or new lines,
+    /// keyed by the normalized portal name (a series' season marker or year aside, as titles are matched).
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> ParseOverrides(string? text)
+    {
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in (text ?? string.Empty).Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var at = entry.IndexOf('=', StringComparison.Ordinal);
+            if (at > 0 && entry[..at].Trim() is { Length: > 0 } portal && entry[(at + 1)..].Trim() is { Length: > 0 } shown)
+            {
+                names[OverrideKey(portal)] = shown;
+            }
+        }
+
+        return names;
+    }
+
+    /// <summary>The name <c>TitleNames</c> gives a portal name, if any.</summary>
+    public static string? Override(IReadOnlyDictionary<string, string> overrides, string name)
+        => overrides.Count > 0 && overrides.TryGetValue(OverrideKey(name), out var shown) ? shown : null;
+
+    /// <summary>The configured <c>TitleNames</c>, parsed once per change.</summary>
+    public static IReadOnlyDictionary<string, string> CurrentOverrides()
+    {
+        var text = Plugin.Instance?.Configuration.TitleNames ?? string.Empty;
+        var cached = _overrides;
+        if (!ReferenceEquals(cached.Text, text) && cached.Text != text)
+        {
+            cached = (text, ParseOverrides(text));
+            _overrides = cached;
+        }
+
+        return cached.Names;
+    }
+
+    private static (string Text, IReadOnlyDictionary<string, string> Names) _overrides = (string.Empty, new Dictionary<string, string>());
+
+    private static string OverrideKey(string name)
+        => TmdbMatching.Normalize(Regex.Replace(name, @"\s*\(\d{4}\)\s*$", string.Empty));
+
     /// <summary>The key a title is kept under: its kind, portal name and year.</summary>
     public static string KeyFor(bool isSeries, string name, int? year)
         => (isSeries ? "s|" : "m|") + TmdbMatching.Normalize(name) + "|" + year?.ToString(CultureInfo.InvariantCulture);

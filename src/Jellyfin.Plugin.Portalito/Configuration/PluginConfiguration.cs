@@ -370,6 +370,14 @@ public class PluginConfiguration : BasePluginConfiguration
     public string SeasonalLibraries { get; set; } = "Navidad: 12-01 - 01-06";
 
     /// <summary>
+    /// Gets or sets names to show instead of the portal's, for the libraries and the channel: entries separated by
+    /// <c>;</c> or new lines, <c>Portal name = Name to show</c> (<see cref="Catalog.LatinNames.ParseOverrides"/>). For
+    /// Portuguese names TMDB can't place (others get their Latin American title from TMDB); one here wins over TMDB's.
+    /// Empty by default.
+    /// </summary>
+    public string TitleNames { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets a value indicating whether the plugin builds the Wholphin app's home screen itself, per person, when
     /// the Wholphin Companion plugin is installed: "Continue watching", their "Para ti", then the same libraries in the
     /// same order as the web client's home, sized for a TV (<see cref="Web.WholphinHome"/>). Off, Wholphin reads the rows

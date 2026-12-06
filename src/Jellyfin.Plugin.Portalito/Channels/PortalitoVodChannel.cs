@@ -1721,7 +1721,9 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     /// </summary>
     private async Task<(IReadOnlyList<(ChannelItemInfo Item, TitleQuery Query)> Listing, IReadOnlyCollection<ChannelItemInfo> Renamed)> WithLatinNamesAsync(TmdbClient tmdb, IReadOnlyList<(ChannelItemInfo Item, TitleQuery Query)> listing, CancellationToken cancellationToken)
     {
+        var overrides = LatinNames.CurrentOverrides();
         var unknown = listing
+            .Where(g => LatinNames.Override(overrides, g.Query.Title) is null)
             .Where(g => LatinNames.MaybePortuguese(g.Query.Title) && !_latinNames.TryGet(LatinNames.KeyFor(g.Query.IsSeries, g.Query.Title, g.Query.Year), out _))
             .Select(g => g.Query)
             .ToList();
@@ -1735,7 +1737,14 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         var renamed = new HashSet<ChannelItemInfo>();
         foreach (var (item, query) in listing)
         {
-            if (_latinNames.TryGet(LatinNames.KeyFor(query.IsSeries, query.Title, query.Year), out var shown) && shown is not null)
+            // The TitleNames setting first, then what TMDB gave.
+            var shown = LatinNames.Override(overrides, query.Title);
+            if (shown is null && _latinNames.TryGet(LatinNames.KeyFor(query.IsSeries, query.Title, query.Year), out var learned))
+            {
+                shown = learned;
+            }
+
+            if (shown is not null && shown != item.Name)
             {
                 item.Name = shown;
                 renamed.Add(item);

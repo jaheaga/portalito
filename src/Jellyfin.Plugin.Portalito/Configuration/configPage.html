@@ -336,6 +336,11 @@
                         <input id="SeasonalLibraries" type="text" is="emby-input" aria-describedby="SeasonalLibraries-desc" />
                         <div class="fieldDescription" id="SeasonalLibraries-desc">Libraries moved up to just after &ldquo;Para ti&rdquo; during part of the year, as <code>Name: month-day - month-day</code>, separated by <code>;</code> (<code>Navidad: 12-01 - 01-06</code>). Needs &ldquo;Arrange everyone&rsquo;s home rows&rdquo;.</div>
                     </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel" for="TitleNames">Title names</label>
+                        <textarea id="TitleNames" class="ptl-list emby-textarea" rows="4" spellcheck="false" aria-describedby="TitleNames-desc" placeholder="Guardiões da Galáxia = Guardianes de la Galaxia"></textarea>
+                        <div class="fieldDescription" id="TitleNames-desc">Names to show instead of the portal&rsquo;s, one per line as <code>Portal name = Name to show</code>, for the libraries and the channel. Portuguese names are already replaced by their Latin American title from TMDB when it knows the title; this is for those it doesn&rsquo;t. A name here wins over TMDB&rsquo;s.</div>
+                    </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
                             <input id="WholphinHome" type="checkbox" is="emby-checkbox" />
@@ -660,7 +665,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],

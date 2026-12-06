@@ -79,4 +79,17 @@ public sealed class LatinTitleTests
             File.Delete(path);
         }
     }
+
+    [Fact]
+    public void Title_names_are_read_one_per_line_or_semicolon_and_match_loosely()
+    {
+        var names = LatinNames.ParseOverrides("Guardiões da Galáxia = Guardianes de la Galaxia;Timão & Pumba=Timón y Pumba\n bad line \n = nothing\nOs Vingadores da Costa Oeste (1999) = Los Vengadores de la Costa Oeste");
+
+        Assert.Equal(3, names.Count);
+        Assert.Equal("Guardianes de la Galaxia", LatinNames.Override(names, "GUARDIÕES DA GALÁXIA"));
+        Assert.Equal("Timón y Pumba", LatinNames.Override(names, "Timão & Pumba (1995)"));
+        Assert.Equal("Los Vengadores de la Costa Oeste", LatinNames.Override(names, "Os Vingadores da Costa Oeste"));
+        Assert.Null(LatinNames.Override(names, "Coco"));
+        Assert.Empty(LatinNames.ParseOverrides(null));
+    }
 }

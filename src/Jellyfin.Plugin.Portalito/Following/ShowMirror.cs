@@ -194,6 +194,8 @@ public sealed class ShowMirror
             }
         }
 
+        // The TitleNames setting wins over TMDB's name.
+        shownName = LatinNames.Override(LatinNames.CurrentOverrides(), name) ?? shownName;
         var backdrop = artwork.BackdropUrl ?? PortalJson.BackdropUrl(asset);
 
         var episodes = new List<MirrorEpisode>();

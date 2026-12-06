@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.3.0 — 2026-12-06
+
+### Added
+
+- **Title names** (`TitleNames`, empty by default). Names to show instead of the portal's, one per line as
+  `Portal name = Name to show`, for the libraries and the channel. For the Portuguese names TMDB can't place
+  ("Guardiões da Galáxia = Guardianes de la Galaxia"); a name here wins over TMDB's. In the channel, a title renamed
+  to the name of its Spanish copy in the same folder shows once.
+
 ## 1.2.2.0 — 2026-12-06
 
 No Portuguese names, in the libraries or the channel.
