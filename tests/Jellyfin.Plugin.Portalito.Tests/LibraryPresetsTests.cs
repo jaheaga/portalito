@@ -66,7 +66,7 @@ public class LibraryPresetsTests
     {
         var plan = RecentLibraries.Plan(Config("genre-horror, PLATFORM-PARAMOUNT;novedades-anime"), Data);
 
-        Assert.Equal(new[] { "novedades-anime", "genre-horror", "platform-paramount" }, plan.Where(p => !p.Active).Select(p => p.Key));
+        Assert.Equal(new[] { "novedades-anime", "platform-paramount", "genre-horror" }, plan.Where(p => !p.Active).Select(p => p.Key));
         Assert.All(plan.Where(p => !p.Active), p => Assert.Null(p.Problem));
     }
 
@@ -138,7 +138,7 @@ public class LibraryPresetsTests
 
         var plan = RecentLibraries.Plan(config, Data);
         Assert.Equal(
-            new[] { "Paramount+", "Western", "En vivo · Colombia", "En vivo · Deportes" },
+            new[] { "En emisión hoy", "Western", "En vivo · Colombia", "En vivo · Deportes" },
             plan.TakeLast(4).Select(p => p.Name));
 
         var deportes = plan.Single(p => p.Key == "live-deportes");

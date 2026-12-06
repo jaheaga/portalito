@@ -70,28 +70,83 @@ public sealed partial class HomeTitlesMiddleware
         ("(min-width:156.25em)", "23.4vw"),
     };
 
-    // The "Para ti" library ids, looked up at most once a minute (every page load asks for the CSS).
-    private static (DateTime At, IReadOnlyList<Guid> Ids) _forYou = (DateTime.MinValue, Array.Empty<Guid>());
+    // The "Para ti" libraries (id -> folder), looked up at most once a minute (every page load asks for the CSS).
+    private static (DateTime At, IReadOnlyDictionary<Guid, string> Folders) _forYou = (DateTime.MinValue, new Dictionary<Guid, string>());
 
-    private static IReadOnlyList<Guid> ForYouLibraries(ILibraryManager library)
+    private static IReadOnlyDictionary<Guid, string> ForYouFolders(ILibraryManager library)
     {
         var cached = _forYou;
         if (DateTime.UtcNow - cached.At < TimeSpan.FromMinutes(1))
         {
-            return cached.Ids;
+            return cached.Folders;
         }
 
-        var ids = library.GetVirtualFolders()
-            .Where(f => f.Locations.Any(l => Directory.Exists(l) && Directory.EnumerateFiles(l, "portalito-parati-*.txt").Any()))
-            .Select(f => Guid.TryParse(f.ItemId, out var id) ? id : Guid.Empty)
-            .Where(id => id != Guid.Empty)
-            .ToList();
-        _forYou = (DateTime.UtcNow, ids);
-        return ids;
+        var folders = new Dictionary<Guid, string>();
+        foreach (var folder in library.GetVirtualFolders())
+        {
+            if (Guid.TryParse(folder.ItemId, out var id)
+                && folder.Locations.FirstOrDefault(l => Directory.Exists(l) && Directory.EnumerateFiles(l, "portalito-parati-*.txt").Any()) is { } location)
+            {
+                folders[id] = location;
+            }
+        }
+
+        _forYou = (DateTime.UtcNow, folders);
+        return folders;
     }
 
-    public async Task InvokeAsync(HttpContext context, ILibraryManager library)
+    private static IReadOnlyList<Guid> ForYouLibraries(ILibraryManager library) => ForYouFolders(library).Keys.ToList();
+
+    /// <summary>Whether <paramref name="path"/> lists a user's libraries (<c>/UserViews</c>, or the older <c>/Users/{id}/Views</c>).</summary>
+    public static bool IsUserViews(string? path)
+        => path is not null && (path.EndsWith("/UserViews", StringComparison.OrdinalIgnoreCase)
+                                || (path.EndsWith("/Views", StringComparison.OrdinalIgnoreCase) && path.Contains("/Users/", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
+    /// A library list with each "Para ti" library named by its title (<paramref name="titles"/>: "Para ti", or "Populares
+    /// para empezar" while it holds only trending titles) instead of "Para ti · Ana" -- the name the web client puts on
+    /// its home row and Wholphin on its library. Anything else, or an answer that isn't JSON, is left as it was.
+    /// </summary>
+    public static string RenameForYou(string json, IReadOnlyDictionary<Guid, string> titles)
     {
+        System.Text.Json.Nodes.JsonNode? root;
+        try
+        {
+            root = System.Text.Json.Nodes.JsonNode.Parse(json);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return json;
+        }
+
+        var changed = false;
+        var items = root?["Items"] as System.Text.Json.Nodes.JsonArray ?? root?["items"] as System.Text.Json.Nodes.JsonArray;
+        foreach (var item in items?.OfType<System.Text.Json.Nodes.JsonObject>() ?? Enumerable.Empty<System.Text.Json.Nodes.JsonObject>())
+        {
+            var key = item.ContainsKey("Id") ? "Id" : "id";
+            var nameKey = item.ContainsKey("Name") ? "Name" : "name";
+            if (item[key]?.GetValue<string>() is { } text && Guid.TryParse(text, out var id) && titles.TryGetValue(id, out var title))
+            {
+                item[nameKey] = title;
+                changed = true;
+            }
+        }
+
+        return changed ? root!.ToJsonString() : json;
+    }
+
+    public async Task InvokeAsync(HttpContext context, ILibraryManager library, IUserManager users, IUserViewManager views)
+    {
+        if (HttpMethods.IsGet(context.Request.Method) && IsUserViews(context.Request.Path.Value) && Plugin.Instance?.Configuration.LibrariesEnabled == true)
+        {
+            var titles = ForYouFolders(library).ToDictionary(f => f.Key, f => Recent.ForYou.TitleFor(f.Value));
+            if (titles.Count > 0)
+            {
+                await RewriteBodyAsync(context, json => RenameForYou(json, titles)).ConfigureAwait(false);
+                return;
+            }
+        }
+
         if (HttpMethods.IsGet(context.Request.Method) && IsBrandingCss(context.Request.Path.Value))
         {
             await RewriteAsync(context, ForYouCss(ForYouLibraries(library))).ConfigureAwait(false);
@@ -100,7 +155,10 @@ public sealed partial class HomeTitlesMiddleware
 
         if (HttpMethods.IsGet(context.Request.Method) && IsWholphinHomeSettings(context.Request.Path.Value))
         {
-            await RewriteBodyAsync(context, FixWholphinViewOptions).ConfigureAwait(false);
+            // Companion answers first (it signs the person in); its rows are then replaced by the person's own home.
+            await RewriteBodyAsync(context, json => Plugin.Instance?.Configuration.WholphinHome == true && Caller(context, users) is { } user
+                ? WholphinHome.Build(WholphinHome.Libraries(user, views))
+                : FixWholphinViewOptions(json)).ConfigureAwait(false);
             return;
         }
 
@@ -217,6 +275,10 @@ public sealed partial class HomeTitlesMiddleware
         Walk(root);
         return changed ? root!.ToJsonString() : json;
     }
+
+    /// <summary>The signed-in user of a request Jellyfin has authenticated (its <c>Jellyfin-UserId</c> claim); null otherwise.</summary>
+    private static Jellyfin.Database.Implementations.Entities.User? Caller(HttpContext context, IUserManager users)
+        => Guid.TryParse(context.User.FindFirst("Jellyfin-UserId")?.Value, out var id) ? users.GetUserById(id) : null;
 
     /// <summary>The response passed through <paramref name="rewrite"/> when it's a plain, uncompressed 200.</summary>
     private async Task RewriteBodyAsync(HttpContext context, Func<string, string> rewrite)

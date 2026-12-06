@@ -9,14 +9,14 @@ public enum LibraryGroup
     /// <summary>The three ranked "Novedades" libraries, each fed by a portal catalog.</summary>
     Novedades,
 
+    /// <summary>Streaming platforms' originals.</summary>
+    Platforms,
+
     /// <summary>Movie genres (TMDB discover rows).</summary>
     Genres,
 
     /// <summary>Series categories (popular, best rated, Korean, airing today).</summary>
     Series,
-
-    /// <summary>Streaming platforms' originals.</summary>
-    Platforms,
 
     /// <summary>Rows the user added themselves (<c>CategoryLibraries</c>).</summary>
     Custom,
@@ -28,14 +28,16 @@ public enum LibraryGroup
 /// <summary>
 /// A built-in home-screen library: a stable <see cref="Key"/> (what <c>DisabledLibraries</c> lists), its library name,
 /// its group, and -- except for the Novedades ones, which read a catalog -- the TMDB row that fills it, in Destacado's
-/// syntax. Each carries its own row, so it doesn't depend on what is left in <c>FeaturedRows</c>.
+/// syntax. Each carries its own row, so it doesn't depend on what is left in <c>FeaturedRows</c>. <see cref="Folder"/>
+/// keeps the folder and marker of a library renamed since it was first built ("En familia" was "Familiares"), so a
+/// rename only renames it on the server instead of building it again.
 /// </summary>
-public sealed record LibraryPreset(string Key, string Name, LibraryGroup Group, string? Row = null);
+public sealed record LibraryPreset(string Key, string Name, LibraryGroup Group, string? Row = null, string? Folder = null);
 
 /// <summary>
-/// The built-in libraries, in the order they take in a user's library list and home screen after the server's own ones
-/// (owner decision 2026-12-01): Novedades Series, Películas, Anime; then movie genres; then series; then platforms (then
-/// the custom libraries, and the live TV ones last of all). All
+/// The built-in libraries, in the order they take in a user's library list and home screen after the server's own ones:
+/// Novedades Series, Películas, Anime; then platforms, which people recognize first; then movie genres; then series
+/// (owner decision 2026-12-06; then the custom libraries, and the live TV ones last of all). All
 /// are on unless listed in <c>DisabledLibraries</c>, so one added in a later version arrives switched on. The rows are
 /// generic public TMDB lists.
 /// </summary>
@@ -50,9 +52,16 @@ public static class LibraryPresets
 
     public static readonly IReadOnlyList<LibraryPreset> All = new LibraryPreset[]
     {
-        new(NovedadesSeries, "Novedades · Series", LibraryGroup.Novedades),
-        new(NovedadesMovies, "Novedades · Películas", LibraryGroup.Novedades),
-        new(NovedadesAnime, "Novedades · Anime", LibraryGroup.Novedades),
+        new(NovedadesSeries, "Series nuevas", LibraryGroup.Novedades),
+        new(NovedadesMovies, "Películas nuevas", LibraryGroup.Novedades),
+        new(NovedadesAnime, "Anime nuevo", LibraryGroup.Novedades),
+
+        new("platform-netflix", "Netflix", LibraryGroup.Platforms, "Originales Netflix | discover-tv | network=netflix " + NotSeries + " minvotes=100"),
+        new("platform-apple", "Apple TV", LibraryGroup.Platforms, "Apple TV+ | discover-tv | network=apple " + NotSeries + " minvotes=100"),
+        new("platform-disney", "Disney+", LibraryGroup.Platforms, "Disney+ | discover-tv | network=disney " + NotSeries + " minvotes=100"),
+        new("platform-prime", "Prime Video", LibraryGroup.Platforms, "Prime Video | discover-tv | network=prime " + NotSeries + " minvotes=100"),
+        new("platform-hbo", "HBO Max", LibraryGroup.Platforms, "HBO | discover-tv | network=hbo " + NotSeries + " minvotes=100"),
+        new("platform-paramount", "Paramount+", LibraryGroup.Platforms, "Paramount+ | discover-tv | network=paramount " + NotSeries + " minvotes=100"),
 
         new("genre-action", "Acción", LibraryGroup.Genres, "Acción | discover-movies | genre=28 minvotes=100"),
         new("genre-comedy", "Comedia", LibraryGroup.Genres, "Comedia | discover-movies | genre=35 minvotes=100"),
@@ -61,19 +70,12 @@ public static class LibraryPresets
         new("genre-romance", "Romance", LibraryGroup.Genres, "Romance | discover-movies | genre=10749 minvotes=100"),
         new("genre-animation", "Animación", LibraryGroup.Genres, "Animación | discover-movies | genre=16 minvotes=100"),
         new("genre-documentary", "Documentales", LibraryGroup.Genres, "Documentales | discover-movies | genre=99 minvotes=50"),
-        new("genre-family", "Familiares", LibraryGroup.Genres, "Familiares | discover-movies | genre=10751 minvotes=100"),
+        new("genre-family", "En familia", LibraryGroup.Genres, "En familia | discover-movies | genre=10751 minvotes=100", Folder: "Familiares"),
 
         new("series-popular", "Series populares", LibraryGroup.Series, "Series populares | popular-tv"),
         new("series-top", "Series mejor valoradas", LibraryGroup.Series, "Series mejor valoradas | top-tv"),
         new("series-korean", "Series coreanas", LibraryGroup.Series, "Series coreanas | discover-tv | country=KR nogenre=16,10764,10767 minvotes=20"),
         new("series-airing", "En emisión hoy", LibraryGroup.Series, "En emisión hoy | airing-today"),
-
-        new("platform-netflix", "Netflix", LibraryGroup.Platforms, "Originales Netflix | discover-tv | network=netflix " + NotSeries + " minvotes=100"),
-        new("platform-apple", "Apple TV", LibraryGroup.Platforms, "Apple TV+ | discover-tv | network=apple " + NotSeries + " minvotes=100"),
-        new("platform-disney", "Disney+", LibraryGroup.Platforms, "Disney+ | discover-tv | network=disney " + NotSeries + " minvotes=100"),
-        new("platform-prime", "Prime Video", LibraryGroup.Platforms, "Prime Video | discover-tv | network=prime " + NotSeries + " minvotes=100"),
-        new("platform-hbo", "HBO Max", LibraryGroup.Platforms, "HBO | discover-tv | network=hbo " + NotSeries + " minvotes=100"),
-        new("platform-paramount", "Paramount+", LibraryGroup.Platforms, "Paramount+ | discover-tv | network=paramount " + NotSeries + " minvotes=100"),
     };
 
     /// <summary>The keys listed in <c>DisabledLibraries</c> (comma, semicolon or whitespace separated; any case).</summary>

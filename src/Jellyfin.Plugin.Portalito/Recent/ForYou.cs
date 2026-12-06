@@ -164,6 +164,33 @@ public static class ForYou
     public static string ImportedPath(string dataPath, Guid user)
         => Path.Combine(dataPath, "portalito", "parati", "seeds-" + user.ToString("N", CultureInfo.InvariantCulture) + ".json");
 
+    /// <summary>The file in a user's "Para ti" folder that says it holds only trending titles: they haven't watched enough yet.</summary>
+    public const string StarterMark = ".portalito-starter";
+
+    /// <summary>What the row is called while it holds only trending titles (<see cref="StarterMark"/>).</summary>
+    public const string StarterTitle = "Populares para empezar";
+
+    /// <summary>What the row is called once it's personal.</summary>
+    public const string Title = "Para ti";
+
+    /// <summary>Records in a user's "Para ti" folder whether its titles are only trending ones (<see cref="StarterMark"/>).</summary>
+    public static void MarkStarter(string root, bool starter)
+    {
+        var mark = Path.Combine(root, StarterMark);
+        if (starter)
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(mark, string.Empty);
+        }
+        else if (File.Exists(mark))
+        {
+            File.Delete(mark);
+        }
+    }
+
+    /// <summary>The row's title for the user whose "Para ti" folder is <paramref name="root"/>.</summary>
+    public static string TitleFor(string root) => File.Exists(Path.Combine(root, StarterMark)) ? StarterTitle : Title;
+
     private sealed class ImportedSeed
     {
         public int? TmdbId { get; set; }

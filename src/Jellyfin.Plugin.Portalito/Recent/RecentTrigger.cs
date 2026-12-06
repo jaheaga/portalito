@@ -17,7 +17,8 @@ namespace Jellyfin.Plugin.Portalito.Recent;
 /// It also keeps live channels out of "Continue watching" and in "Recently added": a channel of an "En vivo" library
 /// has no length, so Jellyfin saves where it was stopped (a resume point) and counts it as played, which hides it from
 /// the home row; both are cleared when its playback stops. And when someone finishes a movie or an episode, the "Para ti"
-/// libraries are refreshed (<see cref="ForYouSyncTask"/>, at most every <see cref="ForYouEvery"/>).
+/// libraries are refreshed (<see cref="ForYouSyncTask"/>, at most every <see cref="ForYouEvery"/>) -- and the same when
+/// someone marks a title watched or unwatched, or a favorite.
 /// </summary>
 public sealed class RecentTrigger : IHostedService
 {
@@ -49,6 +50,7 @@ public sealed class RecentTrigger : IHostedService
         }
 
         _sessions.PlaybackStopped += OnPlaybackStopped;
+        _userData.UserDataSaved += OnUserDataSaved;
         return Task.CompletedTask;
     }
 
@@ -60,6 +62,7 @@ public sealed class RecentTrigger : IHostedService
         }
 
         _sessions.PlaybackStopped -= OnPlaybackStopped;
+        _userData.UserDataSaved -= OnUserDataSaved;
         lock (_sync)
         {
             _forYouLater?.Dispose();
@@ -104,22 +107,9 @@ public sealed class RecentTrigger : IHostedService
         }
 
         var isLive = Following.FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path);
-        if (config.LibrariesEnabled && item is MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Episode)
+        if (config.LibrariesEnabled && e.PlayedToCompletion && !isLive && item is MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Episode)
         {
-            lock (_sync)
-            {
-                var now = DateTime.UtcNow;
-                if (ShouldRefreshForYou(e.PlayedToCompletion, isLive, _forYouQueued, now))
-                {
-                    _forYouQueued = now;
-                    _tasks.QueueScheduledTask<ForYouSyncTask>();
-                }
-                else if (e.PlayedToCompletion && !isLive && _forYouLater is null)
-                {
-                    var wait = _forYouQueued + ForYouEvery - now;
-                    _forYouLater = new Timer(_ => QueueForYouLater(), null, wait > TimeSpan.Zero ? wait : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
-                }
-            }
+            RequestForYou();
         }
 
         if (!isLive)
@@ -141,6 +131,43 @@ public sealed class RecentTrigger : IHostedService
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Couldn't clear the play state of the live channel {Channel}", item.Name);
+            }
+        }
+    }
+
+    /// <summary>Whether saved watch data should refresh "Para ti": a title marked watched or unwatched, or a favorite, by hand.</summary>
+    internal static bool RefreshesForYou(UserDataSaveReason reason, bool isTitle)
+        => isTitle && reason is UserDataSaveReason.TogglePlayed or UserDataSaveReason.UpdateUserRating;
+
+    private void OnUserDataSaved(object? sender, UserDataSaveEventArgs e)
+    {
+        if (Plugin.Instance?.Configuration is not { LibrariesEnabled: true } config || e.Item is not { } item)
+        {
+            return;
+        }
+
+        var isTitle = item is MediaBrowser.Controller.Entities.Movies.Movie or MediaBrowser.Controller.Entities.TV.Episode or MediaBrowser.Controller.Entities.TV.Series;
+        if (RefreshesForYou(e.SaveReason, isTitle) && !Following.FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path))
+        {
+            RequestForYou();
+        }
+    }
+
+    /// <summary>Queues the "Para ti" refresh now, or -- inside <see cref="ForYouEvery"/> of the last one -- once that window ends.</summary>
+    private void RequestForYou()
+    {
+        lock (_sync)
+        {
+            var now = DateTime.UtcNow;
+            if (ShouldRefreshForYou(true, false, _forYouQueued, now))
+            {
+                _forYouQueued = now;
+                _tasks.QueueScheduledTask<ForYouSyncTask>();
+            }
+            else if (_forYouLater is null)
+            {
+                var wait = _forYouQueued + ForYouEvery - now;
+                _forYouLater = new Timer(_ => QueueForYouLater(), null, wait > TimeSpan.Zero ? wait : TimeSpan.Zero, Timeout.InfiniteTimeSpan);
             }
         }
     }

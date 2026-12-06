@@ -234,6 +234,12 @@ public sealed class RecentSyncTask : IScheduledTask
     /// </summary>
     private async Task PlaceLibrariesAsync(IReadOnlyList<Target> targets)
     {
+        if (Plugin.Instance?.Configuration is { ArrangeLibraries: true } config)
+        {
+            await ArrangeLibrariesAsync(config).ConfigureAwait(false);
+            return;
+        }
+
         var found = targets
             .Select(t => (Target: t, Id: new FollowLibrary(_library, _users, _logger, t.Spec).Find(t.Root)?.Id))
             .Where(f => f.Id is not null)
@@ -261,6 +267,47 @@ public sealed class RecentSyncTask : IScheduledTask
         {
             _logger.LogInformation("Novedades: placed new libraries after the server's own for {Users} users", placed);
         }
+    }
+
+    /// <summary>
+    /// Puts every user's libraries in the plugin's order (<see cref="RecentLibraries.Arrange"/>, <c>ArrangeLibraries</c>):
+    /// the same order the web client's home rows and the Wholphin home (<see cref="Web.WholphinHome"/>) follow.
+    /// </summary>
+    internal async Task<int> ArrangeLibrariesAsync(PluginConfiguration config)
+    {
+        var inSeason = RecentLibraries.InSeason(config.SeasonalLibraries, DateTime.Now);
+        var found = RecentLibraries.Plan(config, _paths.DataPath, ForYouAudience.Users(_users, _library))
+            .Where(p => p.Wanted && p.Spec is not null)
+            .Select(p => (Plan: p, Id: new FollowLibrary(_library, _users, _logger, p.Spec).Find(p.Root!)?.Id))
+            .Where(f => f.Id is not null)
+            .ToList();
+        if (found.Count == 0)
+        {
+            return 0;
+        }
+
+        var ours = found.Select(f => f.Id!.Value).ToList();
+        var lead = found.Where(f => f.Plan.Group == LibraryGroup.ForYou).Select(f => f.Id!.Value).ToHashSet();
+        var seasonal = found.Where(f => inSeason.Contains(f.Plan.Name)).Select(f => f.Id!.Value).ToHashSet();
+        var last = found.Where(f => f.Plan.Group == LibraryGroup.Live).Select(f => f.Id!.Value).ToHashSet();
+        var arranged = 0;
+        foreach (var user in FollowLibrary.AllUsers(_users))
+        {
+            var displayed = _views.GetUserViews(new MediaBrowser.Model.Library.UserViewQuery { User = user }).Select(v => v.Id).ToList();
+            if (RecentLibraries.Arrange(displayed, user.GetPreferenceValues<Guid>(PreferenceKind.OrderedViews), ours, lead, seasonal, last) is { } order)
+            {
+                user.SetPreference(PreferenceKind.OrderedViews, order);
+                await _users.UpdateUserAsync(user).ConfigureAwait(false);
+                arranged++;
+            }
+        }
+
+        if (arranged > 0)
+        {
+            _logger.LogInformation("Novedades: arranged the libraries of {Users} users", arranged);
+        }
+
+        return arranged;
     }
 
     /// <summary>Whether the library <paramref name="key"/> is still switched on (and buildable) in the latest saved settings.</summary>
@@ -538,6 +585,10 @@ public sealed class RecentSyncTask : IScheduledTask
             history.Count(h => h.OriginalTitle == ImportedMark),
             ranked.Count,
             resolved.Count);
+        if (Plugin.Instance?.Configuration is { } config)
+        {
+            ForYou.MarkStarter(Path.Combine(RecentLibraries.ForYouRoot(config, _paths.DataPath), who.Id.ToString("N", CultureInfo.InvariantCulture)), ranked.Count == 0);
+        }
 
         var today = DateTime.Now;
         var movies = new List<RecentMovie>();
@@ -718,11 +769,11 @@ public sealed class RecentSyncTask : IScheduledTask
             File.WriteAllText(marker, RecentLibraries.MarkerText);
         }
 
-        var library = host.Find(root);
+        var library = await host.FindNamedAsync(root).ConfigureAwait(false);
         var usersChanged = library is null ? 0 : await host.HideAndShareAsync(library.Id, channelId).ConfigureAwait(false);
         var mixed = target.ForUser is not null;
         var watched = library is null ? new HashSet<string>(StringComparer.Ordinal)
-            : mixed ? InUse(library, false).Concat(InUse(library, true)).ToHashSet(StringComparer.Ordinal)
+            : mixed ? InProgress(library)
             : InUse(library, target.Shows);
         progress.Report(5);
 
@@ -826,7 +877,7 @@ public sealed class RecentSyncTask : IScheduledTask
             File.WriteAllText(marker, RecentLibraries.MarkerText);
         }
 
-        var library = host.Find(root);
+        var library = await host.FindNamedAsync(root).ConfigureAwait(false);
         var usersChanged = library is null ? 0 : await host.HideAndShareAsync(library.Id, channelId).ConfigureAwait(false);
         if (await LiveChannelsAsync(services, folder, cancellationToken).ConfigureAwait(false) is not { Count: > 0 } channels)
         {
@@ -1467,6 +1518,52 @@ public sealed class RecentSyncTask : IScheduledTask
                 var data = _userData.GetUserData(user, item);
                 if (data is not null && (data.IsFavorite || data.PlaybackPositionTicks > 0 || data.LastPlayedDate >= cutoff)
                     && TitleOfPath(item.Path) is { } id)
+                {
+                    ids.Add(id);
+                }
+            }
+        }
+
+        return ids;
+    }
+
+    /// <summary>
+    /// The ids of a "Para ti" library's titles someone is in the middle of: a movie with a resume point, a series with an
+    /// episode half-watched, or one played lately that still has episodes left. Unlike <see cref="InUse"/>, a title
+    /// finished (or marked watched) or only favorited isn't kept: the row is for what to watch next.
+    /// </summary>
+    private HashSet<string> InProgress(Folder library)
+    {
+        var cutoff = DateTime.UtcNow - FollowPlanner.ActivityWindow;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var user in FollowLibrary.AllUsers(_users))
+        {
+            var resumable = new InternalItemsQuery(user) { IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode }, AncestorIds = new[] { library.Id }, IsResumable = true };
+            foreach (var item in _library.GetItemList(resumable))
+            {
+                if (TitleOfPath(item.Path) is { } id)
+                {
+                    ids.Add(id);
+                }
+            }
+
+            var recent = new InternalItemsQuery(user)
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Episode },
+                AncestorIds = new[] { library.Id },
+                IsPlayed = true,
+                OrderBy = new[] { (ItemSortBy.DatePlayed, SortOrder.Descending) },
+                Limit = 200,
+            };
+            foreach (var series in _library.GetItemList(recent)
+                         .OfType<MediaBrowser.Controller.Entities.TV.Episode>()
+                         .Where(e => _userData.GetUserData(user, e)?.LastPlayedDate >= cutoff)
+                         .Select(e => e.Series)
+                         .OfType<MediaBrowser.Controller.Entities.TV.Series>()
+                         .DistinctBy(s => s.Id))
+            {
+                var left = new InternalItemsQuery(user) { IncludeItemTypes = new[] { BaseItemKind.Episode }, AncestorIds = new[] { series.Id }, IsPlayed = false, Limit = 1 };
+                if (TitleOfPath(series.Path) is { } id && _library.GetItemList(left).Count > 0)
                 {
                     ids.Add(id);
                 }

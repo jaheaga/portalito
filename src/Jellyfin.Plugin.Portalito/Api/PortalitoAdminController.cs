@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Jellyfin.Data;
 using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.Portalito.Recent;
 using MediaBrowser.Common.Api;
@@ -31,6 +32,7 @@ public class PortalitoAdminController : ControllerBase
     private readonly LibraryCleaner _cleaner;
 
     private readonly IPortalitoServicesProvider _services;
+    private readonly IUserManager _users;
 
     // The channel's "TV en vivo" folders, for the live-library checkboxes: they change rarely and the page asks often.
     private static volatile LiveFolderList? _liveFolders;
@@ -39,8 +41,9 @@ public class PortalitoAdminController : ControllerBase
 
     private static readonly TimeSpan LiveFoldersFor = TimeSpan.FromHours(1);
 
-    public PortalitoAdminController(ConnectionTester tester, ITaskManager tasks, ILibraryManager library, IApplicationPaths paths, LibraryCleaner cleaner, IPortalitoServicesProvider services)
+    public PortalitoAdminController(ConnectionTester tester, ITaskManager tasks, ILibraryManager library, IApplicationPaths paths, LibraryCleaner cleaner, IPortalitoServicesProvider services, IUserManager users)
     {
+        _users = users;
         _tester = tester;
         _tasks = tasks;
         _library = library;
@@ -106,7 +109,44 @@ public class PortalitoAdminController : ControllerBase
                 worker.LastExecutionResult?.EndTimeUtc,
                 worker.LastExecutionResult?.Status.ToString(),
                 NextDaily(worker.Triggers, DateTime.Now));
-        return Ok(new PortalitoStatus(_lastTest, libraries, sync, await LiveFolderNamesAsync(cancellationToken).ConfigureAwait(false)));
+        return Ok(new PortalitoStatus(_lastTest, libraries, sync, await LiveFolderNamesAsync(cancellationToken).ConfigureAwait(false), WithoutAccess().Select(u => u.Username).ToList()));
+    }
+
+    /// <summary>
+    /// Enabled users who can't open the Portalito channel: every Portalito library looks empty to them (its titles are
+    /// the channel's). What a user created with only some libraries and no channels ends up with.
+    /// </summary>
+    private List<Jellyfin.Database.Implementations.Entities.User> WithoutAccess()
+    {
+        var known = _cleaner.ForYouUsers().Select(u => u.Id).ToHashSet();
+        return Following.FollowLibrary.AllUsers(_users)
+            .Where(u => !u.HasPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsDisabled) && !known.Contains(u.Id))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Gives the users who can't open the Portalito channel every library and channel, without live TV (as a new user
+    /// gets with <c>NewUserSetup</c>), and builds their "Para ti". Returns their names.
+    /// </summary>
+    [HttpPost("FixUsers")]
+    public async Task<ActionResult<IReadOnlyList<string>>> FixUsers()
+    {
+        var fixedUsers = new List<string>();
+        foreach (var user in WithoutAccess())
+        {
+            if (Users.UserSetup.GiveAccess(user))
+            {
+                await _users.UpdateUserAsync(user).ConfigureAwait(false);
+                fixedUsers.Add(user.Username);
+            }
+        }
+
+        if (fixedUsers.Count > 0)
+        {
+            _tasks.QueueScheduledTask<ForYouSyncTask>();
+        }
+
+        return Ok(fixedUsers);
     }
 
     /// <summary>The channel's "TV en vivo" folder names (cached an hour); null when the portal can't say right now.</summary>
@@ -228,4 +268,4 @@ public sealed record LibraryStatus(string Key, string Name, string Group, bool E
 public sealed record SyncStatus(string State, double? Progress, DateTime? LastEnd, string? LastResult, DateTime? NextRun);
 
 /// <summary>Everything the config page's status strip and library cards show, with the channel's "TV en vivo" folders (null if unknown).</summary>
-public sealed record PortalitoStatus(TestSummary? LastTest, IReadOnlyList<LibraryStatus> Libraries, SyncStatus? Sync, IReadOnlyList<string>? LiveFolders);
+public sealed record PortalitoStatus(TestSummary? LastTest, IReadOnlyList<LibraryStatus> Libraries, SyncStatus? Sync, IReadOnlyList<string>? LiveFolders, IReadOnlyList<string>? UsersWithoutAccess = null);

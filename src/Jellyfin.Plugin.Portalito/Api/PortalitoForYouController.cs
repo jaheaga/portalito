@@ -45,7 +45,9 @@ public class PortalitoForYouController : ControllerBase
 
     /// <summary>
     /// Up to <paramref name="limit"/> titles of the caller's "Para ti" library, in the row's order (the place each was
-    /// given, kept as its date added). Empty when they have none yet. Extra query parameters a client sends are ignored.
+    /// given, kept as its date added), leaving out what they already watched (a movie, or a series with every episode
+    /// watched) -- as the web client's home rows do. Empty when they have none yet. Extra query parameters a client sends
+    /// are ignored.
     /// </summary>
     [HttpGet]
     public ActionResult<QueryResult<BaseItemDto>> Get([FromQuery] int limit = ForYou.Cap)
@@ -73,7 +75,6 @@ public class PortalitoForYouController : ControllerBase
             IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series },
             Recursive = true,
             OrderBy = new[] { (ItemSortBy.DateCreated, SortOrder.Descending) },
-            Limit = Math.Clamp(limit, 1, 100),
         });
         var options = new DtoOptions
         {
@@ -81,7 +82,12 @@ public class PortalitoForYouController : ControllerBase
             EnableImages = true,
             EnableUserData = true,
         };
-        var dtos = _dto.GetBaseItemDtos(items, options, user);
+
+        // Watched is judged on the DTO: a series' "played" is worked out from its episodes there.
+        var dtos = _dto.GetBaseItemDtos(items, options, user)
+            .Where(d => d.UserData?.Played != true)
+            .Take(Math.Clamp(limit, 1, 100))
+            .ToList();
         return new QueryResult<BaseItemDto>(0, dtos.Count, dtos);
     }
 }

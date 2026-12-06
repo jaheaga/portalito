@@ -1,0 +1,194 @@
+using System.Text.Json.Nodes;
+using Jellyfin.Plugin.Portalito.Configuration;
+using Jellyfin.Plugin.Portalito.Recent;
+using Jellyfin.Plugin.Portalito.Web;
+using MediaBrowser.Model.Entities;
+using Xunit;
+
+namespace Jellyfin.Plugin.Portalito.Tests;
+
+public class HomeLayoutTests
+{
+    private const string Data = "/data";
+
+    // ---- library order ----
+
+    [Fact]
+    public void Arrange_puts_para_ti_then_the_season_then_the_servers_own_then_ours_and_live_last()
+    {
+        Guid paraTi = Guid.NewGuid(), navidad = Guid.NewGuid(), movies = Guid.NewGuid(), nuevas = Guid.NewGuid(), netflix = Guid.NewGuid(), live = Guid.NewGuid(), hidden = Guid.NewGuid();
+        var ours = new[] { paraTi, nuevas, netflix, navidad, live };
+
+        var order = RecentLibraries.Arrange(
+            displayed: new[] { live, netflix, movies, navidad, nuevas, paraTi },
+            ordered: new[] { live, netflix, movies, navidad, nuevas, paraTi, hidden },
+            ours,
+            lead: new[] { paraTi },
+            seasonal: new[] { navidad },
+            last: new[] { live });
+
+        Assert.Equal(new[] { paraTi, navidad, movies, nuevas, netflix, live, hidden }, order);
+    }
+
+    [Fact]
+    public void Arrange_out_of_season_keeps_the_library_in_its_usual_place_and_does_nothing_when_already_arranged()
+    {
+        Guid paraTi = Guid.NewGuid(), nuevas = Guid.NewGuid(), navidad = Guid.NewGuid();
+        var ours = new[] { paraTi, nuevas, navidad };
+
+        var order = RecentLibraries.Arrange(new[] { navidad, nuevas, paraTi }, Array.Empty<Guid>(), ours, new[] { paraTi }, Array.Empty<Guid>(), Array.Empty<Guid>());
+        Assert.Equal(new[] { paraTi, nuevas, navidad }, order);
+
+        Assert.Null(RecentLibraries.Arrange(order!, order!, ours, new[] { paraTi }, Array.Empty<Guid>(), Array.Empty<Guid>()));
+    }
+
+    [Theory]
+    [InlineData(2026, 12, 1, true)]
+    [InlineData(2026, 12, 31, true)]
+    [InlineData(2027, 1, 6, true)]
+    [InlineData(2027, 1, 7, false)]
+    [InlineData(2026, 11, 30, false)]
+    public void Navidad_is_in_season_from_december_first_to_epiphany(int year, int month, int day, bool inSeason)
+        => Assert.Equal(inSeason, RecentLibraries.InSeason(new PluginConfiguration().SeasonalLibraries, new DateTime(year, month, day)).Contains("navidad"));
+
+    [Fact]
+    public void Seasons_that_dont_read_are_skipped()
+    {
+        var seasons = RecentLibraries.ParseSeasons("Navidad: 12-01 - 01-06; Verano: 13-01 - 02-01; : 01-01 - 01-02; Halloween 10-01 - 10-31;\nHalloween: 10-15 - 10-31");
+
+        Assert.Equal(new[] { ("Navidad", 1201, 106), ("Halloween", 1015, 1031) }, seasons);
+    }
+
+    // ---- names ----
+
+    [Fact]
+    public void Renamed_libraries_keep_their_folder_and_marker()
+    {
+        var plan = RecentLibraries.Plan(new PluginConfiguration { TmdbApiKey = "k", RecentSeriesCatalog = "s", RecentMoviesCatalog = "m", RecentAnimeCatalog = "a" }, Data);
+
+        var family = plan.Single(p => p.Key == "genre-family");
+        Assert.Equal("En familia", family.Name);
+        Assert.Equal("En familia", family.Spec!.Name);
+        Assert.Equal(Path.Combine(Data, "portalito", "novedades", "categorias", "familiares"), family.Root);
+        Assert.Equal("portalito-categoria-familiares.txt", family.Marker);
+
+        Assert.Equal(new[] { "Series nuevas", "Películas nuevas", "Anime nuevo" }, plan.Where(p => p.Group == LibraryGroup.Novedades).Select(p => p.Name));
+        Assert.Equal("portalito-novedades-series.txt", plan.Single(p => p.Key == LibraryPresets.NovedadesSeries).Marker);
+    }
+
+    [Fact]
+    public void Para_ti_is_called_populares_para_empezar_while_it_holds_only_trending_titles()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ptl-starter-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            ForYou.MarkStarter(root, starter: true);
+            Assert.Equal("Populares para empezar", ForYou.TitleFor(root));
+
+            ForYou.MarkStarter(root, starter: false);
+            Assert.Equal("Para ti", ForYou.TitleFor(root));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
+    [Fact]
+    public void Library_lists_name_each_para_ti_by_its_title()
+    {
+        Guid paraTi = Guid.NewGuid(), netflix = Guid.NewGuid();
+        var json = new JsonObject
+        {
+            ["Items"] = new JsonArray
+            {
+                new JsonObject { ["Name"] = "Para ti · Ana", ["Id"] = paraTi.ToString("N") },
+                new JsonObject { ["Name"] = "Netflix", ["Id"] = netflix.ToString("N") },
+            },
+            ["TotalRecordCount"] = 2,
+        }.ToJsonString();
+
+        var renamed = JsonNode.Parse(HomeTitlesMiddleware.RenameForYou(json, new Dictionary<Guid, string> { [paraTi] = "Para ti" }))!;
+
+        Assert.Equal("Para ti", renamed["Items"]![0]!["Name"]!.GetValue<string>());
+        Assert.Equal("Netflix", renamed["Items"]![1]!["Name"]!.GetValue<string>());
+        Assert.Equal("not json", HomeTitlesMiddleware.RenameForYou("not json", new Dictionary<Guid, string> { [paraTi] = "Para ti" }));
+    }
+
+    [Theory]
+    [InlineData("/UserViews", true)]
+    [InlineData("/jellyfin/UserViews", true)]
+    [InlineData("/Users/abc/Views", true)]
+    [InlineData("/Views", false)]
+    [InlineData("/Items", false)]
+    public void Library_lists_are_recognized(string path, bool expected) => Assert.Equal(expected, HomeTitlesMiddleware.IsUserViews(path));
+
+    // ---- Wholphin ----
+
+    [Fact]
+    public void Wholphin_home_follows_the_users_libraries_sized_for_a_tv()
+    {
+        Guid paraTi = Guid.NewGuid(), nuevas = Guid.NewGuid(), live = Guid.NewGuid();
+
+        var home = JsonNode.Parse(WholphinHome.Build(new[]
+        {
+            new HomeLibrary(paraTi, HomeRowKind.ForYou, "Populares para empezar"),
+            new HomeLibrary(nuevas, HomeRowKind.Library),
+            new HomeLibrary(Guid.NewGuid(), HomeRowKind.Skip),
+            new HomeLibrary(live, HomeRowKind.Live),
+        }))!;
+
+        Assert.Equal(1, home["version"]!.GetValue<int>());
+        var rows = home["rows"]!.AsArray();
+        Assert.Equal(new[] { "ContinueWatchingCombined", "CustomEndpoint", "ByParent", "ByParent" }, rows.Select(r => r!["type"]!.GetValue<string>()));
+
+        Assert.Equal(160, rows[0]!["viewOptions"]!["heightDp"]!.GetValue<int>());
+        Assert.True(rows[0]!["viewOptions"]!["showTitles"]!.GetValue<bool>());
+
+        Assert.Equal("Populares para empezar", rows[1]!["title"]!.GetValue<string>());
+        Assert.Equal("Portalito/ForYou", rows[1]!["endpoint"]!.GetValue<string>());
+        Assert.Equal("WIDE", rows[1]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
+
+        Assert.Equal(nuevas, Guid.Parse(rows[2]!["parentId"]!.GetValue<string>()));
+        Assert.Equal("TALL", rows[2]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
+        Assert.Equal("DateCreated", rows[2]!["sort"]!["sort"]!.GetValue<string>());
+
+        Assert.Equal("SQUARE", rows[3]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
+        Assert.Equal("FIT", rows[3]!["viewOptions"]!["contentScale"]!.GetValue<string>());
+    }
+
+    // ---- refresh and users ----
+
+    [Fact]
+    public void Para_ti_refreshes_when_a_title_is_marked_watched_or_a_favorite_by_hand()
+    {
+        Assert.True(RecentTrigger.RefreshesForYou(UserDataSaveReason.TogglePlayed, isTitle: true));
+        Assert.True(RecentTrigger.RefreshesForYou(UserDataSaveReason.UpdateUserRating, isTitle: true));
+        Assert.False(RecentTrigger.RefreshesForYou(UserDataSaveReason.PlaybackProgress, isTitle: true));
+        Assert.False(RecentTrigger.RefreshesForYou(UserDataSaveReason.Import, isTitle: true));
+        Assert.False(RecentTrigger.RefreshesForYou(UserDataSaveReason.TogglePlayed, isTitle: false));
+    }
+
+    [Fact]
+    public void The_web_settings_id_is_the_one_jellyfin_saves_them_under()
+        => Assert.Equal(Guid.Parse("3ce5b65d-e116-d731-65d1-efc4a30ec35c"), Users.UserSetup.WebSettingsId);
+
+    [Fact]
+    public void The_web_home_puts_continue_watching_first_and_library_tiles_last()
+    {
+        Assert.Equal(Jellyfin.Database.Implementations.Enums.HomeSectionType.Resume, Users.UserSetup.WebHome[0]);
+        Assert.Equal(Jellyfin.Database.Implementations.Enums.HomeSectionType.SmallLibraryTiles, Users.UserSetup.WebHome[^1]);
+    }
+
+    [Fact]
+    public void New_settings_are_on_by_default()
+    {
+        var config = new PluginConfiguration();
+
+        Assert.True(config.ArrangeLibraries && config.WholphinHome && config.NewUserSetup && config.HideUsersFromLogin);
+        Assert.Equal("Navidad: 12-01 - 01-06", config.SeasonalLibraries);
+    }
+}

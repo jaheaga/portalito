@@ -54,6 +54,11 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // The home-screen libraries: removing switched-off ones and filling new ones as soon as the settings are saved.
         serviceCollection.AddSingleton<Recent.LibraryCleaner>();
         serviceCollection.AddHostedService<Recent.RecentTrigger>();
+        // Users: new ones get the access the home screen needs, everyone is hidden from the sign-in screen, and the web
+        // home lists library tiles last (each once per user).
+        serviceCollection.AddSingleton<Users.UserSetup>();
+        serviceCollection.AddHostedService(sp => sp.GetRequiredService<Users.UserSetup>());
+        serviceCollection.AddScoped<MediaBrowser.Controller.Events.IEventConsumer<Jellyfin.Data.Events.Users.UserCreatedEventArgs>, Users.NewUserConsumer>();
 
         // Home rows titled by library name (CleanHomeRowTitles): rewrites one string of the web client's language files.
         serviceCollection.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, Web.HomeTitlesStartupFilter>();

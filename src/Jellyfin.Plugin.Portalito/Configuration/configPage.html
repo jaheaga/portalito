@@ -312,12 +312,46 @@
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
+                            <input id="ArrangeLibraries" type="checkbox" is="emby-checkbox" />
+                            <span>Arrange everyone&rsquo;s home rows</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">Each person&rsquo;s &ldquo;Para ti&rdquo; first, then libraries in season, then this server&rsquo;s own libraries, then Portalito&rsquo;s in the order below, live TV last &mdash; on the web and in Wholphin. Off, people keep the order they set and new libraries go after theirs.</div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="SeasonalLibraries">Seasonal libraries</label>
+                        <input id="SeasonalLibraries" type="text" is="emby-input" aria-describedby="SeasonalLibraries-desc" />
+                        <div class="fieldDescription" id="SeasonalLibraries-desc">Libraries moved up to just after &ldquo;Para ti&rdquo; during part of the year, as <code>Name: month-day - month-day</code>, separated by <code>;</code> (<code>Navidad: 12-01 - 01-06</code>). Needs &ldquo;Arrange everyone&rsquo;s home rows&rdquo;.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="WholphinHome" type="checkbox" is="emby-checkbox" />
+                            <span>Wholphin home built per person</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">With the Wholphin Companion plugin installed, the Wholphin app&rsquo;s home becomes each person&rsquo;s own: &ldquo;Continue watching&rdquo;, their &ldquo;Para ti&rdquo;, then the same libraries in the same order as the web home, sized for a TV. Off, Wholphin shows the rows saved in Wholphin Companion.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="NewUserSetup" type="checkbox" is="emby-checkbox" />
+                            <span>Set up new users</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">A user created on this server gets, once, every library and channel without live TV (the &ldquo;En vivo&rdquo; libraries carry Portalito&rsquo;s channels) and their &ldquo;Para ti&rdquo; right away. Changes you make to them afterwards are kept.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
+                            <input id="HideUsersFromLogin" type="checkbox" is="emby-checkbox" />
+                            <span>Hide users from the sign-in screen</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">Nobody sees who else uses the server: people sign in with their name and password, or Quick Connect. Done once per user; one you show again by hand stays shown.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
                             <input id="FollowLibraryEnabled" type="checkbox" is="emby-checkbox" />
                             <span>Next Up for series watched in the channel</span>
                         </label>
                         <div class="fieldDescription checkboxFieldDescription">Mirrors the series people watch in the channel (watched in the last 60 days, or favorites) into the hidden "Portalito · Siguiendo" library, which feeds Next Up and Continue Watching. Turning it off stops the sync; delete the library from Dashboard &rarr; Libraries to remove it.</div>
                     </div>
 
+                    <div id="PortalitoLockedUsers" class="fieldDescription ptl-results" role="status" hidden></div>
                     <input id="DisabledLibraries" type="hidden" />
                     <input id="LiveLibraryFolders" type="hidden" />
                     <div id="PortalitoLibraryGroups"></div>
@@ -591,7 +625,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['SeasonalLibraries', 'text'], ['WholphinHome', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
@@ -599,7 +633,7 @@
                 ['ProxyBaseUrl', 'text']
             ].map(function (f) { return { id: f[0], type: f[1] }; });
             // The server's defaults for settings a blank import or a missing value falls back to.
-            var defaults = { PlaybackSource: 'PortalOnly', LibrariesEnabled: true, CleanHomeRowTitles: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
+            var defaults = { PlaybackSource: 'PortalOnly', LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
 
             // The Novedades libraries' catalog pickers live inside their library cards (built below), so they're created
             // up front -- the registry needs them before the library list arrives. Plain selects styled like
@@ -800,9 +834,9 @@
             var groupInfo = {
                 ForYou: { title: 'Para ti', desc: 'One row per person, first of all: movies and series recommended from what they watched, shown only to them, as wide cards. People with little history get trending titles. Refreshed nightly and after someone finishes a title. Needs the TMDB key.' },
                 Novedades: { title: 'Novedades', desc: 'The best-rated recent releases of a catalog (last 30 days, up to 90 when the month is thin), refreshed daily. Pick the catalog each one reads.' },
+                Platforms: { title: 'Streaming platforms', desc: 'Each platform’s own series that your portal has. Need the TMDB key.' },
                 Genres: { title: 'Movie genres', desc: 'Up to 150 well-known movies per genre that your portal has, newest first. Need the TMDB key.' },
                 Series: { title: 'Series', desc: 'Up to 150 series each, with every episode. Need the TMDB key.' },
-                Platforms: { title: 'Streaming platforms', desc: 'Each platform’s own series that your portal has. Need the TMDB key.' },
                 Live: { title: 'TV en vivo', desc: 'One home row per folder of the channel\u2019s \u201cTV en vivo\u201d tab, with its channels as logo cards, below all the other rows. Pick the folders.' }
             };
 
@@ -1021,7 +1055,12 @@
                 if (problems.length) {
                     chips.push({ text: marks.warning + ' ' + problems.length + (problems.length === 1 ? ' library needs' : ' libraries need') + ' attention', tone: 'warning', tab: 'libraries' });
                 }
-                alertTab('libraries', problems.length ? 'warning' : null);
+                var locked = status.UsersWithoutAccess || [];
+                if (locked.length) {
+                    chips.push({ text: marks.warning + ' ' + (locked.length === 1 ? locked[0] + ' can’t' : locked.length + ' users can’t') + ' open Portalito', tone: 'warning', tab: 'libraries' });
+                }
+                renderLockedUsers(locked);
+                alertTab('libraries', problems.length || locked.length ? 'warning' : null);
 
                 var sync = status.Sync, running = !!sync && sync.State !== 'Idle', said = '';
                 if (sync) {
@@ -1041,6 +1080,29 @@
                 if (syncText.textContent !== said) { syncText.textContent = said; }
                 el('PortalitoSyncButton').disabled = running || syncBusy;
                 return running;
+            }
+
+            // Users who can't open the Portalito channel see every Portalito library empty: say who, with a fix.
+            var shownLocked = '';
+            function renderLockedUsers(names) {
+                var key = names.join('\u001f');
+                if (key === shownLocked) { return; }
+                shownLocked = key;
+                var box = el('PortalitoLockedUsers'); box.textContent = '';
+                box.hidden = !names.length;
+                if (!names.length) { return; }
+                var text = document.createElement('span');
+                text.textContent = marks.warning + ' ' + names.join(', ') + ' can’t open the Portalito channel, so every Portalito library looks empty to them. ';
+                var fix = document.createElement('button');
+                fix.type = 'button'; fix.setAttribute('is', 'emby-button'); fix.className = 'raised emby-button';
+                fix.textContent = 'Give them every library and channel (no live TV)';
+                fix.addEventListener('click', function () {
+                    fix.disabled = true;
+                    ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('Portalito/Admin/FixUsers'), dataType: 'json' }).then(function () {
+                        return refreshStatus(false);
+                    }, function () { fix.disabled = false; });
+                });
+                box.appendChild(text); box.appendChild(fix);
             }
 
             // Polls only while this page is the one showing: Jellyfin keeps hidden pages in the DOM, and every way a

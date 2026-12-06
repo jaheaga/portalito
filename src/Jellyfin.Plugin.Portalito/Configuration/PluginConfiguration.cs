@@ -341,6 +341,45 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool CleanHomeRowTitles { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the plugin arranges every user's library order -- and so their home rows --
+    /// on each sync: their "Para ti" first, then libraries in season (<see cref="SeasonalLibraries"/>), then the server's
+    /// own, then the plugin's in their set order, live TV last (<see cref="Recent.RecentLibraries.Arrange"/>). Off, it only
+    /// places libraries a user hasn't placed yet and leaves the rest as they ordered it. On by default.
+    /// </summary>
+    public bool ArrangeLibraries { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the libraries moved up to just after "Para ti" during part of the year: entries separated by
+    /// <c>;</c> or new lines, each a library name and the days it's in season, <c>Navidad: 12-01 - 01-06</c>. Only with
+    /// <see cref="ArrangeLibraries"/>; outside its days a library takes its usual place.
+    /// </summary>
+    public string SeasonalLibraries { get; set; } = "Navidad: 12-01 - 01-06";
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the plugin builds the Wholphin app's home screen itself, per person, when
+    /// the Wholphin Companion plugin is installed: "Continue watching", their "Para ti", then the same libraries in the
+    /// same order as the web client's home, sized for a TV (<see cref="Web.WholphinHome"/>). Off, Wholphin reads the rows
+    /// saved in Wholphin Companion. On by default.
+    /// </summary>
+    public bool WholphinHome { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether a user created on the server gets the access the home screen needs, once,
+    /// shortly after they're created (so after the dashboard saved its own choices): every library and channel, no live TV
+    /// (Portalito's live channels are in its "En vivo" libraries), hidden from the sign-in screen when
+    /// <see cref="HideUsersFromLogin"/> is on, their "Para ti" built right away, and the web home's library tiles at the end.
+    /// Changes made to the user afterwards are left alone. On by default.
+    /// </summary>
+    public bool NewUserSetup { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether every user is hidden from the sign-in screen, so nobody sees who else uses
+    /// the server: people sign in with their name and password, or Quick Connect. Applied once per user (one shown again
+    /// by hand stays shown). On by default.
+    /// </summary>
+    public bool HideUsersFromLogin { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets the built-in home-screen libraries switched off, as their keys (<see cref="Recent.LibraryPresets"/>),
     /// comma-separated. Empty (the default) keeps every one, so a library added in a later version arrives switched on.
     /// A library switched off is removed on save, with its files.

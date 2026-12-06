@@ -73,10 +73,14 @@ public sealed class FollowLibrary
     /// </remarks>
     public async Task<Folder?> EnsureAsync(string root)
     {
-        if (FindByPath(root) is null)
+        if (FindByPath(root) is not { } existing)
         {
             _logger.LogInformation("Creating the {Library} library at {Root}", _spec.Name, root);
             await _library.AddVirtualFolder(_spec.Name, _spec.Type, Options(root, _spec.ItemTypes), refreshLibrary: false).ConfigureAwait(false);
+        }
+        else if (!string.Equals(existing.Name, _spec.Name, StringComparison.Ordinal) && Rename(existing.Name, _spec.Name))
+        {
+            await AfterRenameAsync().ConfigureAwait(false);
         }
 
         if (Find(root) is { } library)
@@ -213,6 +217,20 @@ public sealed class FollowLibrary
         return fixedCount;
     }
 
+    /// <summary>
+    /// <see cref="Find"/>, after giving the library the spec's name if it has another one (a library renamed in a later
+    /// version, or a user's "Para ti" after the user was renamed).
+    /// </summary>
+    public async Task<Folder?> FindNamedAsync(string root)
+    {
+        if (FindByPath(root) is { } existing && !string.Equals(existing.Name, _spec.Name, StringComparison.Ordinal) && Rename(existing.Name, _spec.Name))
+        {
+            await AfterRenameAsync().ConfigureAwait(false);
+        }
+
+        return Find(root);
+    }
+
     /// <summary>The library's top folder, if a library points at <paramref name="root"/> and Jellyfin has indexed it.</summary>
     public Folder? Find(string root)
         => FindByPath(root)?.ItemId is { Length: > 0 } id && Guid.TryParse(id, out var guid) ? _library.GetItemById(guid) as Folder : null;
@@ -346,6 +364,44 @@ public sealed class FollowLibrary
             SaveLocalMetadata = false,
             AutomaticRefreshIntervalDays = 0,
         };
+    }
+
+    /// <summary>
+    /// Renames a library the way Jellyfin's own "rename library" does: its folder under the server's library root moves
+    /// to the new name (the library's titles, watch state and settings stay). Not when another library already has the
+    /// name, or the move fails; false then, and the library keeps its old name until the next run.
+    /// </summary>
+    private bool Rename(string from, string to)
+    {
+        try
+        {
+            var views = _library.GetUserRootFolder().Path;
+            string source = Path.Combine(views, from), target = Path.Combine(views, to);
+            if (!Directory.Exists(source) || Directory.Exists(target) || _library.GetVirtualFolders().Any(f => string.Equals(f.Name, to, StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+
+            Directory.Move(source, target);
+            _logger.LogInformation("Renamed the library {From} to {To}", from, to);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Couldn't rename the library {From} to {To}; trying again on the next run", from, to);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// What Jellyfin's own rename does after moving the folder: drops its cached library folders, then reindexes the top
+    /// folders so the library is known under its new name. The server's list of libraries keeps the old one in memory
+    /// otherwise (both names listed until the next library change, measured on the test server).
+    /// </summary>
+    private async Task AfterRenameAsync()
+    {
+        CollectionFolder.OnCollectionFolderChange();
+        await _library.ValidateTopLibraryFolders(CancellationToken.None).ConfigureAwait(false);
     }
 
     private VirtualFolderInfo? FindByPath(string root)

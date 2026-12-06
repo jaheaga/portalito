@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Jellyfin.Plugin.Portalito.Catalog;
 using Jellyfin.Plugin.Portalito.Configuration;
 using Jellyfin.Plugin.Portalito.Following;
@@ -59,11 +60,11 @@ public sealed record ForYouUser(Guid Id, string Name);
 public sealed record ExistingLibrary(string Name, string Location, string MarkerFile);
 
 /// <summary>Where the "Novedades" and category libraries live and what each one is.</summary>
-public static class RecentLibraries
+public static partial class RecentLibraries
 {
     /// <summary>The movies library: visible, a movie library, recognized by its own marker file.</summary>
     public static readonly MirrorLibrarySpec Movies = new(
-        "Novedades · Películas",
+        "Películas nuevas",
         MediaBrowser.Model.Entities.CollectionTypeOptions.movies,
         "portalito-novedades-peliculas.txt",
         Hidden: false,
@@ -71,7 +72,7 @@ public static class RecentLibraries
 
     /// <summary>The series library: visible, a TV library, recognized by its own marker file.</summary>
     public static readonly MirrorLibrarySpec Series = new(
-        "Novedades · Series",
+        "Series nuevas",
         MediaBrowser.Model.Entities.CollectionTypeOptions.tvshows,
         "portalito-novedades-series.txt",
         Hidden: false,
@@ -79,7 +80,7 @@ public static class RecentLibraries
 
     /// <summary>The anime library: like <see cref="Series"/>, from its own catalog.</summary>
     public static readonly MirrorLibrarySpec Anime = new(
-        "Novedades · Anime",
+        "Anime nuevo",
         MediaBrowser.Model.Entities.CollectionTypeOptions.tvshows,
         "portalito-novedades-anime.txt",
         Hidden: false,
@@ -108,10 +109,10 @@ public static class RecentLibraries
     /// The library a Destacado row becomes (<c>CategoryLibraries</c>): a TV library for a row of series, a movie library
     /// for one of movies; visible, with its own marker file.
     /// </summary>
-    public static MirrorLibrarySpec Category(string name, bool series) => new(
+    public static MirrorLibrarySpec Category(string name, bool series, string? folder = null) => new(
         name,
         series ? MediaBrowser.Model.Entities.CollectionTypeOptions.tvshows : MediaBrowser.Model.Entities.CollectionTypeOptions.movies,
-        CategoryMarker(name),
+        CategoryMarker(folder ?? name),
         Hidden: false,
         series ? new[] { "Series", "Season", "Episode" } : new[] { "Movie" });
 
@@ -263,6 +264,68 @@ public static class RecentLibraries
         return lead.Concat(result.Where(id => !lead.Contains(id))).ToArray();
     }
 
+    /// <summary>
+    /// A user's library order when the plugin arranges it (<c>ArrangeLibraries</c>): their "Para ti"
+    /// (<paramref name="lead"/>) first, then the libraries in season (<paramref name="seasonal"/>, e.g. "Navidad" in
+    /// December), then the server's own libraries as the user ordered them, then the plugin's in <paramref name="ours"/>'s
+    /// order (the plan's), then the live TV ones (<paramref name="last"/>) at the end. <paramref name="displayed"/> is what
+    /// the user sees now in their current order; libraries they ordered but can't see keep a place after. Null when the
+    /// order is already that.
+    /// </summary>
+    public static Guid[]? Arrange(IReadOnlyList<Guid> displayed, IReadOnlyList<Guid> ordered, IReadOnlyList<Guid> ours, IReadOnlyCollection<Guid> lead, IReadOnlyCollection<Guid> seasonal, IReadOnlyCollection<Guid> last)
+    {
+        var mine = ours.Where(displayed.Contains).ToList();
+        var result = mine.Where(lead.Contains)
+            .Concat(mine.Where(id => seasonal.Contains(id) && !lead.Contains(id)))
+            .Concat(displayed.Where(id => !ours.Contains(id)))
+            .Concat(mine.Where(id => !lead.Contains(id) && !seasonal.Contains(id) && !last.Contains(id)))
+            .Concat(mine.Where(id => last.Contains(id) && !lead.Contains(id) && !seasonal.Contains(id)))
+            .ToList();
+        result.AddRange(ordered.Where(id => !result.Contains(id)));
+        return result.SequenceEqual(ordered) ? null : result.ToArray();
+    }
+
+    /// <summary>
+    /// Parses <c>SeasonalLibraries</c>: entries separated by <c>;</c> or new lines, each a library name and the days it's
+    /// in season, month-day to month-day (<c>Navidad: 12-01 - 01-06</c>; the range may cross the new year). Entries
+    /// that don't read are skipped.
+    /// </summary>
+    public static IReadOnlyList<(string Name, int From, int To)> ParseSeasons(string? configured)
+    {
+        var list = new List<(string, int, int)>();
+        foreach (var raw in (configured ?? string.Empty).Split(new[] { ';', '\n', '\r' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var colon = raw.LastIndexOf(':');
+            var days = colon > 0 ? SeasonDays().Match(raw[(colon + 1)..]) : Match.Empty;
+            if (!days.Success)
+            {
+                continue;
+            }
+
+            int Day(int group) => (int.Parse(days.Groups[group].Value, CultureInfo.InvariantCulture) * 100) + int.Parse(days.Groups[group + 1].Value, CultureInfo.InvariantCulture);
+            var (from, to) = (Day(1), Day(3));
+            if (from / 100 is >= 1 and <= 12 && to / 100 is >= 1 and <= 12 && from % 100 is >= 1 and <= 31 && to % 100 is >= 1 and <= 31 && raw[..colon].Trim() is { Length: > 0 } name)
+            {
+                list.Add((name, from, to));
+            }
+        }
+
+        return list;
+    }
+
+    /// <summary>The names of the libraries of <c>SeasonalLibraries</c> in season on <paramref name="today"/>.</summary>
+    public static IReadOnlySet<string> InSeason(string? configured, DateTime today)
+    {
+        var day = (today.Month * 100) + today.Day;
+        return ParseSeasons(configured)
+            .Where(s => s.From <= s.To ? day >= s.From && day <= s.To : day >= s.From || day <= s.To)
+            .Select(s => s.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    [GeneratedRegex(@"^\s*(\d{1,2})-(\d{1,2})\s*-\s*(\d{1,2})-(\d{1,2})\s*$")]
+    private static partial Regex SeasonDays();
+
     private static int IndexOf(IReadOnlyList<Guid> list, Guid id)
     {
         for (var i = 0; i < list.Count; i++)
@@ -326,7 +389,7 @@ public static class RecentLibraries
             if (preset.Group != LibraryGroup.Novedades)
             {
                 var row = DiscoveryBrowser.ParseRows(preset.Row) is [var single] ? single : null;
-                list.Add(RowLibrary(preset.Key, preset.Name, preset.Group, enabled, row, null, hasTmdb, config, dataPath));
+                list.Add(RowLibrary(preset.Key, preset.Name, preset.Group, enabled, row, null, hasTmdb, config, dataPath, preset.Folder));
                 continue;
             }
 
@@ -369,11 +432,12 @@ public static class RecentLibraries
         return list;
     }
 
-    private static PlannedLibrary RowLibrary(string key, string name, LibraryGroup group, bool enabled, Metadata.FeaturedRow? row, string? missingRow, bool hasTmdb, PluginConfiguration config, string dataPath)
+    private static PlannedLibrary RowLibrary(string key, string name, LibraryGroup group, bool enabled, Metadata.FeaturedRow? row, string? missingRow, bool hasTmdb, PluginConfiguration config, string dataPath, string? folder = null)
     {
-        // Folder and marker follow from the name alone, so a library whose row can't be read right now is still known.
-        var root = CategoryRoot(config, dataPath, name);
-        var marker = CategoryMarker(name);
+        // Folder and marker follow from the name alone (or the name it was first built under), so a library whose row
+        // can't be read right now is still known.
+        var root = CategoryRoot(config, dataPath, folder ?? name);
+        var marker = CategoryMarker(folder ?? name);
         if (row is null)
         {
             return new PlannedLibrary(key, name, group, enabled, missingRow ?? "Invalid row", null, root, false, null, null, marker);
@@ -384,7 +448,7 @@ public static class RecentLibraries
             return new PlannedLibrary(key, name, group, enabled, "The row mixes movies and series", null, root, false, null, row, marker);
         }
 
-        return new PlannedLibrary(key, name, group, enabled, hasTmdb ? null : "Needs a TMDB API key", Category(name, series), root, series, null, row, marker);
+        return new PlannedLibrary(key, name, group, enabled, hasTmdb ? null : "Needs a TMDB API key", Category(name, series, folder), root, series, null, row, marker);
     }
 
     /// <summary>Whether a file name is one of the marker files of a Novedades, live, category or "Para ti" library (not Siguiendo's).</summary>
@@ -432,7 +496,7 @@ public static class RecentLibraries
 /// <summary>Which catalog titles a "Novedades" library holds. Pure: works on the portal's listing JSON.</summary>
 public static class RecentPlanner
 {
-    /// <summary>How many movies "Novedades · Películas" holds (besides ones people are watching).</summary>
+    /// <summary>How many movies "Películas nuevas" holds (besides ones people are watching).</summary>
     public const int TitlesPerLibrary = 60;
 
     /// <summary>The fewest titles a ranked library settles for before looking further back (<see cref="RankWindowsDays"/>).</summary>

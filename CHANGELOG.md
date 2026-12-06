@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.1.2.0 — 2026-12-06
+
+A home screen that reads like a streaming service on the web and in Wholphin alike, "Para ti" without what people
+already watched, and new users who see everything from the start.
+
+### Added
+
+- **Wholphin home per person** (`WholphinHome`, on by default). With the Wholphin Companion plugin installed, Portalito
+  answers Wholphin's home request with the person's own rows:
+  - "Continue watching" (wide, with titles), then their "Para ti" (wider);
+  - then their libraries in the same order as the web home, as posters, and live TV as small square logos.
+
+  A library added later, or "Navidad" moving up in December, reaches the TV without editing Wholphin Companion.
+- **Home order for everyone** (`ArrangeLibraries`, on by default). Each sync sets every user's library order, which the
+  web home and Wholphin follow:
+  - "Para ti", then libraries in season, then the server's own libraries;
+  - then Portalito's: new series, movies and anime, then streaming platforms, then genres, then series;
+  - live TV last.
+- **Seasonal libraries** (`SeasonalLibraries`, default `Navidad: 12-01 - 01-06`). A library moves up to right after
+  "Para ti" during its days.
+- **New users are set up** (`NewUserSetup`, on by default). About 20 seconds after a user is created, once, they get
+  every library and channel without live TV, and their "Para ti" is built right away.
+  - The config page flags users who can't open the Portalito channel, who see every Portalito library empty, with a
+    button that gives them the same access (`POST Portalito/Admin/FixUsers`).
+- **Users hidden from the sign-in screen** (`HideUsersFromLogin`, on by default). Nobody sees who else uses the server;
+  people sign in with their name and password, or Quick Connect. Done once per user.
+- **Web home starts with "Continue watching".** For users who never chose their home sections, the library tiles move
+  from the top to the end, so the rows come first.
+
+### Changed
+
+- **Clearer library names.** "Novedades · Series", "· Películas" and "· Anime" become "Series nuevas", "Películas
+  nuevas" and "Anime nuevo", and "Familiares" becomes "En familia". Libraries are renamed in place, so their titles and
+  watch history stay.
+- **Streaming platforms come before genres.**
+- **"Para ti" says when it isn't personal yet.** While someone has watched too little for recommendations, their row is
+  called "Populares para empezar". The library names on the web are just "Para ti", without the user's name.
+
+### Fixed
+
+- **Finished titles stayed in "Para ti".** The library kept anything played lately, so a finished or marked-watched
+  title lingered, and Wholphin showed it. Now it keeps only what someone is in the middle of, and `Portalito/ForYou`
+  leaves out what the caller watched.
+- **Marking a title watched didn't refresh "Para ti".** Marking a title watched or unwatched, or a favorite, now
+  refreshes it like finishing it does, at most every 30 minutes.
+
 ## 1.1.1.0 — 2026-12-04
 
 "Para ti" in Wholphin: one home row for everyone that shows each person their own picks, and Wholphin rows that keep the
