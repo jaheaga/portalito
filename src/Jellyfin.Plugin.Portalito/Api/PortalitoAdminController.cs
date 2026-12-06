@@ -144,7 +144,7 @@ public class PortalitoAdminController : ControllerBase
         if (fixedUsers.Count > 0)
         {
             Recent.ForYouSyncTask.RequestEveryone();
-            _tasks.QueueScheduledTask<ForYouSyncTask>();
+            Recent.ForYouSyncTask.Queue(_tasks);
         }
 
         return Ok(fixedUsers);
@@ -221,7 +221,7 @@ public class PortalitoAdminController : ControllerBase
         }
 
         Recent.ForYouSyncTask.Request(new[] { who.Id });
-        _tasks.QueueScheduledTask<ForYouSyncTask>();
+        Recent.ForYouSyncTask.Queue(_tasks);
         return Ok(new { User = who.Name, Titles = seeds.Count });
     }
 

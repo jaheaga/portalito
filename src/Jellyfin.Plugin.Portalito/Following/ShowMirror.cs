@@ -250,7 +250,7 @@ public sealed class ShowMirror
                     if (info.Id is { } id)
                     {
                         artwork = await tmdb.ArtworkAsync(id, cancellationToken).ConfigureAwait(false);
-                        var portuguese = TmdbClient.NeedsPortuguese(name, info) ? await tmdb.PortugueseTitleAsync(id, true, cancellationToken).ConfigureAwait(false) : null;
+                        var portuguese = TmdbClient.NeedsPortuguese(name, info) ? await tmdb.TryPortugueseTitleAsync(id, true, cancellationToken).ConfigureAwait(false) : null;
                         var latin = TmdbClient.LatinTitle(name, info, portuguese);
                         shownName = latin == name ? null : latin;
                     }

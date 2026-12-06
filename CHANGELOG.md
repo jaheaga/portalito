@@ -14,7 +14,13 @@ Steadier playback and resume, a nightly sync that fetches only what changed, and
 - **Seeking or resuming after a long pause could fail for hours** when the portal answered the stale session with an
   unusual error; the session is renewed.
 - **A wrong runtime estimate could mark a title watched early** or misplace where it resumes; a probe much shorter than
-  the known runtime is ignored.
+  the known runtime is ignored. An mp4/mkv probe, which is exact, always wins, so a portal duration that was too long
+  no longer keeps a finished movie in "Continuar viendo".
+- **"Nombres de títulos" now also renames channel titles without a TMDB key**, as it does in the libraries.
+- **A movie or series lost its TMDB artwork and synopsis** when only TMDB's Portuguese-title answer failed; that
+  answer is now optional.
+- **A title's Latin American name lookup that failed once could never be retried** until a restart.
+- **Running "Para ti" by hand from the Dashboard refreshes everyone's**, not only the people waiting for a refresh.
 - **Episodes of "Siguiendo" could take too long to start** when the portal was slow to give subtitles: playback now
   waits at most 6 seconds for them.
 - A rare race could open two sessions for the same live channel (a "license in use" error against itself).

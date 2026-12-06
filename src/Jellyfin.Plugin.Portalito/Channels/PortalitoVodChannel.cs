@@ -76,13 +76,14 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     // Collage renders (four poster downloads each), across every listing at once.
     private readonly SemaphoreSlim _collageRenders = new(4);
 
+    private readonly LatinNames _latinNames;
+
     /// <param name="runtimes">Known title runtimes (see <see cref="RuntimeStore"/>); in-memory only when not given.</param>
     /// <param name="library">Jellyfin's library, to give a playing item its runtime right away; optional (tests).</param>
     /// <param name="shows">The name-keyed show ids (see <see cref="ShowIndex"/>); in-memory only when not given.</param>
     /// <param name="channelLogos">The durable TV IPTV channel-logo backfill map; in-memory only when not given.</param>
     /// <param name="logoResolver">Looks up a missing channel logo in a community set; off (no backfill) when not given.</param>
-    private readonly LatinNames _latinNames;
-
+    /// <param name="latinNames">The kept Latin American names (see <see cref="LatinNames"/>); in-memory only when not given.</param>
     public PortalitoVodChannel(
         IPortalitoServicesProvider services,
         IVodTrackProbe probe,
@@ -189,7 +190,8 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     /// </summary>
     // "v33" -> "v34" (2026-11-23): TV IPTV live-channel names are cleaned for display (country/quality/operator
     // moved into a "· AR HD" suffix; confusable glyphs and leetspeak fixed), so saved listings must re-render.
-    public string DataVersion => $"v36:{DateTime.UtcNow:yyyyMMdd}:{_latinNames.Generation}";
+    // "v36" -> "v37" (2026-12-06): the TitleNames setting renames channel titles without a TMDB key too.
+    public string DataVersion => $"v37:{DateTime.UtcNow:yyyyMMdd}:{_latinNames.Generation}";
 
     public string HomePageUrl => string.Empty;
 
@@ -428,7 +430,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         // Remember the runtime, and fall back to a remembered one when this probe failed.
         if (tracks?.RunTimeTicks is > 0 and var probed)
         {
-            source.RunTimeTicks = _runtimes.Learn(contentId, probed, DateTime.UtcNow);
+            source.RunTimeTicks = _runtimes.Learn(contentId, probed, DateTime.UtcNow, estimated: container == "ts");
         }
         else if (_runtimes.TryGet(contentId, out var known))
         {
@@ -563,7 +565,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
 
         if (source.RunTimeTicks is > 0 and var probed)
         {
-            var runtime = _runtimes.Learn(probeKey, probed, DateTime.UtcNow);
+            var runtime = _runtimes.Learn(probeKey, probed, DateTime.UtcNow, estimated: normalizedExt is not ("mp4" or "mkv" or "m4v" or "mov"));
             source.RunTimeTicks = runtime;
             await GiveItemRuntimeAsync(id, item.Kind, runtime, cancellationToken).ConfigureAwait(false);
         }
@@ -1346,8 +1348,10 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         if (services.Tmdb is { } tmdb)
         {
             await FillBlanksFromTmdbAsync(tmdb, grouped, cancellationToken).ConfigureAwait(false);
-            (grouped, renamed) = await WithLatinNamesAsync(tmdb, grouped, cancellationToken).ConfigureAwait(false);
         }
+
+        // The TitleNames setting applies with or without a TMDB key; TMDB lookups only with one.
+        (grouped, renamed) = await WithLatinNamesAsync(services.Tmdb, grouped, cancellationToken).ConfigureAwait(false);
 
         // Done after the TMDB fill so a year it supplied counts too. Only series: the portal carries a show and its
         // remake or live-action adaptation under the same title (the 1999 "One Piece" anime and the 2023 Netflix
@@ -1357,6 +1361,16 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         foreach (var (item, query) in grouped)
         {
             if (query.IsSeries && item.ProductionYear is { } year)
+            {
+                item.Name = SeasonGrouping.WithYear(item.Name, year);
+            }
+        }
+
+        // A renamed series left out of the listing for its Spanish twin gets its year too, as the twin did.
+        var listed = grouped.Select(g => g.Item).ToHashSet();
+        foreach (var item in renamed.Where(r => !listed.Contains(r) && r.Type == ChannelItemType.Folder))
+        {
+            if (item.ProductionYear is { } year)
             {
                 item.Name = SeasonGrouping.WithYear(item.Name, year);
             }
@@ -1720,7 +1734,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     /// known ones at once, new ones looked up within <see cref="TmdbBudget"/> (the rest on a later listing). A renamed
     /// title whose Spanish-named copy is in the same listing is left out, so the title shows once.
     /// </summary>
-    private async Task<(IReadOnlyList<(ChannelItemInfo Item, TitleQuery Query)> Listing, IReadOnlyCollection<ChannelItemInfo> Renamed)> WithLatinNamesAsync(TmdbClient tmdb, IReadOnlyList<(ChannelItemInfo Item, TitleQuery Query)> listing, CancellationToken cancellationToken)
+    private async Task<(IReadOnlyList<(ChannelItemInfo Item, TitleQuery Query)> Listing, IReadOnlyCollection<ChannelItemInfo> Renamed)> WithLatinNamesAsync(TmdbClient? tmdb, IReadOnlyList<(ChannelItemInfo Item, TitleQuery Query)> listing, CancellationToken cancellationToken)
     {
         var overrides = LatinNames.CurrentOverrides();
         var unknown = listing
@@ -1728,7 +1742,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
             .Where(g => LatinNames.MaybePortuguese(g.Query.Title) && !_latinNames.TryGet(LatinNames.KeyFor(g.Query.IsSeries, g.Query.Title, g.Query.Year), out _))
             .Select(g => g.Query)
             .ToList();
-        if (unknown.Count > 0)
+        if (tmdb is not null && unknown.Count > 0)
         {
             // Waited for up to TMDB's budget; what's left goes on in the background and reaches the next listing.
             var lookups = _latinNames.LookUpAsync(unknown, query => LatinNameAsync(tmdb, query));

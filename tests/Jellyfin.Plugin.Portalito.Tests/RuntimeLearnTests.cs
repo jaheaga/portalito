@@ -22,4 +22,16 @@ public sealed class RuntimeLearnTests
         Assert.Equal(closer, store.Learn("A", closer, Now));
         Assert.Equal(TimeSpan.FromMinutes(30).Ticks, store.Learn("B", TimeSpan.FromMinutes(30).Ticks, Now));
     }
+
+    [Fact]
+    public void An_indexed_container_probe_replaces_a_known_runtime_that_was_too_long()
+    {
+        var store = new RuntimeStore(null);
+        store.Set("A", TimeSpan.FromMinutes(120).Ticks, Now); // the portal's duration, wrong
+
+        var exact = TimeSpan.FromMinutes(90).Ticks;
+        Assert.Equal(exact, store.Learn("A", exact, Now, estimated: false));
+        Assert.True(store.TryGet("A", out var kept));
+        Assert.Equal(exact, kept.Ticks);
+    }
 }

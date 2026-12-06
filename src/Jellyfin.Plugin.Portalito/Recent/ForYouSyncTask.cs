@@ -46,6 +46,7 @@ public sealed class ForYouSyncTask : IScheduledTask
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, byte> Pending = new();
     private static int _everyone;
+    private static int _queued;
 
     /// <summary>
     /// Asks for the next run to refresh these people's "Para ti" (who finished, or marked, a title). Requests add up
@@ -62,10 +63,21 @@ public sealed class ForYouSyncTask : IScheduledTask
     /// <summary>Asks for the next run to refresh everyone's "Para ti".</summary>
     public static void RequestEveryone() => Interlocked.Exchange(ref _everyone, 1);
 
+    /// <summary>
+    /// Queues a run for the requests made so far. The plugin queues through here, so a run that finds no mark was
+    /// started some other way -- by hand from the Dashboard -- and refreshes everyone's, whatever is waiting.
+    /// </summary>
+    public static void Queue(MediaBrowser.Model.Tasks.ITaskManager tasks)
+    {
+        Interlocked.Exchange(ref _queued, 1);
+        tasks.QueueScheduledTask<ForYouSyncTask>();
+    }
+
     public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
         // Who asked since the last run; nobody in particular (a run by hand, or for everyone) refreshes them all.
-        var everyone = Interlocked.Exchange(ref _everyone, 0) == 1;
+        var byPlugin = Interlocked.Exchange(ref _queued, 0) == 1;
+        var everyone = Interlocked.Exchange(ref _everyone, 0) == 1 || !byPlugin;
         var users = Pending.Keys.ToHashSet();
         foreach (var user in users)
         {

@@ -50,7 +50,6 @@ public sealed class FollowSubtitles
         _logger = logger;
     }
 
-    /// <summary>Makes sure the episode at <paramref name="strmPath"/> has its subtitle files beside it. Never throws for a portal or file problem.</summary>
     /// <summary>Remembers that fetching an episode's subtitles took longer than playback start could wait.</summary>
     public void TooSlow(string strmPath)
     {
@@ -58,6 +57,7 @@ public sealed class FollowSubtitles
         _logger.LogWarning("Siguiendo: subtitles for {Episode} took over {Seconds} s; it starts without them", strmPath, StartBudget.TotalSeconds);
     }
 
+    /// <summary>Makes sure the episode at <paramref name="strmPath"/> has its subtitle files beside it. Never throws for a portal or file problem.</summary>
     public async Task EnsureAsync(string strmPath, CancellationToken cancellationToken)
     {
         // Only the plugin's own .strm files: anything else in the folder could be a whole video file.

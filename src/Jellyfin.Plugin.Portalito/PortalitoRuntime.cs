@@ -84,13 +84,13 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
     private string? _stampFingerprint;
     private long _stampGeneration;
 
+    /// <summary>Where the TMDB client's answers are kept across restarts (<see cref="Metadata.TmdbClient.SaveCache"/>); null: memory only.</summary>
+    public static string? TmdbCachePath { get; set; }
+
     /// <param name="localBaseUrl">
     /// This server's own address as ffmpeg (running on it) reaches it, used when the proxy base URL is left empty.
     /// Jellyfin knows its port, HTTPS setting and base path; a hand-typed default doesn't.
     /// </param>
-    /// <summary>Where the TMDB client's answers are kept across restarts (<see cref="Metadata.TmdbClient.SaveCache"/>); null: memory only.</summary>
-    public static string? TmdbCachePath { get; set; }
-
     public PortalitoRuntime(Func<PluginConfiguration> getConfig, Action saveConfig, TimeProvider clock, Func<string>? localBaseUrl = null)
     {
         _getConfig = getConfig;

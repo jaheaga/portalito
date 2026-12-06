@@ -310,6 +310,9 @@ public sealed class FollowSyncTask : IScheduledTask
     /// <summary>How many of a user's most recently played items each query looks at (besides every played or in-progress one).</summary>
     private const int RecentPlaysPerUser = 200;
 
+    /// <summary>The most played episodes read per user and scope: far more than anyone finishes within the activity window.</summary>
+    private const int PlayedPerUser = 500;
+
     /// <summary>
     /// The query's items the user played within <see cref="FollowPlanner.ActivityWindow"/>, with their user data: played,
     /// in progress, or just started. A play that ended under 5% of the runtime, or failed to start, leaves an episode
@@ -317,9 +320,6 @@ public sealed class FollowSyncTask : IScheduledTask
     /// someone was watching (measured on production 2026-10-01: two failed plays wiped the only progress, and the next
     /// sync deleted the show). Three queries, each bounded: played, in progress, and the most recent by play date.
     /// </summary>
-    /// <summary>The most played episodes read per user and scope: far more than anyone finishes within the activity window.</summary>
-    private const int PlayedPerUser = 500;
-
     private IEnumerable<(BaseItem Item, UserItemData Data)> RecentlyPlayed(User user, InternalItemsQuery query)
     {
         var cutoff = DateTime.UtcNow - FollowPlanner.ActivityWindow;

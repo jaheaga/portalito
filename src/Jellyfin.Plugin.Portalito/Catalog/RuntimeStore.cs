@@ -53,11 +53,13 @@ public sealed class RuntimeStore
     /// A probe's runtime, checked against the one known: a probe much shorter than it (ffprobe reads a few seconds of a
     /// .ts file and estimates its length from the bitrate) is taken for a bad estimate, and the known one kept -- a
     /// runtime too short makes Jellyfin mark the title watched early and place resume points wrong. Returns the runtime
-    /// to use, recording the probe's when it's kept.
+    /// to use, recording the probe's when it's kept. Only a .ts probe is an estimate: an indexed container (mp4, mkv)
+    /// states its length, so its probe always wins -- also over a portal duration that was too long.
     /// </summary>
-    public long Learn(string contentId, long probed, DateTime nowUtc)
+    /// <param name="estimated">Whether the probe read a stream with no index (.ts), whose length ffprobe estimates.</param>
+    public long Learn(string contentId, long probed, DateTime nowUtc, bool estimated = true)
     {
-        if (_runtimes.TryGetValue(contentId, out var known) && probed < known.Ticks * 4 / 5)
+        if (estimated && _runtimes.TryGetValue(contentId, out var known) && probed < known.Ticks * 4 / 5)
         {
             return known.Ticks;
         }

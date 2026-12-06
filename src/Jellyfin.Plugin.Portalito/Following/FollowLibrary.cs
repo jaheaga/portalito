@@ -18,7 +18,8 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// </summary>
 /// <remarks>
 /// A null <see cref="Type"/> is a mixed library (movies and series together). <see cref="OnlyFor"/> makes it one user's
-/// own: kept out of everyone else's library list and home rows (<c>MyMediaExcludes</c> and <c>LatestItemExcludes</c>).
+/// own: kept out of everyone else's library list and home rows (<c>MyMediaExcludes</c>; never <c>LatestItemExcludes</c>,
+/// which would drop channel titles from their Continue Watching).
 /// </remarks>
 public sealed record MirrorLibrarySpec(string Name, CollectionTypeOptions? Type, string MarkerFile, bool Hidden, IReadOnlyList<string> ItemTypes, Guid? OnlyFor = null);
 

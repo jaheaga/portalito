@@ -423,6 +423,22 @@ public sealed class TmdbClient
     }
 
     /// <summary>
+    /// <see cref="PortugueseTitleAsync"/>, with a TMDB failure taken as "no Portuguese title": the name is only a tie-break,
+    /// and a failure here mustn't cost the caller the lookup, artwork and id it already has.
+    /// </summary>
+    public async Task<string?> TryPortugueseTitleAsync(int id, bool isSeries, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await PortugueseTitleAsync(id, isSeries, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// A title found by its Brazilian Portuguese name (TMDB's search in pt-BR), with its Latin American and original
     /// titles: for a portal name in Portuguese the Spanish lookup can't match (no English alias to fall back on). Null
     /// when TMDB has no confident match. Cached like the other lookups.

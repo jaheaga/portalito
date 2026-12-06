@@ -164,7 +164,7 @@ public sealed class RecentTrigger : IHostedService
             if (ShouldRefreshForYou(true, false, _forYouQueued, now))
             {
                 _forYouQueued = now;
-                _tasks.QueueScheduledTask<ForYouSyncTask>();
+                ForYouSyncTask.Queue(_tasks);
             }
             else if (_forYouLater is null)
             {
@@ -183,7 +183,7 @@ public sealed class RecentTrigger : IHostedService
             _forYouQueued = DateTime.UtcNow;
         }
 
-        _tasks.QueueScheduledTask<ForYouSyncTask>();
+        ForYouSyncTask.Queue(_tasks);
     }
 
     private void OnConfigurationChanged(object? sender, BasePluginConfiguration e)

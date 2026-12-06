@@ -25,7 +25,7 @@ public sealed partial class LatinNames
 
     /// <summary>What's kept for a title whose portal name stays.</summary>
     private const string Kept = "=";
-    private readonly ConcurrentDictionary<string, Task> _pending = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Lazy<Task>> _pending = new(StringComparer.Ordinal);
 
     /// <summary>How many TMDB lookups run at once, across all listings.</summary>
     private static readonly SemaphoreSlim Slots = new(6);
@@ -71,17 +71,20 @@ public sealed partial class LatinNames
     public static IReadOnlyDictionary<string, string> CurrentOverrides()
     {
         var text = Plugin.Instance?.Configuration.TitleNames ?? string.Empty;
-        var cached = _overrides;
+        var cached = Volatile.Read(ref _overrides);
         if (!ReferenceEquals(cached.Text, text) && cached.Text != text)
         {
-            cached = (text, ParseOverrides(text));
-            _overrides = cached;
+            cached = new ParsedOverrides(text, ParseOverrides(text));
+            Volatile.Write(ref _overrides, cached);
         }
 
         return cached.Names;
     }
 
-    private static (string Text, IReadOnlyDictionary<string, string> Names) _overrides = (string.Empty, new Dictionary<string, string>());
+    // A class, so a reader never sees one setting's text with another's names (a tuple field can be read torn).
+    private sealed record ParsedOverrides(string Text, IReadOnlyDictionary<string, string> Names);
+
+    private static ParsedOverrides _overrides = new(string.Empty, new Dictionary<string, string>());
 
     private static string OverrideKey(string name)
         => TmdbMatching.Normalize(Regex.Replace(name, @"\s*\(\d{4}\)\s*$", string.Empty));
@@ -137,7 +140,7 @@ public sealed partial class LatinNames
         => Task.WhenAll(titles.Select(query =>
         {
             var key = KeyFor(query.IsSeries, query.Title, query.Year);
-            return _pending.GetOrAdd(key, pendingKey => Task.Run(async () =>
+            var lazy = _pending.GetOrAdd(key, _ => new Lazy<Task>(() => Task.Run(async () =>
             {
                 await Slots.WaitAsync().ConfigureAwait(false);
                 try
@@ -151,9 +154,14 @@ public sealed partial class LatinNames
                 finally
                 {
                     Slots.Release();
-                    _pending.TryRemove(key, out _);
                 }
-            }));
+            })));
+            var task = lazy.Value;
+
+            // Dropped once done -- only after it was added (a lookup finishing first would otherwise leave its task
+            // behind for good, and a failed one would never be tried again) and only this entry, not a newer one.
+            _ = task.ContinueWith(_ => _pending.TryRemove(new KeyValuePair<string, Lazy<Task>>(key, lazy)), TaskScheduler.Default);
+            return task;
         }));
 
     /// <summary>Writes pending changes now (tests, and a last chance before shutdown).</summary>

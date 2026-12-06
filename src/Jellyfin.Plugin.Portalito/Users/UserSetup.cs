@@ -181,7 +181,7 @@ public sealed class UserSetup : IHostedService
             {
                 // Their "Para ti" now, and the other users' libraries kept out of their rows.
                 Recent.ForYouSyncTask.RequestEveryone();
-                _tasks.QueueScheduledTask<ForYouSyncTask>();
+                Recent.ForYouSyncTask.Queue(_tasks);
             }
 
             if (setUp && config.FollowLibraryEnabled)
