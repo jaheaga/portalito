@@ -58,7 +58,7 @@ public class XtreamTests
             new XtreamSeriesItem(777, "Duplicate upload", 240411, "28", 2026),
         }).ByTmdb;
 
-        Assert.Equal(1, index.Count);
+        Assert.Single(index);
         Assert.Equal(10418, index[240411]); // first id wins; the duplicate (777) is ignored
         Assert.False(index.ContainsKey(0));
     }
@@ -170,4 +170,48 @@ public class XtreamTests
     [InlineData("nonsense", PlaybackSourceMode.PortalOnly)]
     public void PlaybackSourceMode_parses_or_defaults(string stored, PlaybackSourceMode expected)
         => Assert.Equal(expected, new PluginConfiguration { PlaybackSource = stored }.PlaybackSourceMode());
+
+    private static XtreamClient Client(string user = "user", string pass = "p@ss")
+        => new(new System.Net.Http.HttpClient(), new XtreamOptions("http://host:8080", user, pass));
+
+    [Fact]
+    public void MaskCredentials_removes_the_account_user_and_pass_from_a_segment_url()
+    {
+        var client = Client();
+        var masked = client.MaskCredentials("http://cdn.example/live/user/p@ss/123/00042.ts");
+
+        Assert.DoesNotContain("/user/p@ss/", masked, StringComparison.Ordinal);
+        Assert.DoesNotContain("p@ss", masked, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Mask_then_restore_round_trips_to_the_original_segment_url()
+    {
+        var client = Client();
+        const string url = "http://cdn.example/live/user/p@ss/123/00042.ts";
+
+        Assert.Equal(url, client.RestoreCredentials(client.MaskCredentials(url)));
+    }
+
+    [Fact]
+    public void MaskCredentials_restores_url_encoded_credentials()
+    {
+        // A space in the password is percent-encoded in the panel's URL; masking must still find and strip it.
+        var client = Client(pass: "a b");
+        var url = "http://cdn.example/live/user/a%20b/9/1.ts";
+        var masked = client.MaskCredentials(url);
+
+        Assert.DoesNotContain("a%20b", masked, StringComparison.Ordinal);
+        Assert.Equal(url, client.RestoreCredentials(masked));
+    }
+
+    [Fact]
+    public void MaskCredentials_leaves_a_segment_url_without_credentials_untouched()
+    {
+        var client = Client();
+        const string url = "http://cdn.example/hls/token/abc123/00042.ts";
+
+        Assert.Equal(url, client.MaskCredentials(url));
+        Assert.Equal(url, client.RestoreCredentials(url));
+    }
 }

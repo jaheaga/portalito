@@ -194,6 +194,36 @@ public sealed class XtreamClient
     public Uri LiveUrl(int streamId, string? containerExtension = null)
         => Content("live", streamId.ToString(CultureInfo.InvariantCulture), containerExtension ?? "ts");
 
+    // A live playlist's segment URLs are minted by the panel and often embed the account's user/pass in their path
+    // (.../live/{user}/{pass}/...). These placeholders keep those credentials out of the m3u8 body the proxy serves: the
+    // segment URL is masked before it is signed, and restored server-side (RestoreCredentials) before the fetch. Kept
+    // inside the client so the credentials never leave it. Two placeholders -- one for the plain form the panel may use,
+    // one for the percent-encoded form -- so the exact bytes are restored and the round trip is lossless. The pair is
+    // replaced as a unit, so a lone id that happens to equal the username isn't touched.
+    private const string CredentialPlaceholderPlain = "/__portalito_xcred_plain__/";
+    private const string CredentialPlaceholderEncoded = "/__portalito_xcred_enc__/";
+
+    /// <summary>Replaces the account's <c>/{user}/{pass}/</c> in a segment URL with a placeholder; a no-op if absent.</summary>
+    public string MaskCredentials(string url)
+    {
+        var plain = $"/{_options.Username}/{_options.Password}/";
+        if (url.Contains(plain, StringComparison.Ordinal))
+        {
+            return url.Replace(plain, CredentialPlaceholderPlain, StringComparison.Ordinal);
+        }
+
+        var encoded = $"/{Uri.EscapeDataString(_options.Username)}/{Uri.EscapeDataString(_options.Password)}/";
+        return !string.Equals(encoded, plain, StringComparison.Ordinal) && url.Contains(encoded, StringComparison.Ordinal)
+            ? url.Replace(encoded, CredentialPlaceholderEncoded, StringComparison.Ordinal)
+            : url;
+    }
+
+    /// <summary>Restores the account's <c>/{user}/{pass}/</c> from whichever placeholder <see cref="MaskCredentials"/> left.</summary>
+    public string RestoreCredentials(string url)
+        => url
+            .Replace(CredentialPlaceholderPlain, $"/{_options.Username}/{_options.Password}/", StringComparison.Ordinal)
+            .Replace(CredentialPlaceholderEncoded, $"/{Uri.EscapeDataString(_options.Username)}/{Uri.EscapeDataString(_options.Password)}/", StringComparison.Ordinal);
+
     private async Task<IReadOnlyList<XtreamCategory>> CategoriesAsync(string action, CancellationToken cancellationToken)
     {
         var array = await GetArrayAsync(Api(action), cancellationToken).ConfigureAwait(false);

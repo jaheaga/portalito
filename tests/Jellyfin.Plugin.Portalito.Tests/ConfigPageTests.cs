@@ -306,7 +306,8 @@ public class ConfigPageTests
     public void Page_defaults_match_the_settings_defaults()
     {
         var map = Regex.Match(Html.Value, @"var defaults = \{(.*?)\};").Groups[1].Value;
-        var pageDefaults = Regex.Matches(map, @"(\w+): (true|false|'\w+')").ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value.Trim('\''));
+        // Values are bare booleans or single-quoted strings (which may contain spaces, e.g. SeasonalLibraries).
+        var pageDefaults = Regex.Matches(map, @"(\w+): (true|false|'[^']*')").ToDictionary(m => m.Groups[1].Value, m => m.Groups[2].Value.Trim('\''));
         var config = new PluginConfiguration();
 
         foreach (var (id, type) in Registry().Where(f => f.Type == "bool"))
@@ -316,6 +317,7 @@ public class ConfigPageTests
         }
 
         Assert.Equal(config.PlaybackSource, pageDefaults[nameof(PluginConfiguration.PlaybackSource)]);
+        Assert.Equal(config.SeasonalLibraries, pageDefaults[nameof(PluginConfiguration.SeasonalLibraries)]);
     }
 
     [Fact]

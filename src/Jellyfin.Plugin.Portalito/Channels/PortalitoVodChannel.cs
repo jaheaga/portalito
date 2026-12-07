@@ -706,7 +706,11 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
         var wait = mayStartWithout ? ProbeWait : ProbeTimeout + TimeSpan.FromSeconds(1);
-        var finished = await Task.WhenAny(probe, Task.Delay(wait, cancellationToken)).ConfigureAwait(false);
+        // The delay owns its own CTS so that, when the probe wins the race, the timer and its token registration are
+        // released at once instead of lingering (with a live request-token registration) until `wait` elapses.
+        using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var finished = await Task.WhenAny(probe, Task.Delay(wait, waitCts.Token)).ConfigureAwait(false);
+        waitCts.Cancel();
         if (finished != probe)
         {
             cancellationToken.ThrowIfCancellationRequested();

@@ -454,6 +454,25 @@ public sealed partial class PortalitoProxyService
             throw new ArgumentException("Image URL must be a public http(s) address.", nameof(upstream));
         }
 
+        // A literal host is covered above; for a DNS name, reject if it resolves to a private/loopback address, so a
+        // portal-supplied hostname can't point the fetch at the LAN (DNS rebinding). A resolution failure is left to
+        // the HTTP call, which fails the same way it does today for a host that no longer resolves.
+        if (!IPAddress.TryParse(upstream.Host.Trim('[', ']'), out _))
+        {
+            try
+            {
+                var addresses = await Dns.GetHostAddressesAsync(upstream.Host, cancellationToken).ConfigureAwait(false);
+                if (addresses.Any(IsLocalAddress))
+                {
+                    throw new ArgumentException("Image URL must be a public http(s) address.", nameof(upstream));
+                }
+            }
+            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or OperationCanceledException)
+            {
+                // Couldn't resolve: fall through and let the HTTP request report it, as before.
+            }
+        }
+
         using var request = new HttpRequestMessage(HttpMethod.Get, upstream);
 
         // A descriptive User-Agent: some public image hosts (Wikimedia Commons, which backs many community channel
@@ -471,11 +490,12 @@ public sealed partial class PortalitoProxyService
             return true;
         }
 
-        if (!IPAddress.TryParse(uri.Host.Trim('[', ']'), out var ip))
-        {
-            return false;
-        }
+        return IPAddress.TryParse(uri.Host.Trim('[', ']'), out var ip) && IsLocalAddress(ip);
+    }
 
+    /// <summary>Whether an IP is loopback, link-local or in a private/CGNAT range (checked against resolved addresses too).</summary>
+    internal static bool IsLocalAddress(IPAddress ip)
+    {
         if (ip.IsIPv4MappedToIPv6)
         {
             ip = ip.MapToIPv4();
