@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.9.2",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.9.2/Portalito_1.2.9.2.zip",
+        "checksum": "e88cd7763d0ad381d8a59753dec48119",
+        "changelog": "### Security Xtream credential masking now also covers the query-parameter form. Some panels put the account username/password in a segment URL's query string rather than its path; those are now masked out of the served playlist and restored server-side too, closing a residual leak from 1.2.9.1.\u2026",
+        "timestamp": "2026-12-07T23:23:44Z"
+      },
+      {
         "version": "1.2.9.1",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.9.1/Portalito_1.2.9.1.zip",
