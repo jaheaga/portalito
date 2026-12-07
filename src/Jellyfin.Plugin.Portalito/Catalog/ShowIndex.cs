@@ -93,7 +93,19 @@ public sealed class ShowIndex
             return;
         }
 
-        _ = Task.Delay(SaveDelay).ContinueWith(_ => Flush(), TaskScheduler.Default);
+        // On a fire-and-forget task: swallow anything Save() doesn't (a serialization fault) so it can't go unobserved.
+        _ = Task.Delay(SaveDelay).ContinueWith(
+            _ =>
+            {
+                try
+                {
+                    Flush();
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                }
+            },
+            TaskScheduler.Default);
     }
 
     private static Dictionary<string, KnownShow> Load(string? path)
@@ -142,10 +154,9 @@ public sealed class ShowIndex
                 File.WriteAllText(temp, JsonSerializer.Serialize(_shows));
                 File.Move(temp, _path, overwrite: true);
             }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Not fatal: the index still works for this run and is saved on the next change. Caught broadly
-                // because this runs on a fire-and-forget debounce task, where any escaping exception would go unobserved.
+                // Not fatal: the index still works for this run and is saved on the next change.
             }
         }
     }
