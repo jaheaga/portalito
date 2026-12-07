@@ -1162,8 +1162,9 @@ public sealed class RecentSyncTask : IScheduledTask
 
     /// <summary>
     /// An "En vivo" library: the channels of the channel's "TV en vivo" folder <paramref name="folder"/>, one .strm each
-    /// (<see cref="LiveFiles"/>), in the folder's order, with a wide card drawn from the channel's logo. A folder the portal
-    /// doesn't list right now (or an empty answer) leaves the library as it was.
+    /// (<see cref="LiveFiles"/>), one copy of each channel first with the most watched leading (<see cref="LiveChannelOrder"/>),
+    /// with a wide card drawn from the channel's logo. A folder the portal doesn't list right now (or an empty answer) leaves
+    /// the library as it was.
     /// </summary>
     private async Task SyncLiveAsync(PortalitoServices services, Guid channelId, Target target, string folder, CancellationToken cancellationToken)
     {
@@ -1192,7 +1193,7 @@ public sealed class RecentSyncTask : IScheduledTask
         var today = DateTime.Now;
         var wanted = new HashSet<string>(StringComparer.Ordinal);
         var changed = false;
-        foreach (var channel in channels.Where(c => VodItemId.IsSafePart(c.Code)))
+        foreach (var channel in LiveChannelOrder.Arrange(channels.Where(c => VodItemId.IsSafePart(c.Code)).ToList()))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var stem = LiveFiles.Stem(channel);
