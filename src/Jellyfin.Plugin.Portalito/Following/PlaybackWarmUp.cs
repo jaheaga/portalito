@@ -119,13 +119,32 @@ public sealed class PlaybackWarmUp
         }
     }
 
-    /// <summary>Reads one range of the file through the proxy and drops it; returns the file's full size when the CDN says.</summary>
+    /// <summary>
+    /// Reads one range of the file through the proxy and drops it; returns the file's full size when the CDN says. Only
+    /// a 206 answer is read, and never past <see cref="PrefetchBytes"/>: an edge that ignored the range (a 200 with the
+    /// whole film) or an error page isn't downloaded.
+    /// </summary>
     private static async Task<long?> PrefetchAsync(PortalitoServices services, string contentId, string seriesId, string range, CancellationToken cancellationToken)
     {
         using var response = await services.Proxy.OpenVodAsync(contentId, seriesId, HttpMethod.Get, range, null, cancellationToken).ConfigureAwait(false);
+        if (response.StatusCode != System.Net.HttpStatusCode.PartialContent)
+        {
+            return null;
+        }
 
         // Only the CDN's cache of it matters.
-        await response.Content.CopyToAsync(Stream.Null, cancellationToken).ConfigureAwait(false);
+        var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        await using (body.ConfigureAwait(false))
+        {
+            var buffer = new byte[81920];
+            long read = 0;
+            int n;
+            while (read < PrefetchBytes && (n = await body.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, PrefetchBytes - read)), cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                read += n;
+            }
+        }
+
         return response.Content.Headers.ContentRange?.Length;
     }
 

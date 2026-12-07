@@ -38,10 +38,21 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     internal static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(20);
 
     /// <summary>
-    /// ffmpeg's analysis window for a title whose tracks were probed: it only has to find the streams the probe already
-    /// described, so it needn't read Jellyfin's 200 s default before writing the first segment.
+    /// ffmpeg's analysis window for a probed mp4 title: its index (moov) lists every track up front, so ffmpeg needn't
+    /// read Jellyfin's 200 s default before writing the first segment.
     /// </summary>
     internal const int ProbedAnalyzeDurationMs = 3_000;
+
+    /// <summary>
+    /// ffmpeg's analysis window for a probed title, or null to keep Jellyfin's 200 s default (no tracks probed). An mp4
+    /// gets <see cref="ProbedAnalyzeDurationMs"/>. Anything else (TS) gets the probe's own window: a TS track is only found
+    /// once its packets turn up, and Jellyfin maps the tracks the probe saw by index, so ffmpeg reads just as far as the
+    /// probe did -- the 200 s default cost a TS title 8.9 s before its first segment (measured locally 2026-12-07).
+    /// </summary>
+    internal static int? AnalysisWindowMs(string? container, ProbedTracks tracks)
+        => tracks.Streams.Count == 0 ? null
+            : container is "mp4" or "m4v" or "mov" ? ProbedAnalyzeDurationMs
+            : JellyfinVodTrackProbe.ProbeAnalyzeDurationMs;
 
     // Playback starts this slow are logged with each stage's time, to tell a slow portal from a slow CDN.
     private static readonly TimeSpan SlowStart = TimeSpan.FromSeconds(5);
@@ -334,9 +345,9 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     /// <summary>
     /// Resolves through the portal (unlike browsing, which never calls it) because the real container -- "ts" or
     /// "mp4", from the portal's own videoFormat -- has to be known before ffmpeg opens the proxy URL: requesting the
-    /// wrong CDN extension serves a different, invalid file (measured live 2026-09-21). The proxy re-resolves the
-    /// same content moments later when ffmpeg's request actually arrives (its own cache, not shared with this call);
-    /// one extra portal round trip per playback start is an acceptable cost for a correct container every time.
+    /// wrong CDN extension serves a different, invalid file (measured live 2026-09-21). A session the proxy already
+    /// holds for the title (from a warm-up when its page opened, or an earlier start) is used instead of a new portal
+    /// call, and a new one is handed to the proxy, so ffprobe and ffmpeg don't ask the portal again.
     /// </summary>
     public async Task<IEnumerable<MediaSourceInfo>> GetChannelItemMediaInfo(string id, CancellationToken cancellationToken)
     {
@@ -406,7 +417,9 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         Portal.VodStream stream;
         try
         {
-            stream = await services.Portal.ResolveVodAsync(contentId, seriesId, cancellationToken).ConfigureAwait(false);
+            // A session the warm-up (page opened) or an earlier start left with the proxy is used as is: no portal wait.
+            stream = services.Proxy.FreshVod(contentId, seriesId)
+                ?? await services.Portal.ResolveVodAsync(contentId, seriesId, cancellationToken).ConfigureAwait(false);
         }
         catch (Portal.PortalException) when (mode is Configuration.PlaybackSourceMode.PortalThenIptv or Configuration.PlaybackSourceMode.Auto)
         {
@@ -452,10 +465,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
             source.RunTimeTicks = tracks.RunTimeTicks;
             source.Bitrate = tracks.Bitrate;
             source.MediaStreams = VodTracks.Assemble(tracks.Streams, subtitles);
-            if (tracks.Streams.Count > 0)
-            {
-                source.AnalyzeDurationMs = ProbedAnalyzeDurationMs;
-            }
+            source.AnalyzeDurationMs = AnalysisWindowMs(container, tracks);
         }
         else
         {
@@ -608,10 +618,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         {
             source.RunTimeTicks = tracks.RunTimeTicks;
             source.Bitrate = tracks.Bitrate;
-            if (tracks.Streams.Count > 0)
-            {
-                source.AnalyzeDurationMs = ProbedAnalyzeDurationMs;
-            }
+            source.AnalyzeDurationMs = AnalysisWindowMs(normalizedExt, tracks);
         }
 
         if (source.RunTimeTicks is > 0 and var probed)
@@ -687,7 +694,9 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
             return cached;
         }
 
-        var flight = _probing.GetOrAdd(contentId, key => new Lazy<Task<ProbedTracks?>>(() => ProbeDetachedAsync(key, source)));
+        // The probe gets its own copy: the caller goes on filling in its source while a probe it stopped waiting for runs.
+        var probeSource = new MediaSourceInfo { Id = source.Id, Path = source.Path, Protocol = source.Protocol, Container = source.Container, IsRemote = source.IsRemote };
+        var flight = _probing.GetOrAdd(contentId, key => new Lazy<Task<ProbedTracks?>>(() => ProbeDetachedAsync(key, probeSource)));
         var probe = flight.Value;
 
         // However it ends -- awaited here or finished in the background -- it leaves the table once done.
@@ -696,11 +705,17 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
-        var finished = await Task.WhenAny(probe, Task.Delay(mayStartWithout ? ProbeWait : ProbeTimeout + TimeSpan.FromSeconds(1), cancellationToken)).ConfigureAwait(false);
+        var wait = mayStartWithout ? ProbeWait : ProbeTimeout + TimeSpan.FromSeconds(1);
+        var finished = await Task.WhenAny(probe, Task.Delay(wait, cancellationToken)).ConfigureAwait(false);
         if (finished != probe)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            _logger.LogInformation("Probing {ContentId} took over {Seconds} s; it starts without a track list while the probe finishes", contentId, ProbeWait.TotalSeconds);
+            _logger.LogInformation(
+                mayStartWithout
+                    ? "Probing {ContentId} took over {Seconds} s; it starts with its known runtime and no track list while the probe finishes"
+                    : "Probing {ContentId} didn't finish in {Seconds} s; it starts without a track list",
+                contentId,
+                wait.TotalSeconds);
             return null;
         }
 

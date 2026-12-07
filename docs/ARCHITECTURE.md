@@ -141,13 +141,17 @@ plugin's own proxy** (`/Portalito/...`), which fetches from the CDN with the rig
 - **Starting fast.** A start used to resolve a title twice (the channel, then the proxy when ffprobe opened it) and
   then wait on the CDN for parts of the file it hadn't served yet (1.7-5.9 s each, 0.08 s once served; measured
   2026-12-07). Now:
-  - the channel's (and `FollowSubtitles`') answer is handed to the proxy (`PortalitoProxyService.SeedVod`);
+  - the channel's (and `FollowSubtitles`') answer is handed to the proxy (`PortalitoProxyService.SeedVod`, which
+    replaces an older session: the newest license wins), and the channel uses a session the proxy already holds
+    (`FreshVod`) instead of calling the portal;
   - `get_slb`'s VOD route is reused across titles for 5 minutes (`PortalClient.VodRouteTtl`), and forgotten when the
     CDN rejects a session;
   - `PlaybackWarmUp` (queued by `WarmUpFilter` when a title's or a mirrored series' page opens, and for the next
-    episode when one starts) resolves the title ahead and reads the file's first and last megabyte, where ffprobe and
-    ffmpeg start;
-  - a probed title gets `AnalyzeDurationMs` = 3000, so ffmpeg doesn't analyse 200 s before its first segment;
+    episode when one starts; only items the caller can see, lookups in the background) resolves the title ahead and
+    reads the file's first and last megabyte (206 answers only, capped), where ffprobe and ffmpeg start;
+  - a probed title gets a short `AnalyzeDurationMs`, so ffmpeg doesn't analyse 200 s before its first segment: 3 s for
+    mp4 (its index lists every track), the probe's own 10 s for TS (a track is only found once its packets turn up,
+    and Jellyfin maps the probed tracks by index);
   - a probe still running after 6 s is left to finish in the background, but only for a title whose runtime is
     already known: without a runtime Jellyfin can't cut the HLS playlist ("Invalid segment length or runtime ticks").
 

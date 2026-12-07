@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.2.7.0 — 2026-12-07
+
+Fixes from the review of 1.2.6.0. Measured on the test server, alternating titles nobody had played, a start now takes
+4.0 s on average after opening the title's page (9.0 s at worst), against 7.3 s (14.3 s) without.
+
+### Fixed
+
+- **Opening a channel title's page didn't save the portal call when play was pressed.** The start now uses the session
+  the page's warm-up left with the proxy.
+- **The proxy kept the older session** when a newer one came in at play time. The newest license the portal hands
+  out now replaces it, since the older one may no longer be valid.
+- **A warm-up could download a whole film** if the CDN ignored the range it asked for. It now reads only a 206
+  answer, and never more than a megabyte.
+- **A TS title could lose a track the probe had found.** ffmpeg's analysis is now 3 s only for mp4, whose index lists
+  every track. TS gets the same 10 s the probe used, instead of 200 s; on one TS title, 200 s took 8.9 s before the
+  first segment.
+- **Warm-ups only run for titles the person can open**, and their library lookups now run in the background.
+  Before, an episode's playback info first listed the whole series. They also start before a mirrored episode's page
+  preparation, which can take up to 10 s.
+- The probe works on its own copy of the source. The "took over … s" log line now gives the wait that was actually
+  used.
+
 ## 1.2.6.0 — 2026-12-07
 
 Faster playback starts.
@@ -23,7 +45,7 @@ Faster playback starts.
   - **One portal answer per start instead of two.** The answer to the play call is handed to the proxy, so the track
     probe and ffmpeg no longer ask again. The CDN route from `get_slb` is reused across titles for 5 minutes.
   - **ffmpeg starts converting sooner** on titles whose tracks are known: it analyses 3 s of the stream, not Jellyfin's
-    200 s default.
+    200 s default (in 1.2.7.0: 3 s for mp4, 10 s for TS).
   - **A slow track probe no longer holds up the start** of a title played before. The start waits 6 s, then goes ahead
     with the runtime remembered from earlier plays, and the probe finishes in the background for the next start. A
     title never played still waits for its probe, because Jellyfin can't build the HLS playlist without a runtime.

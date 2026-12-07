@@ -147,8 +147,9 @@ public sealed class FasterStartTests : IDisposable
     }
 
     [Fact]
-    public async Task A_seed_never_replaces_a_fresh_session_already_in_use()
+    public async Task A_newer_seed_replaces_the_cached_session()
     {
+        // The newest license the portal handed out wins: an earlier one may already have been replaced by it.
         var (proxy, resolver, upstream, _) = Proxy();
 
         (await proxy.OpenVodAsync("C1", string.Empty, HttpMethod.Get, null, null, default)).Dispose();
@@ -156,7 +157,9 @@ public sealed class FasterStartTests : IDisposable
         (await proxy.OpenVodAsync("C1", string.Empty, HttpMethod.Get, null, null, default)).Dispose();
 
         Assert.Equal(1, resolver.VodCalls);
-        Assert.All(upstream.Requests, r => Assert.Equal("resolved1.test", r.Uri.Host));
+        Assert.Equal(new[] { "resolved1.test", "seeded.test" }, upstream.Requests.Select(r => r.Uri.Host));
+        Assert.Equal("seeded.test", proxy.FreshVod("C1", string.Empty)!.Host);
+        Assert.Null(proxy.FreshVod("C2", string.Empty));
     }
 
     [Fact]
@@ -262,6 +265,95 @@ public sealed class FasterStartTests : IDisposable
         var source = Assert.Single(await channel.GetChannelItemMediaInfo("mov:MOVIE1", default));
 
         Assert.Equal(PortalitoVodChannel.ProbedAnalyzeDurationMs, source.AnalyzeDurationMs);
+    }
+
+    [Fact]
+    public async Task A_probed_ts_title_gets_the_probes_own_analysis_window()
+    {
+        // A TS track is only found once its packets turn up: ffmpeg reads as far as the probe did, so it finds every
+        // track the probe saw (Jellyfin maps them by index), and not the 200 s default.
+        var h = new WiringHarness();
+        h.Route = PortalitoVodChannelTests.VodRoute(h, "ts");
+        var channel = Channel(h, new FakeVodTrackProbe { Respond = Tracks });
+
+        var source = Assert.Single(await channel.GetChannelItemMediaInfo("mov:MOVIE1", default));
+
+        Assert.Equal("ts", source.Container);
+        Assert.Equal(JellyfinVodTrackProbe.ProbeAnalyzeDurationMs, source.AnalyzeDurationMs);
+    }
+
+    [Fact]
+    public async Task A_start_after_a_warm_up_asks_the_portal_nothing()
+    {
+        var h = new WiringHarness();
+        h.Route = PortalitoVodChannelTests.VodRoute(h);
+        await new PlaybackWarmUp(h, NullLogger<PlaybackWarmUp>.Instance, h.Clock).Queue("MOVIE1", string.Empty)!;
+        var channel = Channel(h, new FakeVodTrackProbe { Respond = Tracks });
+
+        var source = Assert.Single(await channel.GetChannelItemMediaInfo("mov:MOVIE1", default));
+
+        Assert.StartsWith(WiringHarness.ProxyBase + "/Portalito/vod/MOVIE1?", source.Path);
+        Assert.Equal(1, Count(h.Transport, "v10/startPlayVOD"));
+    }
+
+    [Fact]
+    public async Task A_warm_up_never_downloads_an_answer_that_ignored_the_range()
+    {
+        var h = new WiringHarness();
+        h.Route = PortalitoVodChannelTests.VodRoute(h);
+        var body = new CountingStream(64L * 1024 * 1024);
+        h.Cdn.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(body) };
+
+        await new PlaybackWarmUp(h, NullLogger<PlaybackWarmUp>.Instance, h.Clock).Queue("MOVIE1", string.Empty)!;
+
+        Assert.Equal(0, body.Consumed);
+        Assert.Single(h.Cdn.Requests);
+    }
+
+    [Fact]
+    public async Task A_warm_up_reads_no_more_than_its_prefetch_even_when_sent_more()
+    {
+        var h = new WiringHarness();
+        h.Route = PortalitoVodChannelTests.VodRoute(h);
+        var body = new CountingStream(64L * 1024 * 1024);
+        h.Cdn.Respond = _ => new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new StreamContent(body) };
+
+        await new PlaybackWarmUp(h, NullLogger<PlaybackWarmUp>.Instance, h.Clock).Queue("MOVIE1", string.Empty)!;
+
+        Assert.InRange(body.Consumed, 1, PlaybackWarmUp.PrefetchBytes);
+    }
+
+    /// <summary>An endless-ish body that counts what was consumed from it.</summary>
+    private sealed class CountingStream(long length) : Stream
+    {
+        public long Consumed { get; private set; }
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => length;
+
+        public override long Position { get => Consumed; set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var n = (int)Math.Min(count, length - Consumed);
+            Consumed += n;
+            return n;
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     [Fact]

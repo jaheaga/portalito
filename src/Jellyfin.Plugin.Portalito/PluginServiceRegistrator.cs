@@ -68,9 +68,10 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
 
         // Home rows titled by library name (CleanHomeRowTitles): rewrites one string of the web client's language files.
         serviceCollection.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, Web.HomeTitlesStartupFilter>();
+        // First: it only queues background work, so it isn't held up by FollowPlaybackFilter's page preparation (up to 10 s).
+        serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.WarmUpFilter>());
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.FollowPlaybackFilter>());
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.TvPlaybackFilter>());
-        serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.WarmUpFilter>());
         // Destacado rows listed best-rated first: Jellyfin sorts channel folders with the client's (A-Z) sort.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Channels.FeaturedSortFilter>());
         // Name-keyed show ids for the channel's show folders (see Catalog/ShowIndex).
