@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.8.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.8.0/Portalito_1.2.8.0.zip",
+        "checksum": "a0248e07ad6840c14269a900a9883a93",
+        "changelog": "### Added Live TV first for whoever prefers it (LiveFirstUsers, \"Live TV first for\" on the settings page): the people listed get their live TV libraries (\"En vivo\") at the top of their home, ahead of \"Para ti\", instead of last. It works on the web and in Wholphin, and each sync keeps that order.\u2026",
+        "timestamp": "2026-12-07T13:37:38Z"
+      },
+      {
         "version": "1.2.7.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.7.0/Portalito_1.2.7.0.zip",
