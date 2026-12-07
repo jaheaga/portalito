@@ -455,8 +455,11 @@ public sealed partial class PortalitoProxyService
         }
 
         // A literal host is covered above; for a DNS name, reject if it resolves to a private/loopback address, so a
-        // portal-supplied hostname can't point the fetch at the LAN (DNS rebinding). A resolution failure is left to
-        // the HTTP call, which fails the same way it does today for a host that no longer resolves.
+        // portal-supplied hostname can't point the fetch at the LAN. Best-effort: HttpClient resolves again when it
+        // connects, so this is not a complete DNS-rebinding defense (a hostile resolver could answer differently for
+        // that second lookup); it does stop a host that simply resolves to the LAN. A full fix would pin the connect
+        // address, which this shared client (also used for the portal/CDN, which may be on a private range) can't do.
+        // A resolution failure (including a malformed/over-long host) is left to the HTTP call, as before.
         if (!IPAddress.TryParse(upstream.Host.Trim('[', ']'), out _))
         {
             try
@@ -467,9 +470,10 @@ public sealed partial class PortalitoProxyService
                     throw new ArgumentException("Image URL must be a public http(s) address.", nameof(upstream));
                 }
             }
-            catch (Exception ex) when (ex is System.Net.Sockets.SocketException or OperationCanceledException)
+            catch (Exception ex) when (ex is not ArgumentException { ParamName: nameof(upstream) } && ex is not OutOfMemoryException)
             {
-                // Couldn't resolve: fall through and let the HTTP request report it, as before.
+                // Couldn't resolve (DNS failure, malformed host, cancellation): fall through and let the HTTP request
+                // report it, as before. The guard's own rejection above is rethrown.
             }
         }
 

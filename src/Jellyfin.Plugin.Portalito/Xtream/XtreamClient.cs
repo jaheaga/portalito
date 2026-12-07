@@ -194,17 +194,36 @@ public sealed class XtreamClient
     public Uri LiveUrl(int streamId, string? containerExtension = null)
         => Content("live", streamId.ToString(CultureInfo.InvariantCulture), containerExtension ?? "ts");
 
-    // A live playlist's segment URLs are minted by the panel and often embed the account's user/pass in their path
-    // (.../live/{user}/{pass}/...). These placeholders keep those credentials out of the m3u8 body the proxy serves: the
-    // segment URL is masked before it is signed, and restored server-side (RestoreCredentials) before the fetch. Kept
-    // inside the client so the credentials never leave it. Two placeholders -- one for the plain form the panel may use,
-    // one for the percent-encoded form -- so the exact bytes are restored and the round trip is lossless. The pair is
-    // replaced as a unit, so a lone id that happens to equal the username isn't touched.
+    // A live playlist's segment URLs are minted by the panel and embed the account's user/pass, either in the path
+    // (.../live/{user}/{pass}/...) or as query parameters (...?username={user}&password={pass}). These placeholders keep
+    // those credentials out of the m3u8 body the proxy serves: the segment URL is masked before it is signed, and
+    // restored server-side (RestoreCredentials) before the fetch. Kept inside the client so the credentials never leave
+    // it. Separate placeholders for the plain and percent-encoded path forms make the round trip lossless; the path pair
+    // is replaced as a unit, so a lone id that happens to equal the username isn't touched.
     private const string CredentialPlaceholderPlain = "/__portalito_xcred_plain__/";
     private const string CredentialPlaceholderEncoded = "/__portalito_xcred_enc__/";
+    private const string CredentialPlaceholderQueryUser = "__portalito_xcred_q_user__";
+    private const string CredentialPlaceholderQueryPass = "__portalito_xcred_q_pass__";
 
-    /// <summary>Replaces the account's <c>/{user}/{pass}/</c> in a segment URL with a placeholder; a no-op if absent.</summary>
+    private static readonly Regex QueryUsername = new(@"([?&]username=)[^&]*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex QueryPassword = new(@"([?&]password=)[^&]*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>Replaces the account credentials in a segment URL (path or query form) with placeholders; a no-op if absent.</summary>
     public string MaskCredentials(string url)
+    {
+        // No credentials configured: nothing to mask, and masking would build degenerate patterns like "///".
+        if (_options.Username.Length == 0 || _options.Password.Length == 0)
+        {
+            return url;
+        }
+
+        var masked = MaskPathCredentials(url);
+        masked = QueryUsername.Replace(masked, "$1" + CredentialPlaceholderQueryUser);
+        masked = QueryPassword.Replace(masked, "$1" + CredentialPlaceholderQueryPass);
+        return masked;
+    }
+
+    private string MaskPathCredentials(string url)
     {
         var plain = $"/{_options.Username}/{_options.Password}/";
         if (url.Contains(plain, StringComparison.Ordinal))
@@ -218,11 +237,20 @@ public sealed class XtreamClient
             : url;
     }
 
-    /// <summary>Restores the account's <c>/{user}/{pass}/</c> from whichever placeholder <see cref="MaskCredentials"/> left.</summary>
+    /// <summary>Restores the account credentials from whichever placeholders <see cref="MaskCredentials"/> left.</summary>
     public string RestoreCredentials(string url)
-        => url
+    {
+        if (_options.Username.Length == 0 || _options.Password.Length == 0)
+        {
+            return url;
+        }
+
+        return url
             .Replace(CredentialPlaceholderPlain, $"/{_options.Username}/{_options.Password}/", StringComparison.Ordinal)
-            .Replace(CredentialPlaceholderEncoded, $"/{Uri.EscapeDataString(_options.Username)}/{Uri.EscapeDataString(_options.Password)}/", StringComparison.Ordinal);
+            .Replace(CredentialPlaceholderEncoded, $"/{Uri.EscapeDataString(_options.Username)}/{Uri.EscapeDataString(_options.Password)}/", StringComparison.Ordinal)
+            .Replace(CredentialPlaceholderQueryUser, Uri.EscapeDataString(_options.Username), StringComparison.Ordinal)
+            .Replace(CredentialPlaceholderQueryPass, Uri.EscapeDataString(_options.Password), StringComparison.Ordinal);
+    }
 
     private async Task<IReadOnlyList<XtreamCategory>> CategoriesAsync(string action, CancellationToken cancellationToken)
     {

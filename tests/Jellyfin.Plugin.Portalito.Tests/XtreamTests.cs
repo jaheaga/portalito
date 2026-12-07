@@ -214,4 +214,28 @@ public class XtreamTests
         Assert.Equal(url, client.MaskCredentials(url));
         Assert.Equal(url, client.RestoreCredentials(url));
     }
+
+    [Fact]
+    public void MaskCredentials_strips_credentials_carried_as_query_parameters()
+    {
+        var client = Client(user: "acc123", pass: "p@ss");
+        const string url = "http://cdn.example/live/9/00042.ts?username=acc123&password=p%40ss&token=x";
+        var masked = client.MaskCredentials(url);
+
+        Assert.DoesNotContain("acc123", masked, StringComparison.Ordinal);
+        Assert.DoesNotContain("p%40ss", masked, StringComparison.Ordinal);
+        Assert.Contains("token=x", masked, StringComparison.Ordinal);
+        Assert.Equal(url, client.RestoreCredentials(masked));
+    }
+
+    [Fact]
+    public void MaskCredentials_is_a_no_op_when_no_credentials_are_configured()
+    {
+        var client = Client(user: string.Empty, pass: string.Empty);
+        // A URL with consecutive slashes must not be corrupted by a degenerate "///" pattern.
+        const string url = "http://cdn.example//live//00042.ts";
+
+        Assert.Equal(url, client.MaskCredentials(url));
+        Assert.Equal(url, client.RestoreCredentials(url));
+    }
 }

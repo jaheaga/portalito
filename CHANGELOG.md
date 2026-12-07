@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.9.2 — 2026-12-07
+
+### Security
+
+- **Xtream credential masking now also covers the query-parameter form.** Some panels put the account
+  `username`/`password` in a segment URL's query string rather than its path; those are now masked out of the served
+  playlist and restored server-side too, closing a residual leak from 1.2.9.1.
+- **Image proxy no longer turns a malformed poster host into a 500.** A bad hostname that fails DNS resolution now
+  degrades to the graceful upstream error, as before the DNS-rebinding guard was added. (The guard stays best-effort:
+  it stops a host that resolves to the LAN, but the shared upstream client re-resolves on connect, so it is not a
+  complete rebinding defense — noted in the code.)
+
+### Fixed
+
+- **Credential masking is a no-op when no IPTV credentials are configured**, so it can't build a degenerate pattern
+  that corrupts an unrelated segment URL.
+- **Best-effort state files don't swallow unexpected errors silently in their normal (synchronous) save path:** the
+  broad catch is confined to the fire-and-forget debounce task, where an escaping exception would otherwise go
+  unobserved; a direct `Flush()` still surfaces an unexpected fault.
+
 ## 1.2.9.1 — 2026-12-07
 
 ### Security
