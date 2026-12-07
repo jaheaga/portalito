@@ -368,6 +368,13 @@ public sealed partial class PortalitoProxyService
     public void SeedVod(string contentId, string seriesId, VodStream stream) => _vod.Seed(contentId + "|" + seriesId, stream);
 
     /// <summary>
+    /// A VOD session already resolved for this title and still fresh (a warm-up's, or an earlier start's), so a start
+    /// can skip the portal; null when there's none. Never resolves.
+    /// </summary>
+    public VodStream? FreshVod(string contentId, string seriesId)
+        => _vod.TryGetFresh(contentId + "|" + seriesId, out var stream) ? stream : null;
+
+    /// <summary>
     /// Forwards a VOD file request, including HTTP Range so players can seek. VOD needs the auth and license but no
     /// per-request sign2 (it is a single file, not segments). The caller streams the body and disposes the response.
     /// </summary>

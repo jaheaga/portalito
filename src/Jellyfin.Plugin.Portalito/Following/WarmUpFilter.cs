@@ -1,4 +1,5 @@
 using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
@@ -17,7 +18,8 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// <item>a mirrored series' page opened: the episode the user is on (their first one not watched);</item>
 /// <item>an episode's playback info: the episode after it, so "next episode" starts as quickly.</item>
 /// </list>
-/// Only queues background work; the request itself goes on untouched, whatever happens here.
+/// Only for items the caller can see, and only queuing background work: the request itself goes on untouched and
+/// unhurried (the library lookups run in the background too), whatever happens here.
 /// </summary>
 public sealed class WarmUpFilter : IAsyncActionFilter
 {
@@ -40,7 +42,16 @@ public sealed class WarmUpFilter : IAsyncActionFilter
     {
         try
         {
-            Trigger(context);
+            // Only what the request itself holds is read here; the library lookups run in the background.
+            var action = context.ActionDescriptor as ControllerActionDescriptor;
+            var isPage = FollowPlaybackFilter.IsItemPage(action);
+            if ((isPage || FollowPlaybackFilter.IsPlaybackInfo(action))
+                && Plugin.Instance?.Configuration is { WarmUpOnOpen: true } config
+                && context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId && !itemId.Equals(Guid.Empty)
+                && FollowPlaybackFilter.Caller(context, _users) is { } user)
+            {
+                _ = Task.Run(() => Trigger(config, user, itemId, isPage));
+            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -50,53 +61,55 @@ public sealed class WarmUpFilter : IAsyncActionFilter
         await next().ConfigureAwait(false);
     }
 
-    private void Trigger(ActionExecutingContext context)
+    private void Trigger(Configuration.PluginConfiguration config, User user, Guid itemId, bool isPage)
     {
-        var action = context.ActionDescriptor as ControllerActionDescriptor;
-        var isPage = FollowPlaybackFilter.IsItemPage(action);
-        if ((!isPage && !FollowPlaybackFilter.IsPlaybackInfo(action))
-            || Plugin.Instance?.Configuration is not { WarmUpOnOpen: true } config
-            || !context.ActionArguments.TryGetValue("itemId", out var raw) || raw is not Guid itemId || itemId.Equals(Guid.Empty)
-            || _library.GetItemById(itemId) is not { } item)
+        try
         {
-            return;
-        }
-
-        if (!isPage)
-        {
-            // The episode starting resolves itself; warm the one after it.
-            if (item is Episode episode && FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, episode.Path)
-                && !episode.SeriesId.Equals(Guid.Empty))
+            // Only titles this person can open: a warm-up costs a portal play call.
+            if (_library.GetItemById(itemId) is not { } item || !item.IsVisible(user, false))
             {
-                var after = FollowSyncTask.EpisodeAfter(
-                    _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Episode }, AncestorIds = new[] { episode.SeriesId } }).OfType<Episode>(),
-                    episode,
-                    e => (e.ParentIndexNumber ?? 0, e.IndexNumber ?? 0));
-                Warm(config, after);
+                return;
             }
 
-            return;
-        }
-
-        if (item is Series series)
-        {
-            if (FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, series.Path)
-                && FollowPlaybackFilter.Caller(context, _users) is { } user)
+            if (!isPage)
             {
-                Warm(config, _library.GetItemList(new InternalItemsQuery(user)
+                // The episode starting resolves itself; warm the one after it.
+                if (item is Episode episode && FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, episode.Path)
+                    && !episode.SeriesId.Equals(Guid.Empty))
                 {
-                    IncludeItemTypes = new[] { BaseItemKind.Episode },
-                    AncestorIds = new[] { series.Id },
-                    IsPlayed = false,
-                    OrderBy = new[] { (ItemSortBy.ParentIndexNumber, SortOrder.Ascending), (ItemSortBy.IndexNumber, SortOrder.Ascending) },
-                    Limit = 1,
-                }).FirstOrDefault());
+                    var after = FollowSyncTask.EpisodeAfter(
+                        _library.GetItemList(new InternalItemsQuery(user) { IncludeItemTypes = new[] { BaseItemKind.Episode }, AncestorIds = new[] { episode.SeriesId } }).OfType<Episode>(),
+                        episode,
+                        e => (e.ParentIndexNumber ?? 0, e.IndexNumber ?? 0));
+                    Warm(config, after);
+                }
+
+                return;
             }
 
-            return;
-        }
+            if (item is Series series)
+            {
+                if (FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, series.Path))
+                {
+                    Warm(config, _library.GetItemList(new InternalItemsQuery(user)
+                    {
+                        IncludeItemTypes = new[] { BaseItemKind.Episode },
+                        AncestorIds = new[] { series.Id },
+                        IsPlayed = false,
+                        OrderBy = new[] { (ItemSortBy.ParentIndexNumber, SortOrder.Ascending), (ItemSortBy.IndexNumber, SortOrder.Ascending) },
+                        Limit = 1,
+                    }).FirstOrDefault());
+                }
 
-        Warm(config, item);
+                return;
+            }
+
+            Warm(config, item);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogDebug("Warm-up: skipped {Item} ({Reason})", itemId, ex.Message);
+        }
     }
 
     private void Warm(Configuration.PluginConfiguration config, BaseItem? item)

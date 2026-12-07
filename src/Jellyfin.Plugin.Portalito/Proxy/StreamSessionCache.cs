@@ -80,16 +80,12 @@ public sealed class StreamSessionCache<T>
     }
 
     /// <summary>
-    /// Stores a session someone else already resolved (the channel resolves a title for PlaybackInfo just before ffmpeg
-    /// opens it through the proxy), unless a fresh one is already cached. Never waits on a resolve in progress.
+    /// Stores a session someone else just resolved (the channel resolves a title for PlaybackInfo just before ffmpeg
+    /// opens it through the proxy). It replaces whatever is cached: it is the newest license the portal handed out, and
+    /// one issued earlier may already have been replaced by it. Never waits on a resolve in progress.
     /// </summary>
     public void Seed(string key, T value)
     {
-        if (TryGetFresh(key, out _))
-        {
-            return;
-        }
-
         var entry = new Entry(value, _clock.GetUtcNow(), _expiresAt(value));
         if (!IsStale(entry, entry.ResolvedAt))
         {
@@ -110,7 +106,8 @@ public sealed class StreamSessionCache<T>
         }
     }
 
-    private bool TryGetFresh(string key, out T value)
+    /// <summary>The cached session for <paramref name="key"/> if it is still fresh; never resolves.</summary>
+    public bool TryGetFresh(string key, out T value)
     {
         if (_entries.TryGetValue(key, out var entry) && !IsStale(entry, _clock.GetUtcNow()))
         {
