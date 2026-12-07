@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.9.0 — 2026-12-07
+
+### Changed
+
+- **"En vivo" rows open on the channels people watch most, one copy each.** The portal lists a channel several times
+  ("RCN HD", "RCN HD+", "RCN FHD", "RCN COL HD") in no useful order, so "En vivo · Colombia" opened on four RCNs and
+  six Win Sports. Now each channel shows once, in its best copy (FHD over HD+ over HD), with the most watched first:
+  Caracol, RCN and Canal 1 as Colombia's ratings rank them, then the region's main sports, news, kids and
+  entertainment channels. Channels not on that list follow in the portal's order. The other copies, and the numbered
+  feeds of a channel also listed plainly ("Win Sports 1-4"), go at the end. Web and Wholphin show the same order.
+
 ## 1.2.8.0 — 2026-12-07
 
 ### Added
