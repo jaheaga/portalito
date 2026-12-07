@@ -159,9 +159,11 @@ public sealed class RuntimeStore
                 File.WriteAllText(temp, JsonSerializer.Serialize(_runtimes, JsonOptions));
                 File.Move(temp, _path, overwrite: true);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is not OutOfMemoryException)
             {
                 // Not fatal: the runtime still applies to this run; it's re-learned on the next play after a restart.
+                // Caught broadly because this runs on a fire-and-forget debounce task, where any escaping exception
+                // would go unobserved.
             }
         }
     }

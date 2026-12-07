@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.2.9.1 — 2026-12-07
+
+### Security
+
+- **IPTV account credentials no longer appear in the live playlist the server hands out.** An Xtream (IPTV) live
+  channel's rewritten `.m3u8` embedded each segment's full upstream URL, which for some panels carries the account
+  `user`/`pass` in its path. The segment URL is now masked before it is signed into the served playlist and restored
+  server-side before the fetch, so those credentials stay on the server.
+- **Image proxy hardened.** A recognized-image response with no declared length is now capped like every other path
+  (an oversized body is a clean 502, never an unbounded stream), and a poster hostname that resolves to a
+  private/loopback address is rejected (DNS-rebinding guard), not just a literal private host.
+
+### Fixed
+
+- **"Para ti" can page past its first window:** the API reported the page length as the total record count, so a
+  client paginating on it stopped early. It now reports the full filtered count.
+- **Title-name overrides take effect without waiting:** saving `TitleNames` now bumps the channel's listing cache
+  stamp, so a corrected name shows on the next load instead of only after the 3-hour cache expiry or the daily
+  rollover.
+- **Resolved CDN sessions follow "newest wins" strictly:** a slow store (a seeded or late-resolving license) can no
+  longer overwrite a fresher session another path cached first.
+- Minor robustness: the probe-wait timer is released as soon as the probe wins its race, and the best-effort state
+  files swallow any serialization error on their fire-and-forget save rather than leaving it unobserved.
+
 ## 1.2.9.0 — 2026-12-07
 
 ### Changed

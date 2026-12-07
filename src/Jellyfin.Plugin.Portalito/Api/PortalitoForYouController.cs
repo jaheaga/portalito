@@ -86,12 +86,17 @@ public class PortalitoForYouController : ControllerBase
         };
 
         // Watched is judged on the DTO: a series' "played" is worked out from its episodes there.
-        var dtos = _dto.GetBaseItemDtos(items, options, user)
+        var unwatched = _dto.GetBaseItemDtos(items, options, user)
             .Where(d => d.UserData?.Played != true)
-            .Skip(Math.Max(startIndex, 0))
+            .ToList();
+        var start = Math.Max(startIndex, 0);
+        var dtos = unwatched
+            .Skip(start)
             .Take(Math.Clamp(limit, 1, 100))
             .ToList();
-        return new QueryResult<BaseItemDto>(0, dtos.Count, dtos);
+        // QueryResult is (startIndex, totalRecordCount, items): the total is the full filtered count, not the page
+        // length, so a client can page past the first window.
+        return new QueryResult<BaseItemDto>(start, unwatched.Count, dtos);
     }
 
     /// <summary>

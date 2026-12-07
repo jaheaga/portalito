@@ -65,7 +65,7 @@ public sealed class StreamSessionCache<T>
 
             var value = await resolve(cancellationToken).ConfigureAwait(false);
             var now = _clock.GetUtcNow();
-            _entries[key] = new Entry(value, now, _expiresAt(value));
+            StoreNewest(key, new Entry(value, now, _expiresAt(value)));
             if (_entries.Count > SweepThreshold)
             {
                 Sweep(now);
@@ -89,9 +89,24 @@ public sealed class StreamSessionCache<T>
         var entry = new Entry(value, _clock.GetUtcNow(), _expiresAt(value));
         if (!IsStale(entry, entry.ResolvedAt))
         {
-            _entries[key] = entry;
+            StoreNewest(key, entry);
         }
     }
+
+    // Stores the entry unless a fresher one is already cached: "newest wins" strictly, so a slow store (a Seed of an
+    // older license, or a resolve that started before a newer license was handed out) cannot clobber a newer session a
+    // concurrent path stored first. "Newer" is the later CDN-auth expiry (a later-issued license expires later); when
+    // the cached entry is already stale, or neither carries an expiry, the incoming entry wins.
+    private void StoreNewest(string key, Entry entry)
+        => _entries.AddOrUpdate(
+            key,
+            entry,
+            (_, existing) => IsStale(existing, _clock.GetUtcNow())
+                             || entry.ExpiresAt is not { } incoming
+                             || existing.ExpiresAt is not { } current
+                             || incoming >= current
+                ? entry
+                : existing);
 
     /// <summary>
     /// Drops <paramref name="stale"/> after the CDN rejected it. Only removes the entry if it is still that same session,

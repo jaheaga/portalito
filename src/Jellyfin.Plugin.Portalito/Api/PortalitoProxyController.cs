@@ -123,7 +123,9 @@ public class PortalitoProxyController : ControllerBase
                     var upstream = xtream.Client.LiveUrl(streamId, ext);
                     var playlist = await services.Proxy.GetXtreamPlaylistAsync(
                         upstream,
-                        url => services.Signer.XtreamSegmentUrl(url, Proxy.PortalitoProxyService.SegmentUrlValidity),
+                        // Mask the account credentials the panel embeds in each segment URL before signing it into the
+                        // served playlist; xseg.ts restores them server-side. Keeps credentials out of the m3u8 body.
+                        url => services.Signer.XtreamSegmentUrl(xtream.Client.MaskCredentials(url), Proxy.PortalitoProxyService.SegmentUrlValidity),
                         cancellationToken).ConfigureAwait(false);
                     if (playlist.Body is not null)
                     {
@@ -146,12 +148,14 @@ public class PortalitoProxyController : ControllerBase
             async () =>
             {
                 var services = _provider.Get();
-                if (string.IsNullOrEmpty(u) || !services.Signer.VerifyXtreamSegment(u, e, s))
+                if (string.IsNullOrEmpty(u) || services.Xtream is not { } xtream || !services.Signer.VerifyXtreamSegment(u, e, s))
                 {
                     return StatusCode(StatusCodes.Status403Forbidden);
                 }
 
-                if (!Uri.TryCreate(u, UriKind.Absolute, out var upstreamUri))
+                // The signed `u` carries the credential placeholder (see XtreamLivePlaylist); restore the account's
+                // user/pass server-side before fetching, so they were never in the playlist the client received.
+                if (!Uri.TryCreate(xtream.Client.RestoreCredentials(u), UriKind.Absolute, out var upstreamUri))
                 {
                     return BadRequest();
                 }
@@ -341,11 +345,24 @@ public class PortalitoProxyController : ControllerBase
         Response.ContentType = contentType;
         if (upstream.Content.Headers.ContentLength is { } length)
         {
+            // Length known and already checked <= MaxImageBytes above: safe to stream straight through.
             Response.ContentLength = length;
+            await using var body = await upstream.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await body.CopyToAsync(Response.Body, cancellationToken).ConfigureAwait(false);
+            return new EmptyResult();
         }
 
-        await using var body = await upstream.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        await body.CopyToAsync(Response.Body, cancellationToken).ConfigureAwait(false);
+        // No declared length (e.g. chunked): buffer with the same cap as the unknown-type path, so an oversized body
+        // is a clean 502 rather than an unbounded stream to the client.
+        var buffered = await ReadBoundedAsync(upstream.Content, MaxImageBytes, cancellationToken).ConfigureAwait(false);
+        if (buffered is null)
+        {
+            Response.StatusCode = StatusCodes.Status502BadGateway;
+            return new EmptyResult();
+        }
+
+        Response.ContentLength = buffered.Length;
+        await Response.Body.WriteAsync(buffered, cancellationToken).ConfigureAwait(false);
         return new EmptyResult();
     }
 

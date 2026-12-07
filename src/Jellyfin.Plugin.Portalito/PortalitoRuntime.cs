@@ -130,7 +130,7 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
     {
         lock (_gate)
         {
-            var fingerprint = Fingerprint(_getConfig());
+            var fingerprint = StampFingerprint(_getConfig());
             if (fingerprint != _stampFingerprint)
             {
                 _stampFingerprint = fingerprint;
@@ -343,6 +343,13 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
 
         return url;
     }
+
+    // The listing stamp covers everything Fingerprint does, plus settings that change the channel's listing but not its
+    // portal services -- those must relist at once when saved, without rebuilding the client (which Fingerprint drives).
+    // TitleNames is one: deliberately absent from Fingerprint (no client rebuild), it would otherwise only reach the
+    // channel on the 3 h cache expiry or the daily DataVersion rollover (the 2026-12-07 note).
+    private static string StampFingerprint(PluginConfiguration c)
+        => Fingerprint(c) + '\u001f' + c.TitleNames;
 
     private static string Fingerprint(PluginConfiguration c)
         => string.Join(

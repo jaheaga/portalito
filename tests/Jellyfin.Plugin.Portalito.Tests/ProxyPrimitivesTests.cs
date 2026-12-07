@@ -522,6 +522,60 @@ public class StreamSessionCacheTests
     }
 
     [Fact]
+    public void Seed_stores_a_session_the_next_get_reuses_without_resolving()
+    {
+        var clock = new ManualClock(T0);
+        var cache = Create(clock);
+        cache.Seed("k", new Session("seeded", T0.AddMinutes(30)));
+
+        Assert.True(cache.TryGetFresh("k", out var fresh));
+        Assert.Equal("seeded", fresh.Id);
+    }
+
+    [Fact]
+    public void Seed_does_not_clobber_a_newer_cached_session()
+    {
+        var clock = new ManualClock(T0);
+        var cache = Create(clock);
+        cache.Seed("k", new Session("newer", T0.AddMinutes(40)));
+
+        // A slow Seed of an older license (earlier expiry) arrives later; newest wins, so it must not replace it.
+        cache.Seed("k", new Session("older", T0.AddMinutes(20)));
+
+        Assert.True(cache.TryGetFresh("k", out var kept));
+        Assert.Equal("newer", kept.Id);
+    }
+
+    [Fact]
+    public void Seed_replaces_a_session_that_expires_later()
+    {
+        var clock = new ManualClock(T0);
+        var cache = Create(clock);
+        cache.Seed("k", new Session("older", T0.AddMinutes(20)));
+        cache.Seed("k", new Session("newer", T0.AddMinutes(40)));
+
+        Assert.True(cache.TryGetFresh("k", out var kept));
+        Assert.Equal("newer", kept.Id);
+    }
+
+    [Fact]
+    public async Task A_resolve_does_not_clobber_a_newer_seeded_session()
+    {
+        var clock = new ManualClock(T0);
+        var cache = Create(clock);
+
+        // A resolve started while the cache was empty finishes after a newer license was seeded; newest wins.
+        var slow = new TaskCompletionSource<Session>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resolving = cache.GetAsync("k", _ => slow.Task, default);
+        cache.Seed("k", new Session("seeded-newer", T0.AddMinutes(40)));
+        slow.SetResult(new Session("resolved-older", T0.AddMinutes(20)));
+        await resolving;
+
+        Assert.True(cache.TryGetFresh("k", out var kept));
+        Assert.Equal("seeded-newer", kept.Id);
+    }
+
+    [Fact]
     public async Task Sweeping_stale_entries_keeps_fresh_ones_cached()
     {
         var clock = new ManualClock(T0);
