@@ -40,7 +40,7 @@ internal sealed class WiringHarness : IPortalitoServicesProvider
         };
         var portal = new PortalClient(options, Transport);
         Signer = new ProxyUrlSigner("unit-test-secret", ProxyBase, Clock);
-        var proxy = new PortalitoProxyService(new HttpClient(), portal, Signer, TestContentAuth.Signer(), new ProxyIdentity("app", "1", "ua"), Clock);
+        var proxy = new PortalitoProxyService(new HttpClient(Cdn), portal, Signer, TestContentAuth.Signer(), new ProxyIdentity("app", "1", "ua"), Clock);
         var catalogs = new CatalogBrowser(Clock, CatalogBrowser.ParseCatalogs("cat_movies:Películas,cat_series:Series,cat_kids:Infantil,cat_anime:Anime"));
         var tmdb = withTmdb ? new Metadata.TmdbClient(Tmdb, "test-key", Clock) : null;
         var rows = DiscoveryBrowser.ParseRows(featuredRows);
@@ -50,6 +50,9 @@ internal sealed class WiringHarness : IPortalitoServicesProvider
     }
 
     public ManualClock Clock { get; }
+
+    /// <summary>Gets the fake CDN behind the harness's proxy: a partial-content answer by default.</summary>
+    public FakeUpstream Cdn { get; } = new() { Respond = _ => new HttpResponseMessage(System.Net.HttpStatusCode.PartialContent) { Content = new ByteArrayContent(new byte[16]) } };
 
     public FakePortalTransport Transport { get; }
 
@@ -77,11 +80,20 @@ internal sealed class FakeVodTrackProbe : Channels.IVodTrackProbe
 
     public Func<Channels.ProbedTracks> Respond { get; set; } = () => new Channels.ProbedTracks(System.Array.Empty<MediaBrowser.Model.Entities.MediaStream>(), null, null);
 
+    /// <summary>Gets or sets a task the probe waits for before answering (a slow ffprobe); none by default.</summary>
+    public Task? Gate { get; set; }
+
     public Task<Channels.ProbedTracks> ProbeAsync(MediaBrowser.Model.Dto.MediaSourceInfo source, CancellationToken cancellationToken)
     {
         Calls++;
         LastSource = source;
-        return Task.FromResult(Respond());
+        return Gate is { } gate ? AfterGateAsync(gate) : Task.FromResult(Respond());
+    }
+
+    private async Task<Channels.ProbedTracks> AfterGateAsync(Task gate)
+    {
+        await gate.ConfigureAwait(false);
+        return Respond();
     }
 }
 

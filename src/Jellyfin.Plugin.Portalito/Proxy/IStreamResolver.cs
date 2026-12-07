@@ -8,4 +8,9 @@ public interface IStreamResolver
     Task<LiveStream> ResolveLiveAsync(string channelCode, CancellationToken cancellationToken);
 
     Task<VodStream> ResolveVodAsync(string contentId, string seriesContentId, CancellationToken cancellationToken);
+
+    /// <summary>Drops any VOD CDN route cached across titles, so the next resolve fetches a fresh one.</summary>
+    void ForgetVodRoute()
+    {
+    }
 }

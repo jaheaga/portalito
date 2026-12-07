@@ -35,6 +35,10 @@ internal sealed class FakeResolver : IStreamResolver
 
     public string? LastVodSeries { get; private set; }
 
+    public int RouteForgets { get; private set; }
+
+    public void ForgetVodRoute() => RouteForgets++;
+
     public Func<int, LiveStream> Live { get; set; } = _ => throw new InvalidOperationException("no live session scripted");
 
     public Func<int, VodStream> Vod { get; set; } = _ => throw new InvalidOperationException("no vod session scripted");

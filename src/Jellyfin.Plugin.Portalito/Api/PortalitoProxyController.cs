@@ -24,6 +24,9 @@ public class PortalitoProxyController : ControllerBase
     private readonly IPortalitoServicesProvider _provider;
     private readonly ILogger<PortalitoProxyController> _logger;
 
+    // Opening a VOD file slower than this is logged, to tell a slow portal or CDN from a slow player.
+    private static readonly TimeSpan SlowVodOpen = TimeSpan.FromSeconds(3);
+
     public PortalitoProxyController(IPortalitoServicesProvider provider, ILogger<PortalitoProxyController> logger)
     {
         _provider = provider;
@@ -190,6 +193,7 @@ public class PortalitoProxyController : ControllerBase
     private async Task<IActionResult> RelayVodAsync(PortalitoServices services, string contentId, string seriesId, CancellationToken cancellationToken)
     {
         var method = HttpMethods.IsHead(Request.Method) ? HttpMethod.Head : HttpMethod.Get;
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var upstream = await services.Proxy.OpenVodAsync(
             contentId,
             seriesId,
@@ -197,6 +201,13 @@ public class PortalitoProxyController : ControllerBase
             Request.Headers.Range.ToString(),
             Request.Headers.IfRange.ToString(),
             cancellationToken).ConfigureAwait(false);
+        var waited = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+        if (waited >= SlowVodOpen)
+        {
+            // Resolving with the portal plus the CDN's answer: what a player waits for before the first byte.
+            _logger.LogInformation("vod/{Content}: the portal and CDN took {Seconds:0.0} s to start sending", contentId, waited.TotalSeconds);
+        }
+
         return await RelayAsync(
             upstream,
             "video/mp4",

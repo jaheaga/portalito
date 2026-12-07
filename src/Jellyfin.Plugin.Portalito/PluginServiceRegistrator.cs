@@ -54,6 +54,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "following.json")));
         serviceCollection.AddSingleton<Following.FollowSubtitles>();
         serviceCollection.AddSingleton<Following.EpisodePreparer>();
+        serviceCollection.AddSingleton<Following.PlaybackWarmUp>();
         serviceCollection.AddHostedService<Following.FollowTrigger>();
         // The home-screen libraries: removing switched-off ones and filling new ones as soon as the settings are saved.
         serviceCollection.AddSingleton<Recent.LibraryCleaner>();
@@ -69,6 +70,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, Web.HomeTitlesStartupFilter>();
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.FollowPlaybackFilter>());
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.TvPlaybackFilter>());
+        serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.WarmUpFilter>());
         // Destacado rows listed best-rated first: Jellyfin sorts channel folders with the client's (A-Z) sort.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Channels.FeaturedSortFilter>());
         // Name-keyed show ids for the channel's show folders (see Catalog/ShowIndex).

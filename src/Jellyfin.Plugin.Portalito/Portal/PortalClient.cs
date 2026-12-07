@@ -45,6 +45,20 @@ public sealed partial class PortalClient : IStreamResolver
     private long _discoveryRetryAfterTicks;
     private static readonly TimeSpan DiscoveryRetryCooldown = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// How long the VOD CDN route from get_slb is reused across titles. It is the same for every title (only play_vod's
+    /// media code and license are per title), so caching it makes resolving a title one portal call instead of two.
+    /// </summary>
+    internal static readonly TimeSpan VodRouteTtl = TimeSpan.FromMinutes(5);
+
+    // A route is dropped this long before the expiry its auth URL carries, so a title resolved now never gets one about to lapse.
+    private static readonly TimeSpan VodRouteExpiryMargin = TimeSpan.FromMinutes(10);
+
+    // The cached VOD route (cfl host + auth URL) and when it stops being reused; replaced whole, never mutated.
+    private volatile VodRoute? _vodRoute;
+
+    private sealed record VodRoute(string Host, string Url, DateTimeOffset Until);
+
     /// <param name="onDeviceProvisioned">
     /// Called with the device serial when a fresh free-tier device is provisioned (see <see cref="ProvisionDeviceAsync"/>),
     /// so the host can persist it into configuration and later activations use the fast path. Optional.
@@ -810,11 +824,38 @@ public sealed partial class PortalClient : IStreamResolver
         var videoFormat = ReadScalar(movie?["videoFormat"]);
         var subtitles = SubtitleFiles(episode);
 
+        var route = await VodRouteAsync(cancellationToken).ConfigureAwait(false);
+        return new VodStream(mediaCode, route.Host, route.Url, license, ParseExpiry(route.Url), videoFormat, subtitles);
+    }
+
+    /// <summary>
+    /// Forgets the cached VOD CDN route, so the next resolve asks get_slb again. The proxy calls it when the CDN rejected
+    /// a session: the route itself may be what went stale.
+    /// </summary>
+    public void ForgetVodRoute() => _vodRoute = null;
+
+    /// <summary>The VOD cfl CDN route: get_slb's answer, reused for <see cref="VodRouteTtl"/> (see there).</summary>
+    private async Task<VodRoute> VodRouteAsync(CancellationToken cancellationToken)
+    {
+        var now = _clock.GetUtcNow();
+        if (_vodRoute is { } cached && now < cached.Until)
+        {
+            return cached;
+        }
+
         var slb = (await GetSlbAsync(cancellationToken: cancellationToken).ConfigureAwait(false)).Require();
         var entry = FindCflEntries(slb, "vod").FirstOrDefault()
             ?? throw new PortalException("get_slb has no cfl CDN entry for vod");
 
-        return new VodStream(mediaCode, entry.Host, entry.Url, license, ParseExpiry(entry.Url), videoFormat, subtitles);
+        var until = now + VodRouteTtl;
+        if (ParseExpiry(entry.Url) is { } expires && expires - VodRouteExpiryMargin < until)
+        {
+            until = expires - VodRouteExpiryMargin;
+        }
+
+        var route = new VodRoute(entry.Host, entry.Url, until);
+        _vodRoute = route;
+        return route;
     }
 
     /// <summary>

@@ -80,6 +80,24 @@ public sealed class StreamSessionCache<T>
     }
 
     /// <summary>
+    /// Stores a session someone else already resolved (the channel resolves a title for PlaybackInfo just before ffmpeg
+    /// opens it through the proxy), unless a fresh one is already cached. Never waits on a resolve in progress.
+    /// </summary>
+    public void Seed(string key, T value)
+    {
+        if (TryGetFresh(key, out _))
+        {
+            return;
+        }
+
+        var entry = new Entry(value, _clock.GetUtcNow(), _expiresAt(value));
+        if (!IsStale(entry, entry.ResolvedAt))
+        {
+            _entries[key] = entry;
+        }
+    }
+
+    /// <summary>
     /// Drops <paramref name="stale"/> after the CDN rejected it. Only removes the entry if it is still that same session,
     /// so a burst of concurrent 401s triggers one re-resolve rather than one each. Never waits on a resolve in progress.
     /// </summary>

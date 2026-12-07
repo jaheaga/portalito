@@ -138,6 +138,21 @@ plugin's own proxy** (`/Portalito/...`), which fetches from the CDN with the rig
 - **Session cache.** Resolved CDN sessions are cached per channel/title and refreshed before they expire
   (`StreamSessionCache`), so the many segment requests don't each hit the portal. A VOD answer of 401/403 — or
   404/409/410, what a license gone stale after a long pause gets on some edges — renews the session once.
+- **Starting fast.** A start used to resolve a title twice (the channel, then the proxy when ffprobe opened it) and
+  then wait on the CDN for parts of the file it hadn't served yet (1.7-5.9 s each, 0.08 s once served; measured
+  2026-12-07). Now:
+  - the channel's (and `FollowSubtitles`') answer is handed to the proxy (`PortalitoProxyService.SeedVod`);
+  - `get_slb`'s VOD route is reused across titles for 5 minutes (`PortalClient.VodRouteTtl`), and forgotten when the
+    CDN rejects a session;
+  - `PlaybackWarmUp` (queued by `WarmUpFilter` when a title's or a mirrored series' page opens, and for the next
+    episode when one starts) resolves the title ahead and reads the file's first and last megabyte, where ffprobe and
+    ffmpeg start;
+  - a probed title gets `AnalyzeDurationMs` = 3000, so ffmpeg doesn't analyse 200 s before its first segment;
+  - a probe still running after 6 s is left to finish in the background, but only for a title whose runtime is
+    already known: without a runtime Jellyfin can't cut the HLS playlist ("Invalid segment length or runtime ticks").
+
+  Slow starts are logged with their stages ("Playback start: … took …", over 5 s) and slow file opens by the proxy
+  controller (over 3 s).
 - **Breaks mid-stream.** ffmpeg takes a short read for the end of the file, so a CDN connection that drops mid-movie
   used to just stop playback. `CopyResumingAsync` copies the body itself and, when reading from upstream fails part-way
   through a file (VOD, `reopen` given), reopens it from the next byte (`Range: bytes=N-end`, checked to be the same

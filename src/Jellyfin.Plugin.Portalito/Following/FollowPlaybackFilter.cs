@@ -189,16 +189,19 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
         => action is { ControllerName: "MediaInfo", ActionName: "GetPostedPlaybackInfo" or "GetPlaybackInfo" };
 
     /// <summary>The calling user: from the authenticated request, else the action's <c>userId</c> argument.</summary>
-    private Jellyfin.Database.Implementations.Entities.User? Caller(ActionExecutingContext context)
+    private Jellyfin.Database.Implementations.Entities.User? Caller(ActionExecutingContext context) => Caller(context, _users);
+
+    /// <summary>The calling user: from the authenticated request, else the action's <c>userId</c> argument.</summary>
+    internal static Jellyfin.Database.Implementations.Entities.User? Caller(ActionExecutingContext context, IUserManager users)
     {
         var claim = context.HttpContext.User.FindFirst(UserIdClaim)?.Value;
         if (Guid.TryParse(claim, out var fromClaim) && !fromClaim.Equals(Guid.Empty))
         {
-            return _users.GetUserById(fromClaim);
+            return users.GetUserById(fromClaim);
         }
 
         return context.ActionArguments.TryGetValue("userId", out var raw) && raw is Guid fromArgument && !fromArgument.Equals(Guid.Empty)
-            ? _users.GetUserById(fromArgument)
+            ? users.GetUserById(fromArgument)
             : null;
     }
 }
