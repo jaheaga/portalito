@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.9.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.9.0/Portalito_1.2.9.0.zip",
+        "checksum": "ee8a8a18d52919ed8de789950e9bc72c",
+        "changelog": "### Changed \"En vivo\" rows open on the channels people watch most, one copy each. The portal lists a channel several times (\"RCN HD\", \"RCN HD+\", \"RCN FHD\", \"RCN COL HD\") in no useful order, so \"En vivo \u00b7 Colombia\" opened on four RCNs and six Win Sports. Now each channel shows once, in its best\u2026",
+        "timestamp": "2026-12-07T17:26:25Z"
+      },
+      {
         "version": "1.2.8.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.8.0/Portalito_1.2.8.0.zip",
