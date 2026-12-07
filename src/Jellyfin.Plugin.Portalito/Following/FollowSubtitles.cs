@@ -79,7 +79,11 @@ public sealed class FollowSubtitles
                 return;
             }
 
-            var stream = await _services.Get().Portal.ResolveVodAsync(ids.ContentId, ids.SeriesId, cancellationToken).ConfigureAwait(false);
+            var services = _services.Get();
+            var stream = await services.Portal.ResolveVodAsync(ids.ContentId, ids.SeriesId, cancellationToken).ConfigureAwait(false);
+
+            // Jellyfin's re-probe of the .strm and then ffmpeg open it through the proxy next: no second portal call.
+            services.Proxy.SeedVod(ids.ContentId, ids.SeriesId, stream);
             var local = await _files.LocalCopiesAsync(stream.Subtitles ?? Array.Empty<SubtitleFile>(), cancellationToken).ConfigureAwait(false);
             var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var file in local)

@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.2.6.0 — 2026-12-07
+
+Faster playback starts.
+
+### Changed
+
+- **Titles start sooner, above all ones nobody has played lately.** Measured on the test server, alternating titles
+  nobody had played:
+
+  | | Average start | Slowest start |
+  |---|---|---|
+  | Before | 7.3 s | 18 s |
+  | Now, after opening the title's page | 3.3 s | 5.3 s |
+
+  The time went to two places: the portal's answer, and the CDN sending a part of the file it hadn't served yet
+  (1.7-5.9 s, against 0.08 s once it had).
+  - **The page gets the title ready** (setting **Get titles ready while their page is open**, on by default). Opening
+    a title's page asks the portal for it in the background and reads the first and last megabyte of the file, the
+    parts ffprobe and ffmpeg read first. A mirrored series' page does the same for the first episode not watched, and
+    starting an episode does it for the next one. At most two run at once, each title once every 10 minutes.
+  - **One portal answer per start instead of two.** The answer to the play call is handed to the proxy, so the track
+    probe and ffmpeg no longer ask again. The CDN route from `get_slb` is reused across titles for 5 minutes.
+  - **ffmpeg starts converting sooner** on titles whose tracks are known: it analyses 3 s of the stream, not Jellyfin's
+    200 s default.
+  - **A slow track probe no longer holds up the start** of a title played before. The start waits 6 s, then goes ahead
+    with the runtime remembered from earlier plays, and the probe finishes in the background for the next start. A
+    title never played still waits for its probe, because Jellyfin can't build the HLS playlist without a runtime.
+
+### Added
+
+- **The log shows where a slow start spent its time.** A start that takes over 5 s writes "Playback start: … took …"
+  with the portal, track-probe and subtitle times. Opening a file that takes over 3 s writes "the portal and CDN took …".
+
 ## 1.2.5.0 — 2026-12-06
 
 Smooth playback on LG and Samsung TVs, stand-up rows, and new people's homes in order from the start.

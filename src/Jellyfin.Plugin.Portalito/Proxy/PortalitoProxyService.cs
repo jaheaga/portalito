@@ -362,6 +362,12 @@ public sealed partial class PortalitoProxyService
     }
 
     /// <summary>
+    /// Hands the proxy a VOD session the channel just resolved for PlaybackInfo, so the probe and ffmpeg that follow
+    /// reuse it instead of asking the portal again. A session the CDN rejects is still re-resolved (see <see cref="OpenVodAsync"/>).
+    /// </summary>
+    public void SeedVod(string contentId, string seriesId, VodStream stream) => _vod.Seed(contentId + "|" + seriesId, stream);
+
+    /// <summary>
     /// Forwards a VOD file request, including HTTP Range so players can seek. VOD needs the auth and license but no
     /// per-request sign2 (it is a single file, not segments). The caller streams the body and disposes the response.
     /// </summary>
@@ -411,6 +417,7 @@ public sealed partial class PortalitoProxyService
                 renewedAuth = true;
                 response.Dispose();
                 _vod.Invalidate(key, session);
+                _resolver.ForgetVodRoute();
                 continue;
             }
 

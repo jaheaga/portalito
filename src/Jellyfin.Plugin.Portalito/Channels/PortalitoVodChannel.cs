@@ -34,8 +34,20 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     // A "Destacado" row built from a TMDB list: VodItemId.Row(DiscoveryBrowser.RowKey(label), TmdbRowMode).
     private const string TmdbRowMode = "tmdb";
 
-    /// <summary>How long a title's probe may take before playback goes ahead without its track list.</summary>
+    /// <summary>How long a title's probe may run in all before it is given up (it carries on past <see cref="ProbeWait"/>).</summary>
     internal static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// ffmpeg's analysis window for a title whose tracks were probed: it only has to find the streams the probe already
+    /// described, so it needn't read Jellyfin's 200 s default before writing the first segment.
+    /// </summary>
+    internal const int ProbedAnalyzeDurationMs = 3_000;
+
+    // Playback starts this slow are logged with each stage's time, to tell a slow portal from a slow CDN.
+    private static readonly TimeSpan SlowStart = TimeSpan.FromSeconds(5);
+
+    // Probes still running, one per title, so a start that stopped waiting and the next one share the same probe.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<ProbedTracks?>>> _probing = new(StringComparer.Ordinal);
 
     // The IPTV tab's root thumbnail is a nicety, so building it (one Xtream live-list fetch on a cold cache, plus a
     // collage render on first open) must never hold the channel's root listing open: past this it just shows no
@@ -109,6 +121,13 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         _collages = collages;
         _logger = logger;
     }
+
+    /// <summary>
+    /// How long a playback start waits for a title's first probe: past it the title starts without its track list (ffmpeg
+    /// takes the default audio) while the probe finishes in the background, so the next start has the tracks. Settable
+    /// for tests.
+    /// </summary>
+    internal TimeSpan ProbeWait { get; set; } = TimeSpan.FromSeconds(6);
 
     /// <summary>The channel's name, which Jellyfin derives its channel id from (see <see cref="FeaturedSortFilter"/>).</summary>
     internal const string ChannelName = "Portalito VOD";
@@ -383,6 +402,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
             // IptvThenPortal: fall through to the portal below.
         }
 
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         Portal.VodStream stream;
         try
         {
@@ -398,6 +418,12 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
 
             throw;
         }
+        var resolved = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+
+        // The probe and ffmpeg open this title through the proxy next: hand it the session just resolved, so neither
+        // asks the portal again.
+        services.Proxy.SeedVod(contentId, seriesId, stream);
+
         var url = item.Kind == VodItemKind.Movie
             ? services.Signer.VodUrl(item.Primary, string.Empty, MediaSources.UrlValidity)
             : services.Signer.VodUrl(item.Secondary!, item.Primary, MediaSources.UrlValidity);
@@ -412,14 +438,24 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         {
             source.Id = libraryId.ToString("N");
         }
-        var probing = ProbeCachedAsync(contentId, source, cancellationToken);
+        var cachedTracks = _probed.TryGet(contentId, out _);
+        var probeStarted = System.Diagnostics.Stopwatch.GetTimestamp();
+        // Starting before the probe is done is only safe with a runtime from an earlier play: Jellyfin can't cut an HLS
+        // playlist for a source with none ("Invalid segment length or runtime ticks (0)", measured locally 2026-12-07).
+        var probing = ProbeCachedAsync(contentId, source, _runtimes.TryGet(contentId, out _), cancellationToken);
         var subtitles = await _subtitles.LocalCopiesAsync(stream.Subtitles ?? Array.Empty<SubtitleFile>(), cancellationToken).ConfigureAwait(false);
+        var subtitlesTook = System.Diagnostics.Stopwatch.GetElapsedTime(probeStarted);
         var tracks = await probing.ConfigureAwait(false);
+        var probeTook = System.Diagnostics.Stopwatch.GetElapsedTime(probeStarted);
         if (tracks is not null)
         {
             source.RunTimeTicks = tracks.RunTimeTicks;
             source.Bitrate = tracks.Bitrate;
             source.MediaStreams = VodTracks.Assemble(tracks.Streams, subtitles);
+            if (tracks.Streams.Count > 0)
+            {
+                source.AnalyzeDurationMs = ProbedAnalyzeDurationMs;
+            }
         }
         else
         {
@@ -441,6 +477,17 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         {
             await GiveItemRuntimeAsync(id, item.Kind, runtime, cancellationToken).ConfigureAwait(false);
         }
+
+        var total = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+        _logger.Log(
+            total >= SlowStart ? LogLevel.Information : LogLevel.Debug,
+            "Playback start: {Item} took {Total:0.0} s (portal {Portal:0.0} s, tracks {Tracks:0.0} s{Cached}, subtitles {Subtitles:0.0} s)",
+            id,
+            total.TotalSeconds,
+            resolved.TotalSeconds,
+            probeTook.TotalSeconds,
+            cachedTracks ? ", cached" : tracks is null ? ", none yet" : string.Empty,
+            subtitlesTook.TotalSeconds);
 
         return new[] { source };
     }
@@ -555,12 +602,16 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         // audio language and every subtitle track ffprobe finds. The runtime is what lets Jellyfin keep playback
         // positions and show the title in Continue Watching (without it a title is marked Played and the position lost).
         var probeKey = "x:" + kind + ":" + streamId;
-        var tracks = await ProbeCachedAsync(probeKey, source, cancellationToken).ConfigureAwait(false);
+        var tracks = await ProbeCachedAsync(probeKey, source, mayStartWithout: false, cancellationToken).ConfigureAwait(false);
         source.MediaStreams = VodTracks.Assemble(tracks?.Streams ?? Array.Empty<MediaStream>(), Array.Empty<SubtitleFile>());
         if (tracks is not null)
         {
             source.RunTimeTicks = tracks.RunTimeTicks;
             source.Bitrate = tracks.Bitrate;
+            if (tracks.Streams.Count > 0)
+            {
+                source.AnalyzeDurationMs = ProbedAnalyzeDurationMs;
+            }
         }
 
         if (source.RunTimeTicks is > 0 and var probed)
@@ -624,18 +675,45 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     }
 
     /// <summary>
-    /// The title's probed tracks, or null if probing failed or took longer than <see cref="ProbeTimeout"/> -- a slow or
-    /// broken probe must not stop playback. Failures are not cached, so the next playback tries again.
+    /// The title's probed tracks, or null if probing failed (within <see cref="ProbeTimeout"/>) -- a broken probe must
+    /// not stop playback. When <paramref name="mayStartWithout"/> (the runtime is known from an earlier play), a probe
+    /// still running after <see cref="ProbeWait"/> is not waited for either: it carries on in the background and fills
+    /// the cache for the next start. Failures are not cached, so the next start tries again.
     /// </summary>
-    private async Task<ProbedTracks?> ProbeCachedAsync(string contentId, MediaSourceInfo source, CancellationToken cancellationToken)
+    private async Task<ProbedTracks?> ProbeCachedAsync(string contentId, MediaSourceInfo source, bool mayStartWithout, CancellationToken cancellationToken)
     {
         if (_probed.TryGet(contentId, out var cached))
         {
             return cached;
         }
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(ProbeTimeout);
+        var flight = _probing.GetOrAdd(contentId, key => new Lazy<Task<ProbedTracks?>>(() => ProbeDetachedAsync(key, source)));
+        var probe = flight.Value;
+
+        // However it ends -- awaited here or finished in the background -- it leaves the table once done.
+        _ = probe.ContinueWith(
+            _ => _probing.TryRemove(new KeyValuePair<string, Lazy<Task<ProbedTracks?>>>(contentId, flight)),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        var finished = await Task.WhenAny(probe, Task.Delay(mayStartWithout ? ProbeWait : ProbeTimeout + TimeSpan.FromSeconds(1), cancellationToken)).ConfigureAwait(false);
+        if (finished != probe)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            _logger.LogInformation("Probing {ContentId} took over {Seconds} s; it starts without a track list while the probe finishes", contentId, ProbeWait.TotalSeconds);
+            return null;
+        }
+
+        // Done: let the next start probe again if this one failed (a success is in _probed by now).
+        _probing.TryRemove(new KeyValuePair<string, Lazy<Task<ProbedTracks?>>>(contentId, flight));
+        return await probe.ConfigureAwait(false);
+    }
+
+    /// <summary>One probe, not tied to any request: it outlives a start that stopped waiting for it. Never throws.</summary>
+    private async Task<ProbedTracks?> ProbeDetachedAsync(string contentId, MediaSourceInfo source)
+    {
+        await Task.Yield();
+        using var timeout = new CancellationTokenSource(ProbeTimeout);
         try
         {
             var tracks = await _probe.ProbeAsync(source, timeout.Token).ConfigureAwait(false);
@@ -646,7 +724,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
 
             return tracks;
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             _logger.LogWarning(ex, "Probing {ContentId} for its audio/subtitle tracks failed; playing it without a track list", contentId);
             return null;

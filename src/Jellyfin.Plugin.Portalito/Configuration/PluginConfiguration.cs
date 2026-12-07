@@ -413,6 +413,13 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool TvSafePlayback { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether opening a title's page asks the portal for it in the background
+    /// (<see cref="Following.PlaybackWarmUp"/>), so pressing play doesn't wait on the portal; likewise the episode after the
+    /// one starting. On by default.
+    /// </summary>
+    public bool WarmUpOnOpen { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a user created on the server gets the access the home screen needs, once,
     /// shortly after they're created (so after the dashboard saved its own choices): every library and channel, no live TV
     /// (Portalito's live channels are in its "En vivo" libraries), hidden from the sign-in screen when
