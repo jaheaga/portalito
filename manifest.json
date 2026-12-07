@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.9.1",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.9.1/Portalito_1.2.9.1.zip",
+        "checksum": "b6826ef545b5f3e4c135c3c26de399ca",
+        "changelog": "### Security IPTV account credentials no longer appear in the live playlist the server hands out. An Xtream (IPTV) live channel's rewritten .m3u8 embedded each segment's full upstream URL, which for some panels carries the account user/pass in its path. The segment URL is now masked before it is\u2026",
+        "timestamp": "2026-12-07T23:10:25Z"
+      },
+      {
         "version": "1.2.9.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.9.0/Portalito_1.2.9.0.zip",
