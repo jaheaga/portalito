@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.8.0 — 2026-12-07
+
+### Added
+
+- **Live TV first for whoever prefers it** (`LiveFirstUsers`, "Live TV first for" on the settings page): the people
+  listed get their live TV libraries ("En vivo") at the top of their home, ahead of "Para ti", instead of last. It
+  works on the web and in Wholphin, and each sync keeps that order. Needs `ArrangeLibraries`.
+
 ## 1.2.7.0 — 2026-12-07
 
 Fixes from the review of 1.2.6.0. Measured on the test server, alternating titles nobody had played, a start now takes

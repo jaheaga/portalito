@@ -285,18 +285,21 @@ public static partial class RecentLibraries
     /// A user's library order when the plugin arranges it (<c>ArrangeLibraries</c>): their "Para ti"
     /// (<paramref name="lead"/>) first, then the libraries in season (<paramref name="seasonal"/>, e.g. "Navidad" in
     /// December), then the server's own libraries as the user ordered them, then the plugin's in <paramref name="ours"/>'s
-    /// order (the plan's), then the live TV ones (<paramref name="last"/>) at the end. <paramref name="displayed"/> is what
-    /// the user sees now in their current order; libraries they ordered but can't see keep a place after. Null when the
-    /// order is already that.
+    /// order (the plan's), then the live TV ones (<paramref name="last"/>) at the end -- or, with
+    /// <paramref name="liveFirst"/> (<c>LiveFirstUsers</c>), at the very front. <paramref name="displayed"/> is what the
+    /// user sees now in their current order; libraries they ordered but can't see keep a place after. Null when the order
+    /// is already that.
     /// </summary>
-    public static Guid[]? Arrange(IReadOnlyList<Guid> displayed, IReadOnlyList<Guid> ordered, IReadOnlyList<Guid> ours, IReadOnlyCollection<Guid> lead, IReadOnlyCollection<Guid> seasonal, IReadOnlyCollection<Guid> last, IReadOnlyDictionary<Guid, double>? affinity = null)
+    public static Guid[]? Arrange(IReadOnlyList<Guid> displayed, IReadOnlyList<Guid> ordered, IReadOnlyList<Guid> ours, IReadOnlyCollection<Guid> lead, IReadOnlyCollection<Guid> seasonal, IReadOnlyCollection<Guid> last, IReadOnlyDictionary<Guid, double>? affinity = null, bool liveFirst = false)
     {
         var mine = Personal(ours, affinity).Where(displayed.Contains).ToList();
-        var result = mine.Where(lead.Contains)
+        var live = mine.Where(id => last.Contains(id) && !lead.Contains(id) && !seasonal.Contains(id)).ToList();
+        var result = (liveFirst ? live : new List<Guid>())
+            .Concat(mine.Where(lead.Contains))
             .Concat(mine.Where(id => seasonal.Contains(id) && !lead.Contains(id)))
             .Concat(displayed.Where(id => !ours.Contains(id)))
             .Concat(mine.Where(id => !lead.Contains(id) && !seasonal.Contains(id) && !last.Contains(id)))
-            .Concat(mine.Where(id => last.Contains(id) && !lead.Contains(id) && !seasonal.Contains(id)))
+            .Concat(liveFirst ? new List<Guid>() : live)
             .ToList();
         result.AddRange(ordered.Where(id => !result.Contains(id)));
         return result.SequenceEqual(ordered) ? null : result.ToArray();

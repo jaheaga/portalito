@@ -31,6 +31,25 @@ public class HomeLayoutTests
     }
 
     [Fact]
+    public void Arrange_for_someone_who_wants_live_tv_first_puts_the_live_libraries_ahead_of_para_ti()
+    {
+        Guid paraTi = Guid.NewGuid(), navidad = Guid.NewGuid(), movies = Guid.NewGuid(), nuevas = Guid.NewGuid(), colombia = Guid.NewGuid(), deportes = Guid.NewGuid();
+        var ours = new[] { paraTi, nuevas, navidad, colombia, deportes };
+
+        var order = RecentLibraries.Arrange(
+            displayed: new[] { paraTi, navidad, movies, nuevas, colombia, deportes },
+            ordered: new[] { paraTi, navidad, movies, nuevas, colombia, deportes },
+            ours,
+            lead: new[] { paraTi },
+            seasonal: new[] { navidad },
+            last: new[] { colombia, deportes },
+            liveFirst: true);
+
+        // The live libraries keep their own order among themselves, then everything else as for everyone.
+        Assert.Equal(new[] { colombia, deportes, paraTi, navidad, movies, nuevas }, order);
+    }
+
+    [Fact]
     public void Arrange_out_of_season_keeps_the_library_in_its_usual_place_and_does_nothing_when_already_arranged()
     {
         Guid paraTi = Guid.NewGuid(), nuevas = Guid.NewGuid(), navidad = Guid.NewGuid();

@@ -359,6 +359,9 @@ public sealed class RecentSyncTask : IScheduledTask
             ? found.Where(f => f.Plan.Group is LibraryGroup.Genres or LibraryGroup.Series && !seasonal.Contains(f.Id!.Value))
                 .ToDictionary(f => f.Id!.Value, f => WithCountry(LibraryGenres(f.Id!.Value), f.Plan.Row))
             : new Dictionary<Guid, IReadOnlyCollection<string>>();
+        var liveFirst = config.LiveFirstUsers
+            .Split(new[] { ',', ';' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var arranged = 0;
         foreach (var user in FollowLibrary.AllUsers(_users))
         {
@@ -370,7 +373,7 @@ public sealed class RecentSyncTask : IScheduledTask
             var displayed = _views.GetUserViews(new MediaBrowser.Model.Library.UserViewQuery { User = user }).Select(v => v.Id).ToList();
             var taste = profiles.Count > 1 ? await TasteAsync(user, tmdb).ConfigureAwait(false) : null;
             var affinity = taste is { Count: > 0 } ? profiles.ToDictionary(p => p.Key, p => RecentLibraries.Affinity(p.Value, taste)) : null;
-            if (RecentLibraries.Arrange(displayed, user.GetPreferenceValues<Guid>(PreferenceKind.OrderedViews), ours, lead, seasonal, last, affinity) is { } order)
+            if (RecentLibraries.Arrange(displayed, user.GetPreferenceValues<Guid>(PreferenceKind.OrderedViews), ours, lead, seasonal, last, affinity, liveFirst.Contains(user.Username)) is { } order)
             {
                 user.SetPreference(PreferenceKind.OrderedViews, order);
                 await _users.UpdateUserAsync(user).ConfigureAwait(false);

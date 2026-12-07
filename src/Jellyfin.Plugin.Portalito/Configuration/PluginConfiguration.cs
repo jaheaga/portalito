@@ -343,7 +343,8 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>
     /// Gets or sets a value indicating whether the plugin arranges every user's library order -- and so their home rows --
     /// on each sync: their "Para ti" first, then libraries in season (<see cref="SeasonalLibraries"/>), then the server's
-    /// own, then the plugin's in their set order, live TV last (<see cref="Recent.RecentLibraries.Arrange"/>). Off, it only
+    /// own, then the plugin's in their set order, live TV last -- first for <see cref="LiveFirstUsers"/>
+    /// (<see cref="Recent.RecentLibraries.Arrange"/>). Off, it only
     /// places libraries a user hasn't placed yet and leaves the rest as they ordered it. On by default.
     /// </summary>
     public bool ArrangeLibraries { get; set; } = true;
@@ -368,6 +369,12 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <see cref="ArrangeLibraries"/>; outside its days a library takes its usual place.
     /// </summary>
     public string SeasonalLibraries { get; set; } = "Navidad: 12-01 - 01-06";
+
+    /// <summary>
+    /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>) whose live TV libraries ("En vivo") come
+    /// first in their home, ahead of "Para ti", instead of last. Only with <see cref="ArrangeLibraries"/>. Empty by default.
+    /// </summary>
+    public string LiveFirstUsers { get; set; } = string.Empty;
 
     /// <summary>
     /// Gets or sets names to show instead of the portal's, for the libraries and the channel: entries separated by
