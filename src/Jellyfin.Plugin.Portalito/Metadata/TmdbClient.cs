@@ -272,7 +272,9 @@ public sealed class TmdbClient
             return Array.Empty<TmdbEntry>();
         }
 
-        var key = endpoint.Path + "?" + string.Join('&', endpoint.Query.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value)) + "#" + endpoint.Pages;
+        var excluded = TmdbLists.ExcludedLanguages(row);
+        var key = endpoint.Path + "?" + string.Join('&', endpoint.Query.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value)) + "#" + endpoint.Pages
+                  + (excluded.Count == 0 ? string.Empty : "!" + string.Join(',', excluded.Order(StringComparer.OrdinalIgnoreCase)));
         if (_lists.TryGet(key, out var cached))
         {
             return cached;
@@ -311,7 +313,7 @@ public sealed class TmdbClient
             }
         }
 
-        var entries = TmdbLists.ToEntries(spanish, english, endpoint.IsSeries, PosterBase);
+        var entries = TmdbLists.WithoutLanguages(TmdbLists.ToEntries(spanish, english, endpoint.IsSeries, PosterBase), excluded);
         if (entries.Count > 0 && complete)
         {
             _lists.Set(key, entries);

@@ -326,6 +326,16 @@ public class RecentTests
     public void A_list_far_shorter_than_the_library_looks_partial(int fresh, int existing, bool partial)
         => Assert.Equal(partial, RecentPlanner.LooksPartial(fresh, existing));
 
+    [Theory]
+    [InlineData("JP", true)]
+    [InlineData("JP,US", true)]         // a co-production with Japan
+    [InlineData("", true)]              // TMDB didn't say: unknown isn't western
+    [InlineData("US", false)]           // South Park
+    [InlineData("FR", false)]           // Miraculous
+    [InlineData("KR,US", false)]
+    public void Anime_nuevo_keeps_shows_from_japan(string countries, bool kept)
+        => Assert.Equal(kept, RecentPlanner.IsJapanese(countries.Split(',', StringSplitOptions.RemoveEmptyEntries)));
+
     // ---- files ----
 
     [Fact]

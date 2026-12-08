@@ -53,7 +53,7 @@ public class DiscoveryBrowserTests
         Assert.Equal("100", TmdbLists.Endpoint(rows[5])!.Value.Query["vote_count.gte"]);
         Assert.Equal("4|332|3|100", TmdbLists.Endpoint(rows[11])!.Value.Query["with_networks"]);
         Assert.Equal("GB", TmdbLists.Endpoint(rows[11])!.Value.Query["with_origin_country"]);
-        Assert.Equal("JP|KR", TmdbLists.Endpoint(rows[13])!.Value.Query["with_origin_country"]);
+        Assert.Equal("ja", TmdbLists.Endpoint(rows[13])!.Value.Query["with_original_language"]); // Anime del momento: Japanese only
         Assert.Equal("207826", TmdbLists.Endpoint(rows[16])!.Value.Query["with_keywords"]); // Shonen
         Assert.Equal("16,10764,10767", TmdbLists.Endpoint(rows[26])!.Value.Query["without_genres"]); // Series coreanas
         Assert.Equal(Configuration.PluginConfiguration.DefaultFeaturedRows, new Configuration.PluginConfiguration().FeaturedRows);
@@ -252,6 +252,23 @@ public class DiscoveryBrowserTests
         var entry = TmdbLists.ToEntries(new[] { result }, new Dictionary<string, JsonObject>(), isSeries: true, "https://img.test").Single();
 
         Assert.Equal(expected, entry.Rating);
+    }
+
+    [Fact]
+    public void A_row_with_nolang_drops_those_original_languages_keeping_unknown_ones()
+    {
+        var results = new[] { Movie(1, "Akira", "AKIRA", "1988-07-16"), Movie(2, "Shrek", "Shrek", "2001-05-18"), Movie(3, "Sin idioma", "X", "2020-01-01"), Movie(4, "Parasyte", "P", "2020-01-01") };
+        results[0]["original_language"] = "ja";
+        results[1]["original_language"] = "en";
+        results[3]["original_language"] = "KO";
+        var entries = TmdbLists.ToEntries(results, new Dictionary<string, JsonObject>(), isSeries: false, "https://img.test");
+        var row = DiscoveryBrowser.ParseRows("Animación | discover-movies | genre=16 nolang=ja,ko,zh").Single();
+
+        var kept = TmdbLists.WithoutLanguages(entries, TmdbLists.ExcludedLanguages(row));
+
+        Assert.Equal(new[] { "2", "3" }, kept.Select(e => e.Id));
+        Assert.Equal("ja", entries[0].OriginalLanguage);
+        Assert.Same(entries, TmdbLists.WithoutLanguages(entries, TmdbLists.ExcludedLanguages(DiscoveryBrowser.ParseRows("A | discover-movies | genre=16").Single())));
     }
 
     [Fact]

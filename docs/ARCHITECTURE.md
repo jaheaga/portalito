@@ -287,8 +287,17 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   Siguiendo sync uses: every season's episodes, TMDB art, refetched every 12 h, bookkept in a `FollowStore`
   (`<data>/portalito/novedades-*.json`, `categoria-*.json`); one sync run builds a show once even when several
   libraries hold it. A watched show that drops out is kept, still refreshed, dated as it was last written.
-- **Which libraries** (`RecentLibraries.Plan`): the built-in ones (`LibraryPresets`: three Novedades, eight movie
-  genres, four series rows, six platforms, each row carrying its own definition so it doesn't depend on `FeaturedRows`),
+- **Anime vs western animation:** "Películas de anime" and "Anime" ask TMDB for Japanese-language titles (`lang=ja`);
+  "Animación" and "Series animadas" leave Japanese, Korean and Chinese out (`nolang=ja,ko,zh`, filtered after fetching:
+  TMDB's discover can't exclude a language). "Anime nuevo" reads the portal's anime catalog, which also files western
+  cartoons, so its shows are kept only when TMDB lists Japan among their countries of origin
+  (`RecentPlanner.IsJapanese`, from the cached `TmdbClient.TasteAsync`); a show TMDB doesn't know stays.
+- **Matching a TMDB title to the portal** (`DiscoveryBrowser.PickMatch`): names are compared without the season marker
+  and without a trailing version label or bracketed year the portal appends ("- Español Latino", "(2013)"); a movie
+  may be up to 3 years off TMDB's date, the closest winning, since the portal often dates a film by its Latin American
+  release.
+- **Which libraries** (`RecentLibraries.Plan`): the built-in ones (`LibraryPresets`: three Novedades, nine movie
+  genres, six series rows, six platforms, each row carrying its own definition so it doesn't depend on `FeaturedRows`),
   then the custom rows of `CategoryLibraries`. Each is switched on unless its key is in `DisabledLibraries` (or the
   `LibrariesEnabled` master switch is off) and is kept only when it can be built: a Novedades one needs its catalog, a
   row one the TMDB key and a row of a single kind. All on by default (owner decision 2026-12-02).

@@ -610,6 +610,13 @@ public sealed class RecentSyncTask : IScheduledTask
 
             var rated = await RateAsync(seasons.Where(c => c.Released.Date > since).ToList(), c => new TitleQuery(c.Name, c.Alias, c.Released.Year, IsSeries: true, c.ImdbId), c => c.Released, tmdb, cancellationToken).ConfigureAwait(false);
 
+            // The portal's anime catalog also carries western cartoons (South Park, Miraculous...): "Anime nuevo" keeps
+            // Japanese shows only. A show someone is watching still stays until they finish (the sync's own rule).
+            if (libraryKey == LibraryPresets.NovedadesAnime)
+            {
+                rated = await JapaneseOnlyAsync(rated, tmdb, cancellationToken).ConfigureAwait(false);
+            }
+
             // Room for seasons of one show and for seasons the portal can't place: the library itself stops at ShowsPerLibrary.
             var best = RecentPlanner.TopRated(rated, today, minVotes, RecentPlanner.MinFill, RecentPlanner.ShowsPerLibrary * 3 / 2);
             var places = rotate ? Rotation.Jitter(best.Select(c => c.SeasonId).ToList(), libraryKey, today) : null;
@@ -640,6 +647,36 @@ public sealed class RecentSyncTask : IScheduledTask
         return new Titles(top.Select((m, rank) => m with { Added = RecentPlanner.RankAdded(today, moviePlaces?.GetValueOrDefault(m.ContentId, rank) ?? rank) }).ToList(), Array.Empty<(string, DateTime?)>());
     }
 
+    /// <summary>The rated shows whose TMDB countries of origin include Japan (<see cref="RecentPlanner.IsJapanese"/>); one TMDB didn't match stays.</summary>
+    private async Task<IReadOnlyList<Rated<T>>> JapaneseOnlyAsync<T>(IReadOnlyList<Rated<T>> rated, TmdbClient tmdb, CancellationToken cancellationToken)
+    {
+        using var slots = new SemaphoreSlim(TmdbConcurrency);
+        var keep = await Task.WhenAll(rated.Select(async r =>
+        {
+            if (r.TmdbId is not { } id)
+            {
+                return true;
+            }
+
+            await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return RecentPlanner.IsJapanese((await tmdb.TasteAsync(id, isSeries: true, cancellationToken).ConfigureAwait(false)).Countries);
+            }
+            finally
+            {
+                slots.Release();
+            }
+        })).ConfigureAwait(false);
+        var kept = rated.Where((_, i) => keep[i]).ToList();
+        if (kept.Count < rated.Count)
+        {
+            _logger.LogInformation("Novedades: Anime nuevo left out {Count} non-Japanese shows", rated.Count - kept.Count);
+        }
+
+        return kept;
+    }
+
     /// <summary>TMDB's rating and vote count for each candidate (none for one TMDB doesn't know or won't answer for).</summary>
     private async Task<IReadOnlyList<Rated<T>>> RateAsync<T>(IReadOnlyList<T> candidates, Func<T, TitleQuery> query, Func<T, DateTime> released, TmdbClient tmdb, CancellationToken cancellationToken)
     {
@@ -650,7 +687,7 @@ public sealed class RecentSyncTask : IScheduledTask
             try
             {
                 var info = await tmdb.LookupAsync(query(c), cancellationToken).ConfigureAwait(false);
-                return new Rated<T>(c, released(c), info?.Rating, info?.Votes);
+                return new Rated<T>(c, released(c), info?.Rating, info?.Votes, info?.Id);
             }
             catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {

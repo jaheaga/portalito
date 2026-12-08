@@ -221,7 +221,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     // "v33" -> "v34" (2026-11-23): TV IPTV live-channel names are cleaned for display (country/quality/operator
     // moved into a "· AR HD" suffix; confusable glyphs and leetspeak fixed), so saved listings must re-render.
     // "v36" -> "v37" (2026-12-06): the TitleNames setting renames channel titles without a TMDB key too.
-    public string DataVersion => $"v37:{DateTime.UtcNow:yyyyMMdd}:{_latinNames.Generation}";
+    public string DataVersion => $"v38:{DateTime.UtcNow:yyyyMMdd}:{_latinNames.Generation}";
 
     public string HomePageUrl => string.Empty;
 

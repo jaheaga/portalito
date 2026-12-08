@@ -53,6 +53,9 @@ public static class LibraryPresets
     // Shows that aren't series people binge: kids, news, reality and talk shows.
     private const string NotSeries = "nogenre=10762,10763,10764,10767";
 
+    // Western animation only: Japanese anime has its own rows, and Korean and Chinese animation belongs in neither.
+    private const string NotAnime = "nolang=ja,ko,zh";
+
     public static readonly IReadOnlyList<LibraryPreset> All = new LibraryPreset[]
     {
         new(NovedadesSeries, "Series nuevas", LibraryGroup.Novedades),
@@ -71,7 +74,8 @@ public static class LibraryPresets
         new("genre-horror", "Terror", LibraryGroup.Genres, "Terror | discover-movies | genre=27 minvotes=100"),
         new("genre-scifi", "Ciencia ficción", LibraryGroup.Genres, "Ciencia ficción | discover-movies | genre=878 minvotes=100"),
         new("genre-romance", "Romance", LibraryGroup.Genres, "Romance | discover-movies | genre=10749 minvotes=100"),
-        new("genre-animation", "Animación", LibraryGroup.Genres, "Animación | discover-movies | genre=16 minvotes=100"),
+        new("genre-animation", "Animación", LibraryGroup.Genres, "Animación | discover-movies | genre=16 " + NotAnime + " minvotes=100"),
+        new("genre-anime-movies", "Películas de anime", LibraryGroup.Genres, "Películas de anime | discover-movies | genre=16 lang=ja minvotes=100"),
         new("genre-documentary", "Documentales", LibraryGroup.Genres, "Documentales | discover-movies | genre=99 minvotes=50"),
         new("genre-family", "En familia", LibraryGroup.Genres, "En familia | discover-movies | genre=10751 minvotes=100", Folder: "Familiares"),
 
@@ -79,6 +83,9 @@ public static class LibraryPresets
         new("series-top", "Series mejor valoradas", LibraryGroup.Series, "Series mejor valoradas | top-tv"),
         new("series-korean", "Series coreanas", LibraryGroup.Series, "Series coreanas | discover-tv | country=KR nogenre=16,10764,10767 minvotes=20"),
         new("series-airing", "En emisión hoy", LibraryGroup.Series, "En emisión hoy | airing-today"),
+        new("series-anime", "Anime", LibraryGroup.Series, "Anime | discover-tv | genre=16 lang=ja minvotes=50"),
+        // Children's shows (10762) deliberately allowed: much of western animation is for kids.
+        new("series-animated", "Series animadas", LibraryGroup.Series, "Series animadas | discover-tv | genre=16 " + NotAnime + " nogenre=10763,10764,10767 minvotes=50"),
     };
 
     /// <summary>The keys listed in <c>DisabledLibraries</c> (comma, semicolon or whitespace separated; any case).</summary>

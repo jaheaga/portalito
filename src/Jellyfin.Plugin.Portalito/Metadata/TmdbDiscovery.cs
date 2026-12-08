@@ -6,7 +6,7 @@ namespace Jellyfin.Plugin.Portalito.Metadata;
 
 /// <summary>
 /// One configured "Destacado" row: a label, a TMDB list <see cref="Source"/> (see <see cref="TmdbLists.Sources"/>) and
-/// its optional parameters (<c>window</c>, <c>type</c>, <c>country</c>, <c>lang</c>, <c>genre</c>, <c>nogenre</c>, <c>person</c>, <c>maxruntime</c>,
+/// its optional parameters (<c>window</c>, <c>type</c>, <c>country</c>, <c>lang</c>, <c>nolang</c>, <c>genre</c>, <c>nogenre</c>, <c>person</c>, <c>maxruntime</c>,
 /// <c>keyword</c>, <c>nokeyword</c>, <c>network</c>, <c>provider</c>, <c>region</c>, <c>sort</c>, <c>year</c>,
 /// <c>minvotes</c>, <c>pages</c>).
 /// </summary>
@@ -17,7 +17,7 @@ public sealed record FeaturedRow(string Label, string Source, IReadOnlyDictionar
 /// against the portal, whose <c>name</c> is usually Spanish and <c>alias</c> usually English. <see cref="Rating"/> is
 /// TMDB's vote average (0-10), null when too few people voted for it to mean anything (<see cref="TmdbLists.MinRatingVotes"/>).
 /// </summary>
-public sealed record TmdbEntry(string Id, bool IsSeries, string? Title, string? EnglishTitle, string? OriginalTitle, int? Year, string? PosterUrl, double? Rating = null);
+public sealed record TmdbEntry(string Id, bool IsSeries, string? Title, string? EnglishTitle, string? OriginalTitle, int? Year, string? PosterUrl, double? Rating = null, string? OriginalLanguage = null);
 
 /// <summary>Maps a <see cref="FeaturedRow"/> to the TMDB v3 endpoint that lists it, and parses that listing.</summary>
 public static class TmdbLists
@@ -179,11 +179,25 @@ public static class TmdbLists
                 PortalJson.NonBlank(r[series ? "original_name" : "original_title"]),
                 PortalJson.Year(r[series ? "first_air_date" : "release_date"]),
                 PortalJson.NonBlank(r["poster_path"]) is { } poster ? posterBase + poster : null,
-                Rating(r)));
+                Rating(r),
+                PortalJson.NonBlank(r["original_language"])));
         }
 
         return entries;
     }
+
+    /// <summary>
+    /// The original languages a row leaves out (<c>nolang=ja,ko,zh</c>): TMDB's discover can require a language but not
+    /// exclude one, so these are dropped after fetching. Empty when the row has none.
+    /// </summary>
+    public static IReadOnlySet<string> ExcludedLanguages(FeaturedRow row)
+        => (row.Params.TryGetValue("nolang", out var value) ? value : string.Empty)
+            .Split(new[] { ',', '|' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The entries without those in <paramref name="excluded"/> languages (<see cref="ExcludedLanguages"/>); an entry of unknown language stays.</summary>
+    public static IReadOnlyList<TmdbEntry> WithoutLanguages(IReadOnlyList<TmdbEntry> entries, IReadOnlySet<string> excluded)
+        => excluded.Count == 0 ? entries : entries.Where(e => e.OriginalLanguage is not { } language || !excluded.Contains(language)).ToList();
 
     /// <summary>A result's vote average, or null when it has none or fewer than <see cref="MinRatingVotes"/> votes.</summary>
     public static double? Rating(JsonObject result)

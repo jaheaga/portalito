@@ -211,6 +211,11 @@ public class PluginConfiguration : BasePluginConfiguration
     // school 10873, slice-of-life 9914, sci-fi 281358, space 9882, supernatural 6152, mythology 2035, sports 6075,
     // mecha 10046 -- so they stay current as new titles are tagged. Only titles the portal has are listed.
     private const string GeneralTailRows =
+        "En emisión hoy | airing-today; Anime del momento | discover-tv | lang=ja genre=16 pages=3; Anime mejor valorado | discover-tv | country=JP genre=16 sort=vote_average.desc minvotes=500 pages=3; Películas de anime | discover-movies | lang=ja genre=16; Shonen | discover-tv | country=JP genre=16 keyword=207826 pages=3; Seinen | discover-tv | country=JP genre=16 keyword=195668 pages=3; Shojo y Josei | discover-tv | country=JP genre=16 keyword=206437,229074 pages=2; Isekai | discover-tv | country=JP genre=16 keyword=237451 pages=2; Vida escolar | discover-tv | country=JP genre=16 keyword=10873 pages=3; Recuentos de la vida | discover-tv | country=JP genre=16 keyword=9914 pages=3; Ciencia ficción y espacio | discover-tv | country=JP genre=16 keyword=281358,9882 pages=2; Sobrenatural y mitología | discover-tv | country=JP genre=16 keyword=6152,2035 pages=3; Deportes | discover-tv | country=JP genre=16 keyword=6075 pages=2; Mecha | discover-tv | country=JP genre=16 keyword=10046 pages=2; Series coreanas | discover-tv | country=KR nogenre=16,10764,10767 minvotes=20 pages=3; Películas mejor valoradas | top-movies; Series mejor valoradas | top-tv";
+
+    // The tail before the two broad anime rows asked for Japanese-language titles (lang=ja) rather than Japan or Korea;
+    // kept only to recognize older saved defaults.
+    private const string PreLangGeneralTailRows =
         "En emisión hoy | airing-today; Anime del momento | discover-tv | country=JP,KR genre=16 pages=3; Anime mejor valorado | discover-tv | country=JP genre=16 sort=vote_average.desc minvotes=500 pages=3; Películas de anime | discover-movies | country=JP,KR genre=16; Shonen | discover-tv | country=JP genre=16 keyword=207826 pages=3; Seinen | discover-tv | country=JP genre=16 keyword=195668 pages=3; Shojo y Josei | discover-tv | country=JP genre=16 keyword=206437,229074 pages=2; Isekai | discover-tv | country=JP genre=16 keyword=237451 pages=2; Vida escolar | discover-tv | country=JP genre=16 keyword=10873 pages=3; Recuentos de la vida | discover-tv | country=JP genre=16 keyword=9914 pages=3; Ciencia ficción y espacio | discover-tv | country=JP genre=16 keyword=281358,9882 pages=2; Sobrenatural y mitología | discover-tv | country=JP genre=16 keyword=6152,2035 pages=3; Deportes | discover-tv | country=JP genre=16 keyword=6075 pages=2; Mecha | discover-tv | country=JP genre=16 keyword=10046 pages=2; Series coreanas | discover-tv | country=KR nogenre=16,10764,10767 minvotes=20 pages=3; Películas mejor valoradas | top-movies; Series mejor valoradas | top-tv";
 
     // The tail before the anime sub-genre rows (a single "Anime del momento"); kept only to recognize older saved defaults.
@@ -248,8 +253,11 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>The default rows before the anime sub-genre rows (0.1.2.10: platforms incl. BBC, a single anime row); upgraded to the current default.</summary>
     internal const string PreAnimeDefaultFeaturedRows = GeneralHeadRows + PlatformRows + PreAnimeGeneralTailRows;
 
+    /// <summary>The default rows before "Anime del momento" and "Películas de anime" asked for Japanese titles (1.2.11.0 and earlier: Japan or Korea); upgraded to the current default.</summary>
+    internal const string PreLangDefaultFeaturedRows = GeneralHeadRows + PlatformRows + PreLangGeneralTailRows;
+
     /// <summary>Older defaults a saved config may still hold verbatim; each is upgraded one-time to the current default.</summary>
-    internal static readonly string[] SupersededDefaultFeaturedRows = { PreviousDefaultFeaturedRows, PreBbcDefaultFeaturedRows, PreAnimeDefaultFeaturedRows };
+    internal static readonly string[] SupersededDefaultFeaturedRows = { PreviousDefaultFeaturedRows, PreBbcDefaultFeaturedRows, PreAnimeDefaultFeaturedRows, PreLangDefaultFeaturedRows };
 
     /// <summary>
     /// Gets or sets the "Destacado" rows, built from TMDB lists (needs <see cref="TmdbApiKey"/>): rows separated by
