@@ -41,6 +41,22 @@ public class LibraryPresetsTests
     }
 
     [Fact]
+    public void Anime_rows_are_japanese_only_and_western_animation_leaves_out_asian_languages()
+    {
+        string Row(string key) => LibraryPresets.All.Single(p => p.Key == key).Row!;
+
+        Assert.Contains("lang=ja", Row("genre-anime-movies"));
+        Assert.Contains("lang=ja", Row("series-anime"));
+        foreach (var key in new[] { "genre-animation", "series-animated" })
+        {
+            var row = Assert.Single(DiscoveryBrowser.ParseRows(Row(key)));
+            Assert.Equal(new[] { "ja", "ko", "zh" }, TmdbLists.ExcludedLanguages(row).Order());
+        }
+
+        Assert.DoesNotContain("10762", Row("series-animated")); // children's shows stay
+    }
+
+    [Fact]
     public void Presets_follow_the_agreed_home_order()
     {
         Assert.Equal(
@@ -138,7 +154,7 @@ public class LibraryPresetsTests
 
         var plan = RecentLibraries.Plan(config, Data);
         Assert.Equal(
-            new[] { "En emisión hoy", "Western", "En vivo · Colombia", "En vivo · Deportes" },
+            new[] { "Series animadas", "Western", "En vivo · Colombia", "En vivo · Deportes" },
             plan.TakeLast(4).Select(p => p.Name));
 
         var deportes = plan.Single(p => p.Key == "live-deportes");
@@ -204,7 +220,7 @@ public class LibraryPresetsTests
             .Where(p => p.Spec is not null)
             .Select(p => new ExistingLibrary(p.Name, p.Root!, p.Spec!.MarkerFile))
             .ToList();
-        Assert.Equal(25, existing.Count);
+        Assert.Equal(28, existing.Count);
 
         // The TMDB key cleared for a while, the catalogs blanked by mistake, the Destacado row renamed: nothing goes.
         var broken = Config(tmdb: false, catalogs: false, custom: "Populares = Mis populares");

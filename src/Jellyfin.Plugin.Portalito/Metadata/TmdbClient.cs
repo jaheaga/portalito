@@ -272,7 +272,9 @@ public sealed class TmdbClient
             return Array.Empty<TmdbEntry>();
         }
 
-        var key = endpoint.Path + "?" + string.Join('&', endpoint.Query.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value)) + "#" + endpoint.Pages;
+        var excluded = TmdbLists.ExcludedLanguages(row);
+        var key = endpoint.Path + "?" + string.Join('&', endpoint.Query.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value)) + "#" + endpoint.Pages
+                  + (excluded.Count == 0 ? string.Empty : "!" + string.Join(',', excluded.Order(StringComparer.OrdinalIgnoreCase)));
         if (_lists.TryGet(key, out var cached))
         {
             return cached;
@@ -311,7 +313,7 @@ public sealed class TmdbClient
             }
         }
 
-        var entries = TmdbLists.ToEntries(spanish, english, endpoint.IsSeries, PosterBase);
+        var entries = TmdbLists.WithoutLanguages(TmdbLists.ToEntries(spanish, english, endpoint.IsSeries, PosterBase), excluded);
         if (entries.Count > 0 && complete)
         {
             _lists.Set(key, entries);
@@ -431,6 +433,31 @@ public sealed class TmdbClient
     /// </summary>
     public async Task<(IReadOnlyList<string> Genres, IReadOnlyList<string> Countries)> TasteAsync(int id, bool isSeries, CancellationToken cancellationToken)
     {
+        var parts = await DetailAsync(id, isSeries, cancellationToken).ConfigureAwait(false);
+        return parts is null ? (Array.Empty<string>(), Array.Empty<string>()) : (Split(parts[0]), Split(parts[1]));
+    }
+
+    /// <summary>
+    /// A title's English (en-US) and original names, from the same cached answer as <see cref="TasteAsync"/>: what an
+    /// anime is searched by on AniList. Nulls on a TMDB failure.
+    /// </summary>
+    public async Task<(string? English, string? Original)> NamesAsync(int id, bool isSeries, CancellationToken cancellationToken)
+    {
+        var parts = await DetailAsync(id, isSeries, cancellationToken).ConfigureAwait(false);
+        return parts is null ? (null, null) : (NullIfEmpty(parts[2]), NullIfEmpty(parts[3]));
+
+        static string? NullIfEmpty(string text) => text.Length == 0 ? null : text;
+    }
+
+    private static string[] Split(string list) => list.Split('|', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
+    /// A title's en-US detail, kept as four fields: genres and countries ('|'-joined), English name, original name.
+    /// Null on a TMDB failure (not cached).
+    /// </summary>
+    private async Task<string[]?> DetailAsync(int id, bool isSeries, CancellationToken cancellationToken)
+    {
+        const char Field = '\u001f';
         var path = (isSeries ? "tv/" : "movie/") + id.ToString(CultureInfo.InvariantCulture);
         if (!_taste.TryGet(path, out var cached))
         {
@@ -446,19 +473,19 @@ public sealed class TmdbClient
                 var countries = (node?["origin_country"] as JsonArray ?? new JsonArray())
                     .Select(c => c?.GetValueKind() == System.Text.Json.JsonValueKind.String ? c.GetValue<string>() : null)
                     .OfType<string>();
-                cached = string.Join('|', genres) + ";" + string.Join('|', countries);
+                var english = PortalJson.NonBlank(node?[isSeries ? "name" : "title"]) ?? string.Empty;
+                var original = PortalJson.NonBlank(node?[isSeries ? "original_name" : "original_title"]) ?? string.Empty;
+                cached = string.Join(Field, string.Join('|', genres), string.Join('|', countries), english.Replace(Field, ' '), original.Replace(Field, ' '));
                 _taste.Set(path, cached);
             }
             catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
-                return (Array.Empty<string>(), Array.Empty<string>());
+                return null;
             }
         }
 
-        var parts = cached.Split(';');
-        return (Split(parts[0]), parts.Length > 1 ? Split(parts[1]) : Array.Empty<string>());
-
-        static string[] Split(string list) => list.Split('|', StringSplitOptions.RemoveEmptyEntries);
+        var parts = cached.Split(Field);
+        return parts.Length == 4 ? parts : null;
     }
 
     /// <summary>TMDB's TV genres join two ("Sci-Fi &amp; Fantasy"); the portal's tags, which the libraries carry, name one.</summary>

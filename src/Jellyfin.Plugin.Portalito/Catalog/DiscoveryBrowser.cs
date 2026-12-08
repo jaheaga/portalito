@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Jellyfin.Plugin.Portalito.Metadata;
 using Jellyfin.Plugin.Portalito.Portal;
 
@@ -21,6 +22,18 @@ public sealed class DiscoveryBrowser
     public const int SearchConcurrency = 4;
 
     private static readonly HashSet<string> SeriesTypes = new(StringComparer.OrdinalIgnoreCase) { "teleplay", "series", "variety" };
+
+    /// <summary>How many years a movie's portal date may be from TMDB's: the portal often dates a film by its Latin American release, two or three years after the original.</summary>
+    public const int MovieYearTolerance = 3;
+
+    // A version label the portal appends to a name ("Attack on Titan - Español Latino", "…-Spanish audio", "(Castellano)"):
+    // only after a separator or in brackets, so a title that merely ends in such a word keeps it.
+    private static readonly Regex VersionLabel = new(
+        @"\s*(?:[-\u2013]|[(\[])\s*(?:español\s+latino|spanish\s+audio|audio\s+latino|doblaje\s+latino|dual\s+audio|latino|castellano|subtitulad[oa]|sub\s+español)\s*[)\]]?\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
+    // A year in brackets at the end of a name ("Solo Leveling (2024)").
+    private static readonly Regex TrailingYear = new(@"\s*[(\[]\s*(?:19|20)\d{2}\s*[)\]]\s*$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     // A title the portal doesn't have is remembered too, so it isn't searched again on every opening.
     private static readonly JsonObject NoMatch = new();
@@ -199,14 +212,15 @@ public sealed class DiscoveryBrowser
 
     /// <summary>
     /// The portal asset that is the same title as <paramref name="entry"/>, or null. A candidate matches when it is the
-    /// same kind (movie/series) and its name or alias -- season marker removed, normalized -- equals the entry's
-    /// localized, English or original title. Movies must also be within a year; for a series the season closest to the
-    /// show's first air date wins (a season's releaseTime is its own).
+    /// same kind (movie/series) and its name or alias -- compared by <see cref="MatchKey"/> -- equals the entry's
+    /// localized, English or original title. Movies must also be within <see cref="MovieYearTolerance"/> years, the
+    /// closest winning; for a series the season closest to the show's first air date wins (a season's releaseTime is
+    /// its own).
     /// </summary>
     public static JsonObject? PickMatch(IEnumerable<JsonObject> candidates, TmdbEntry entry)
     {
         var wanted = new[] { entry.Title, entry.EnglishTitle, entry.OriginalTitle }
-            .Select(TmdbMatching.Normalize).Where(t => t.Length > 0).ToHashSet(StringComparer.Ordinal);
+            .Select(MatchKey).Where(t => t.Length > 0).ToHashSet(StringComparer.Ordinal);
         if (wanted.Count == 0)
         {
             return null;
@@ -215,17 +229,17 @@ public sealed class DiscoveryBrowser
         // The portal can hold one title twice, filed under another language's name with the English one as its alias
         // ("Vingadores: Ultimato", alias "Avengers: Endgame", next to "Avengers: Endgame"): the one whose own name is the
         // Latin American title comes first, then one named by another of the titles, then one matched by its alias only.
-        var spanish = TmdbMatching.Normalize(entry.Title);
+        var spanish = MatchKey(entry.Title);
         int Preference(JsonObject c)
         {
-            var name = TmdbMatching.Normalize(SeasonGrouping.WithoutSeason(PortalJson.Str(c["name"])));
+            var name = MatchKey(PortalJson.Str(c["name"]));
             return name.Length > 0 && name == spanish ? 0 : wanted.Contains(name) ? 1 : 2;
         }
 
         var matching = candidates
             .Where(c => SeriesTypes.Contains(PortalJson.Str(c["programType"]) ?? string.Empty) == entry.IsSeries)
             .Where(c => new[] { PortalJson.Str(c["name"]), PortalJson.Str(c["alias"]) }
-                .Any(t => wanted.Contains(TmdbMatching.Normalize(SeasonGrouping.WithoutSeason(t)))))
+                .Any(t => wanted.Contains(MatchKey(t))))
             .OrderBy(Preference)
             .Select(c => (Item: c, Year: PortalJson.Year(c["releaseTime"])))
             .ToList();
@@ -234,14 +248,39 @@ public sealed class DiscoveryBrowser
         {
             // Without a TMDB year (an upcoming film, say) only an unambiguous title counts: the first of several
             // same-named films of any year was often an older one (as TmdbMatching.Pick refuses too).
+            // The closest year wins (a same-named remake is further off); among equally close ones, the preference above.
             return entry.Year is { } year
-                ? matching.FirstOrDefault(m => m.Year is { } y && Math.Abs(y - year) <= 1).Item
+                ? matching.Where(m => m.Year is { } y && Math.Abs(y - year) <= MovieYearTolerance).OrderBy(m => Math.Abs(m.Year!.Value - year)).FirstOrDefault().Item
                 : matching.DistinctBy(m => PortalJson.Str(m.Item["contentId"])).Count() == 1 ? matching[0].Item : null;
         }
 
         return entry.Year is { } showYear
             ? matching.OrderBy(m => m.Year is { } y ? Math.Abs(y - showYear) : int.MaxValue).FirstOrDefault().Item
             : matching.FirstOrDefault().Item;
+    }
+
+    /// <summary>
+    /// The key a title is compared by: its season marker and any trailing version label or bracketed year removed
+    /// (<see cref="WithoutVersionLabels"/>), then normalized.
+    /// </summary>
+    public static string MatchKey(string? name) => TmdbMatching.Normalize(WithoutVersionLabels(SeasonGrouping.WithoutSeason(name)));
+
+    /// <summary>A name without the version labels and bracketed year the portal appends ("Attack on Titan - Español Latino (2013)" -> "Attack on Titan").</summary>
+    public static string WithoutVersionLabels(string? name)
+    {
+        var text = (name ?? string.Empty).Trim();
+        for (var i = 0; i < 3; i++)
+        {
+            var stripped = TrailingYear.Replace(VersionLabel.Replace(text, string.Empty), string.Empty).Trim();
+            if (stripped == text)
+            {
+                break;
+            }
+
+            text = stripped;
+        }
+
+        return text;
     }
 
     /// <summary>The flattened items of a <c>v3/searchByName</c> answer (<c>searchItemList[].itemList[]</c>).</summary>

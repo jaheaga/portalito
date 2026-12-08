@@ -247,6 +247,18 @@ public class PortalitoRuntimeTests
     }
 
     [Fact]
+    public void A_saved_default_from_before_the_japanese_language_anime_rows_is_upgraded()
+    {
+        var config = new PluginConfiguration { FeaturedRows = PluginConfiguration.PreLangDefaultFeaturedRows + " ", FeaturedRowsSeeded = true };
+
+        Assert.True(config.ApplyMigrations());
+        Assert.Equal(PluginConfiguration.DefaultFeaturedRows, config.FeaturedRows);
+        Assert.DoesNotContain("country=JP,KR", config.FeaturedRows, StringComparison.Ordinal);
+        Assert.Contains("Anime del momento | discover-tv | lang=ja genre=16", config.FeaturedRows, StringComparison.Ordinal);
+        Assert.False(config.ApplyMigrations());
+    }
+
+    [Fact]
     public void The_cache_stamp_changes_with_the_configuration_so_jellyfin_relists()
     {
         // Jellyfin caches a channel folder's listing for 3 hours; the stamp is part of that cache's file name.

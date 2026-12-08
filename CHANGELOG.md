@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.2.12.0 — 2026-12-08
+
+### Added
+
+- **Anime rows of their own.** New built-in libraries "Películas de anime" and "Anime" (Japanese-language titles) and
+  "Series animadas" (western animated series, children's shows included). "Animación" is now western only.
+- **"Para ti" recommends anime like an anime fan would.** For anime someone watched, recommendations come from
+  AniList's fan-voted lists (public API, no key) instead of TMDB's; each is looked up on TMDB so it is matched,
+  excluded when seen and faded like any other. TMDB's are used when AniList has too few or can't be reached.
+- **`nolang=` row parameter** leaves out original languages (`nolang=ja,ko,zh`); TMDB's discover can't exclude one, so
+  it is filtered after fetching.
+
+### Changed
+
+- **"Anime nuevo" holds Japanese shows only.** The portal's anime catalog also files western cartoons (South Park,
+  Miraculous, Phineas y Ferb…); a show is kept when TMDB lists Japan among its countries of origin, or TMDB doesn't
+  know it. One someone is in the middle of stays until they finish.
+- **The default Destacado rows "Anime del momento" and "Películas de anime" ask for Japanese titles** (`lang=ja`)
+  instead of anything from Japan or Korea; a configuration still on the previous default is upgraded.
+
+### Fixed
+
+- **Well-known titles the portal has were missing from TMDB-built rows.** Portal names carrying a version label or a
+  year ("Attack on Titan - Español Latino (2013)", "Solo Leveling (2024)") now match, and a film the portal dates by
+  its Latin American release (Spirited Away as 2003) matches up to 3 years off, the closest year winning. On the top
+  100 Japanese animated films: 57 → 64 found (Spirited Away, Princess Mononoke, My Neighbor Totoro, Nausicaä…).
+
 ## 1.2.11.0 — 2026-12-08
 
 ### Changed

@@ -26,8 +26,8 @@ browses the portal's own catalog.
 | Prime Video | same, `network=prime` |
 | Paramount+ | same, `network=paramount` |
 | En emisión hoy | `airing-today` |
-| Anime del momento | `discover-tv \| country=JP,KR genre=16 pages=3` |
-| Películas de anime | `discover-movies \| country=JP,KR genre=16` |
+| Anime del momento | `discover-tv \| lang=ja genre=16 pages=3` |
+| Películas de anime | `discover-movies \| lang=ja genre=16` |
 | Series coreanas | `discover-tv \| country=KR nogenre=16,10764,10767 minvotes=20 pages=3` |
 | Películas mejor valoradas | `top-movies` |
 | Series mejor valoradas | `top-tv` |
@@ -80,6 +80,7 @@ Rows with no label or an unknown source are skipped.
 | `window` | trending | `day` or `week` (default) | `window=day` |
 | `country` | discover | `with_origin_country` (ISO 3166-1) | `country=KR`, `country=JP,KR` |
 | `lang` | discover | `with_original_language` (ISO 639-1) | `lang=ko` |
+| `nolang` | discover | leaves out these original languages (ISO 639-1, comma-separated); filtered after fetching, since TMDB can't exclude one | `nolang=ja,ko,zh` |
 | `genre` | discover | `with_genres` (TMDB genre id) | `genre=16` |
 | `nogenre` | discover | `without_genres` | `nogenre=16,10764,10767` |
 | `keyword` / `nokeyword` | discover | `with_keywords` / `without_keywords` (TMDB keyword ids, comma = or) | `keyword=9716` (stand-up comedy) |
@@ -112,14 +113,15 @@ Tendencias | trending | window=week;
 Estrenos en cine | now-playing;
 Películas populares | popular-movies;
 Series populares | popular-tv;
-Anime del momento | discover-tv | country=JP,KR genre=16 pages=3;
-Películas de anime | discover-movies | country=JP,KR genre=16;
+Anime del momento | discover-tv | lang=ja genre=16 pages=3;
+Películas de anime | discover-movies | lang=ja genre=16;
 Series coreanas | discover-tv | country=KR nogenre=16,10764,10767 minvotes=20 pages=3;
 Películas mejor valoradas | top-movies;
 Series mejor valoradas | top-tv
 ```
 
-- **Anime (Japanese/Korean only):** `discover-tv` with `country=JP,KR genre=16` (animation from Japan or Korea).
+- **Anime (Japanese only):** `discover-tv` with `lang=ja genre=16` (animation originally in Japanese). For western
+  animation, `genre=16 nolang=ja,ko,zh`.
 - **Stand-up:** `Stand-up | discover-movies | keyword=9716 minvotes=10 pages=12`. Latin American specials carry no
   keyword on TMDB, so they're found by their comedians, among short comedies:
   `Stand-up latino | discover-movies | person=2021651,1678526,1740803 genre=35 nogenre=18,10749,28,12,16,10751,80,27,14,878,53,9648,10752,37,36 maxruntime=85 pages=4`

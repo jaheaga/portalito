@@ -89,7 +89,7 @@ Then, under the **Advanced** sections, the protocol details your portal uses:
   `Label | source | key=value ...`, for example:
 
   ```
-  Tendencias | trending | window=week; Anime del momento | discover-tv | country=JP,KR genre=16;
+  Tendencias | trending | window=week; Anime del momento | discover-tv | lang=ja genre=16;
   Series coreanas | discover-tv | country=KR nogenre=16,10764,10767 minvotes=20
   ```
 

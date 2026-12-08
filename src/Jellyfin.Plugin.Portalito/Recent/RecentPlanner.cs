@@ -11,7 +11,7 @@ namespace Jellyfin.Plugin.Portalito.Recent;
 public sealed record SeasonCandidate(string SeasonId, DateTime Released, string Name, string? Alias, string? ImdbId);
 
 /// <summary>A candidate title with its release day and TMDB's rating of it (null when TMDB doesn't know it).</summary>
-public sealed record Rated<T>(T Item, DateTime Released, double? Rating, int? Votes);
+public sealed record Rated<T>(T Item, DateTime Released, double? Rating, int? Votes, int? TmdbId = null);
 
 /// <summary>
 /// A row kept as its own library, under <see cref="Name"/>: a Destacado row found by <see cref="RowLabel"/>, or the
@@ -671,6 +671,17 @@ public static class RecentPlanner
     /// </summary>
     public static DateTime? LatestAired(Following.MirrorShow show, DateTime today)
         => show.Episodes.Select(e => e.Aired).Where(a => a is { } d && d.Date <= today.Date).Max()?.Date;
+
+    /// <summary>
+    /// Whether a show belongs in "Anime nuevo" by its TMDB countries of origin: Japan among them. A show TMDB lists no
+    /// country for (no match, or the lookup failed) stays: unknown isn't western.
+    /// </summary>
+    public static bool IsJapanese(IReadOnlyCollection<string> countries)
+        => countries.Count == 0 || countries.Contains("JP", StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether TMDB's genres and countries of origin make a title Japanese animation (anime).</summary>
+    public static bool IsAnime(IReadOnlyCollection<string> genres, IReadOnlyCollection<string> countries)
+        => genres.Contains("Animation", StringComparer.OrdinalIgnoreCase) && countries.Contains("JP", StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Whether a fresh list of titles looks cut short next to what the library holds -- under half of it, for a library
