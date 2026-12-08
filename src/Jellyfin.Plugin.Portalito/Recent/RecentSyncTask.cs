@@ -925,16 +925,16 @@ public sealed class RecentSyncTask : IScheduledTask
             var exclude = kept.Select(ForYou.Key).ToHashSet(StringComparer.Ordinal);
             var legacy = ForYou.PickSeeds(kept, now, ForYouModel.Legacy);
             var current = ForYou.PickSeeds(kept, now, ForYouModel.Current);
+
             // The previous scoring used TMDB's recommendations only; the current one asks AniList for anime seeds.
-            var asked = legacy.Concat(current).DistinctBy(ForYou.Key).ToList();
             var (legacyLists, legacyFailed, _) = await RecommendationsAsync(tmdb, legacy, useAniList: false, cancellationToken).ConfigureAwait(false);
             var (currentLists, currentFailed, _) = await RecommendationsAsync(tmdb, current, useAniList: true, cancellationToken).ConfigureAwait(false);
-            var failed = Math.Max(legacyFailed, currentFailed);
+            var failed = legacyFailed + currentFailed;
 
             // A run would keep the old row then (ForYouAsync): scoring this one would only lower the totals.
-            if (failed * 2 > asked.Count)
+            if (legacyFailed * 2 > legacy.Count || currentFailed * 2 > current.Count)
             {
-                results.Add(new ForYouCheckUser(who.Name, seeds.Count, Array.Empty<string>(), 0, 0, Array.Empty<string>(), Array.Empty<string>(), $"TMDB didn't answer for {failed} of {asked.Count} titles; not scored"));
+                results.Add(new ForYouCheckUser(who.Name, seeds.Count, Array.Empty<string>(), 0, 0, Array.Empty<string>(), Array.Empty<string>(), $"TMDB didn't answer for {failed} of {legacy.Count + current.Count} lookups; not scored"));
                 continue;
             }
 
@@ -1034,8 +1034,9 @@ public sealed class RecentSyncTask : IScheduledTask
             return null;
         }
 
-        var (english, original) = await tmdb.NamesAsync(id, seed.IsSeries, cancellationToken).ConfigureAwait(false);
-        if (await AniList.RecommendationsAsync(new[] { english, original, seed.OriginalTitle, seed.Title }, seed.Year, seed.IsSeries, cancellationToken).ConfigureAwait(false) is not { Count: > 0 } recommended)
+        // TMDB's first year, not Jellyfin's: a mirrored series can carry a later season's year.
+        var (english, original, year) = await tmdb.NamesAsync(id, seed.IsSeries, cancellationToken).ConfigureAwait(false);
+        if (await AniList.RecommendationsAsync(new[] { english, original, seed.OriginalTitle, seed.Title }, year ?? seed.Year, seed.IsSeries, cancellationToken).ConfigureAwait(false) is not { Count: > 0 } recommended)
         {
             return null;
         }
@@ -1064,7 +1065,7 @@ public sealed class RecentSyncTask : IScheduledTask
                 tmdbId.ToString(CultureInfo.InvariantCulture),
                 !title.IsMovie,
                 info.Title ?? name,
-                name,
+                title.English,
                 info.OriginalTitle ?? title.Native,
                 info.Year ?? title.Year,
                 info.PosterUrl,

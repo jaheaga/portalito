@@ -228,6 +228,31 @@ public class DiscoveryBrowserTests
         Assert.NotNull(DiscoveryBrowser.PickMatch(new[] { Asset("SL", "Solo Leveling (2024)", "", "teleplay", "2024-01-07") }, solo));
     }
 
+    [Fact]
+    public void The_latin_american_copy_of_a_movie_beats_a_closer_dated_copy_under_another_languages_name()
+    {
+        var entry = new TmdbEntry("299534", false, "Avengers: Endgame", "Avengers: Endgame", "Avengers: Endgame", 2019, null);
+        var candidates = new[]
+        {
+            Asset("PT", "Vingadores: Ultimato", "Avengers: Endgame", "movie", "2019-04-25"),
+            Asset("ES", "Avengers: Endgame", "Avengers: Endgame", "movie", "2020-01-01"),
+        };
+
+        Assert.Equal("ES", PortalJson.Str(DiscoveryBrowser.PickMatch(candidates, entry)!["contentId"]));
+    }
+
+    [Fact]
+    public void A_year_in_the_portal_name_must_agree_so_a_remake_is_not_taken_for_the_original()
+    {
+        var anime = new TmdbEntry("37854", true, "One Piece", "One Piece", "ワンピース", 1999, null);
+        Assert.Null(DiscoveryBrowser.PickMatch(new[] { Asset("LA", "One Piece (2023)", "", "teleplay", "2023-08-31") }, anime));
+
+        var liveAction = new TmdbEntry("111110", true, "One Piece", "One Piece", "One Piece", 2023, null);
+        Assert.NotNull(DiscoveryBrowser.PickMatch(new[] { Asset("LA", "One Piece (2023)", "", "teleplay", "2023-08-31") }, liveAction));
+        Assert.Equal(2013, DiscoveryBrowser.NamedYear("Attack on Titan - Español Latino (2013)"));
+        Assert.Null(DiscoveryBrowser.NamedYear("1917"));
+    }
+
     [Theory]
     [InlineData("Attack on Titan - Español Latino (2013)", "Attack on Titan")]
     [InlineData("Los Simpson - Español Latino", "Los Simpson")]

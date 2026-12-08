@@ -295,7 +295,8 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   whose row leaves languages out reads 20 TMDB pages instead of 8–10 (`RecentSyncTask.FilteredPages`), since the
   filter drops most of a list of animated series.
 - **Matching a TMDB title to the portal** (`DiscoveryBrowser.PickMatch`): names are compared without the season marker
-  and without a trailing version label or bracketed year the portal appends ("- Español Latino", "(2013)"); a movie
+  and without a trailing version label or bracketed year the portal appends ("- Español Latino", "(2013)") -- such a
+  year must agree with TMDB's, so a remake isn't taken for the original; a movie
   may be up to 3 years off TMDB's date, the closest winning, since the portal often dates a film by its Latin American
   release.
 - **Which libraries** (`RecentLibraries.Plan`): the built-in ones (`LibraryPresets`: three Novedades, nine movie
@@ -363,9 +364,9 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   - **Anime seeds** (`RecentSyncTask.AnimeRecommendationsAsync`, `AniListClient`): a seed TMDB lists as Animation from
     Japan (`RecentPlanner.IsAnime`) takes AniList's fan-voted recommendations instead of TMDB's, which are weak for
     anime. AniList (public GraphQL, no key) is searched by the seed's TMDB English and original names and accepted on an
-    exact name of the same kind within 2 years; its Japanese, non-adult, upvoted recommendations (12, best-rated first)
+    exact name of the same kind within 2 years of TMDB's first year; its Japanese, non-adult, upvoted recommendations (12, best-rated first)
     are each looked up on TMDB so they match, exclude and fade like any other entry. Fewer than 4, or AniList down, and
-    TMDB's are used. Calls are spaced 2.1 s apart (AniList allows 30 a minute; a 429 waits a minute and retries once), at most two searches per title; answers are cached a week.
+    TMDB's are used. Calls are spaced 2.1 s apart (AniList allows 30 a minute; a 429 waits a minute and retries once; a call that still fails pauses AniList for 10 minutes), at most two searches per title; answers are cached a week.
   - **Seed weight** (`ForYou.Weight`): recency (90-day half-life, `ForYou.HalfLife`) × 1.5 for a favorite ×
     engagement (`ForYou.Engagement`): a series 0.5 + 0.7 × min(1, distinct episodes played / 6) (episodes counted once
     across the show's copies, by season and number); otherwise 1.2 finished, 1.0 not. A dropped title weighs −0.5:
