@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.12.1",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.12.1/Portalito_1.2.12.1.zip",
+        "checksum": "1ef2053a1c177c8baeb49b147d0f09ca",
+        "changelog": "### Fixed \"Series animadas\" held half the titles it could. Popular animated series on TMDB are mostly anime, and nolang= drops those after fetching, so the 8 pages a series library read left only ~80 western candidates (73 titles). A library whose row leaves languages out now reads 20 pages (~200\u2026",
+        "timestamp": "2026-12-08T22:19:37Z"
+      },
+      {
         "version": "1.2.12.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.12.0/Portalito_1.2.12.0.zip",
