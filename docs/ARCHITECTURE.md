@@ -348,7 +348,7 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
     `RecentLibraries.Order` pins it to the front of its owner's `OrderedViews` on every run.
   - **Seeds:** the user's played, in-progress and favorite movies and episodes (as their series), in the libraries and
     the channel, plus imported history. TMDB ids come from the provider ids, otherwise from a cached lookup.
-  - **Scoring:** each seed's TMDB recommendations, weighted by recency (30-day half-life) and favorite/finished, scored
+  - **Scoring:** each seed's TMDB recommendations, weighted by recency (90-day half-life, `ForYou.HalfLife`) and favorite/finished, scored
     weight / (1 + place), merged.
   - **Filtering:** seen titles are excluded. The movie/series mix follows the seeds' (25% floor each), interleaved.
   - **Matching:** titles are matched to the portal in batches (`DiscoveryBrowser.ResolveAllAsync` stops once 24 match)
