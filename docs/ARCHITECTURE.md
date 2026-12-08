@@ -273,7 +273,8 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   60 days stay after dropping out, so their progress doesn't vanish. An empty listing changes nothing (a portal glitch).
 - **Ranked by "date added"**: Jellyfin's "Recently added" row orders by the item's `DateCreated`, which it reads from the
   NFO's `dateadded`. A ranked title's `dateadded` is today at noon minus a minute per place (`RankAdded`), so the row
-  lists them best first. For a show it's its newest episode that carries it, since a TV library's row orders each
+  lists them best first (give or take the daily jitter, see "Novedades jitter" below). For a show it's its newest
+  episode that carries it, since a TV library's row orders each
   series by its newest episode; the other episodes keep their air day.
 - **Files** (`RecentFiles`): under `RecentLibraryPath` (default `<data>/portalito/novedades`), `peliculas/Title (Year)
   [portalito-<contentId>]/` with `movie.strm` (the never-expiring `/Portalito/play/<contentId>` URL), `movie.nfo` and
@@ -348,9 +349,34 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
     `RecentLibraries.Order` pins it to the front of its owner's `OrderedViews` on every run.
   - **Seeds:** the user's played, in-progress and favorite movies and episodes (as their series), in the libraries and
     the channel, plus imported history. TMDB ids come from the provider ids, otherwise from a cached lookup.
-  - **Scoring:** each seed's TMDB recommendations, weighted by recency (30-day half-life) and favorite/finished, scored
-    weight / (1 + place), merged.
-  - **Filtering:** seen titles are excluded. The movie/series mix follows the seeds' (25% floor each), interleaved.
+  - **Seed weight** (`ForYou.Weight`): recency (90-day half-life, `ForYou.HalfLife`) × 1.5 for a favorite ×
+    engagement (`ForYou.Engagement`): a series 0.5 + 0.7 × min(1, distinct episodes played / 6) (episodes counted once
+    across the show's copies, by season and number); otherwise 1.2 finished, 1.0 not. A dropped title weighs −0.5:
+    a movie left over 14 days before 20% (or with no resume point), a series left over 14 days after at most 2
+    episodes (0 counts: partway into the first) with 2+ more there (`IsAbandonedMovie`/`IsAbandonedSeries`). A
+    favorite is never dropped. The history window holds only the latest plays, so a series with fewer than 6 episodes
+    there is counted again from its own episodes (`CountEpisodes`: played ones, then all ones only for a possible
+    drop; 40 rows each in episode order; at most 150 queries a run, latest shows first -- past that, the window's count
+    and never dropped). Live TV library items are skipped (their play state is cleared on stop). Seeds are capped by
+    |weight|, and only positive ones count towards `MinSeeds`.
+  - **Scoring:** each seed's TMDB recommendations scored weight / (1 + place), merged; a title whose total isn't
+    positive is dropped (only dropped seeds recommended it, or mostly).
+  - **Fading** (`ForYouShown`, `portalito/parati/shown-<user>.json`): each run records the first `ForYou.Visible` (16)
+    titles. A title gains a shown day when a run on a later day finds it still there (last seen within 50 h,
+    `ShownGap`) and the user was active (`User.LastActivityDate`) since the last count; back after a longer gap, it
+    keeps its days and counting restarts. Its score is × 0.9^days; the trending top-up is ordered by 1 / (1 + place)
+    × the same factor (`WithFallback`). Out of the row 30 days, its record is forgotten. A detail page opened without playing doesn't count as engagement (Jellyfin doesn't record it); a play,
+    a favorite or a resume point makes it a seed, which is excluded anyway.
+  - **Variety** (`CapPerSeed`): a title belongs to the seed that gave it the most score; the list is reordered in
+    rounds of `ForYou.PerSeed` (3) per seed, rank order within each round.
+  - **Filtering:** seen titles are excluded. The movie/series mix follows the seeds' positive weight (25% floor
+    each), interleaved.
+  - **Offline check** (`GET Portalito/Admin/ForYouCheck`, `RecentSyncTask.CheckForYouAsync`): per user, the 5 latest
+    watched seeds (finished, or a series with an episode played; never dropped ones) are hidden (`ForYou.HoldOut`, on
+    the uncapped `ForYou.Merge`, so every other title watched is excluded as in a run), the rest capped and ranked with `ForYouModel.Current` and `ForYouModel.Legacy` (the scoring before engagement, variety and
+    fading), and the hidden ones in the first 24 counted (`ForYou.Hits`). No portal match and no fading: it measures
+    the TMDB-side ranking only. A user whose TMDB lists mostly failed is noted and left out of the totals, as a run
+    would keep the old row. Read-only; TMDB lists are the same cached ones the sync uses.
   - **Matching:** titles are matched to the portal in batches (`DiscoveryBrowser.ResolveAllAsync` stops once 24 match)
     and topped up with trending. Rank is written as `dateadded`.
   - **Removal:** in the one folder, the movie and series passes each own only their kind's folders. A user who's gone,
@@ -395,9 +421,17 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   (`Target.Ranked`; `Target.Mixed` covers both), TMDB `trending/all/day` resolved in the portal, ten titles dated by
   place. `RankedCards` redraws each of the ten's landscape image with its place (`CollageRenderer.RenderRanked`),
   keeping the title's own image in `.portalito-landscape-source` and restoring it when the title leaves the ten.
-- **Rotation** (`Rotation`, `RotateRows`): for category libraries, after the sync, the day's front (4 newest + 12
-  drawn by a hash of library, day and title) is re-dated with `RankAdded`; a title's own date waits in
-  `.portalito-natural` and comes back when it leaves the front. Own dates are whole days, re-dated ones never are.
+- **Rotation** (`Rotation`, `RotateRows`): for category libraries, after the sync, the day's front (`Rotation.Front`,
+  16 titles) is re-dated with `RankAdded`; a title's own date waits in `.portalito-natural` and comes back when it
+  leaves the front. Own dates are whole days, re-dated ones never are. The front: up to 2 titles released in the last
+  30 days, newest first (a 4-newest lead that never changed was most of what a TV row shows -- owner, 2026-12-08), then
+  the lowest `Turn` draws: a hash of library, turn and title, where a title's turn is (day number + its own phase) / 3,
+  so each title's draw renews every 3 days, a third of them each day -- about 5 of 16 change daily, with no state
+  kept. The drawn ones are then shuffled by a per-day hash. Measured on synthetic libraries of 40-150 titles: 4-5.5
+  new a day (1-9), the first card the same as the day before on at most 4 of 59 days.
+- **Novedades jitter** (`Rotation.Jitter`, `RotateRows`): a Novedades library's titles are dated by place after
+  adding a per-day draw of 0 to 6 to each rank, so each moves at most 6 places a day and the best stay near the top.
+  Membership and the order the library is filled in (shows up to `ShowsPerLibrary`) still follow the rating.
 - **Personal order** (`PersonalRowOrder`): `RecentLibraries.Personal` reorders the genre and series libraries inside
   their band by `RecentLibraries.Affinity` -- each library's three most common genres against the genre counts of the
   person's last 200 played titles.

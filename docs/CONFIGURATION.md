@@ -123,7 +123,7 @@ works: [ARCHITECTURE.md](ARCHITECTURE.md#recently-added-the-novedades-libraries)
 | `FanartApiKey` | `PORTALITO_FANART_API_KEY` | Empty by default. A fanart.tv personal key: the "Para ti" libraries then take their posters (1000×1426), landscape cards with the title (≥960 px, else TMDB's), backgrounds and logos from fanart.tv first. Without it they use TMDB's at its larger sizes (w780 posters, original backdrops). Other libraries are unaffected. |
 | `CleanHomeRowTitles` | `PORTALITO_CLEAN_HOME_ROW_TITLES` | On by default. Home rows titled by the library's name ("Netflix") instead of "Recently Added in Netflix", for every library, in the web client (browsers and apps that load the server's web client; not Wholphin, Android TV or Swiftfin). People may need to reload once. |
 | `ArrangeLibraries` | `PORTALITO_ARRANGE_LIBRARIES` | On by default. Every user's library order -- and so their home rows, on the web and in Wholphin -- is set on each sync: their "Para ti" first, then the libraries in season (`SeasonalLibraries`), then the server's own libraries, then Portalito's in the table's order, live TV last. Off, people keep the order they set and Portalito's new libraries go after theirs. |
-| `RotateRows` | `PORTALITO_ROTATE_ROWS` | On by default. Platform, genre, series and custom rows keep their 4 newest titles first and bring 12 others, drawn per library and day, right after: different every day, the same for everyone all day. Their own dates come back when they leave the front. Off, they're ordered by release only. |
+| `RotateRows` | `PORTALITO_ROTATE_ROWS` | On by default. Rows move a little every day, the same for everyone all day. Platform, genre, series and custom rows: up to 2 titles released in the last 30 days lead, then 14 or so from the whole library, each staying about 3 days (about a third of the front changes daily), in a new order each day; their own dates come back when they leave the front. "Películas nuevas", "Series nuevas" and "Anime nuevo" keep their titles (the best-rated recent releases) and move each up to 6 places a day. Off, the category rows are ordered by release and the new-title rows by rating. |
 | `PersonalRowOrder` | `PORTALITO_PERSONAL_ROW_ORDER` | On by default. Each person's genre and series rows ordered by their taste: each library's three main genres (and, for a one-country library such as "Series coreanas", that country) against the genres and countries of the titles they watched lately and of the history imported for them (`ForYouSeeds`: another server, Netflix); the imported titles' genres and countries come from TMDB. Someone who watched nothing keeps the set order. Needs `ArrangeLibraries`. |
 | `SeasonalLibraries` | `PORTALITO_SEASONAL_LIBRARIES` | `Navidad: 12-01 - 01-06` by default. Libraries moved up to just after "Para ti" during part of the year: `Name: month-day - month-day`, `;`-separated; a range may cross the new year. Outside its days a library takes its usual place. Needs `ArrangeLibraries`. |
 | `LiveFirstUsers` | `PORTALITO_LIVE_FIRST_USERS` | Empty by default. User names, separated by `,` or `;` (case doesn't matter), whose live TV libraries ("En vivo") come first in their home, on the web and in Wholphin, ahead of "Para ti", instead of last. For someone who mostly watches live TV. Needs `ArrangeLibraries`. |
@@ -157,7 +157,16 @@ Each user who can open the Portalito channel gets a library of their own, **Para
 - **Contents:** up to 24 titles, mixing movies and series. They come from TMDB's recommendations for the 100 titles the
   user played, favorited or left in progress most recently, across every library and the channel, plus any history
   imported for them (another server, Netflix); a play counts half as much after 90 days. Titles they already watched are left out, and only titles the portal has are kept.
-- **Little or no history:** with fewer than 3 such titles, or too few matches, trending titles fill the row.
+- **What counts more:** a series counts more the more of its episodes they watched (full from 6). A title they
+  started and dropped (a movie stopped before 20%, a series left after at most 2 episodes -- or partway into the
+  first -- with more waiting; two weeks untouched, not a favorite) counts *against* what it recommends.
+- **Variety:** one title watched brings at most 3 recommendations before every other one has brought as many, so
+  the row isn't all "more of the last show".
+- **Freshness:** a title that sits in the row unplayed loses 10% for each day they used Jellyfin, so after about two
+  weeks it gives way to something new; a month out of the row and it may come back. Trending titles that fill the
+  row fade the same way. Kept in `portalito/parati/shown-<user id>.json`.
+- **Little or no history:** with fewer than 3 such titles (dropped ones don't count), or too few matches, trending
+  titles fill the row.
 - **Wide cards:** it's a mixed library (no content type), which jellyfin-web draws as wide 16:9 cards.
 - **Refresh:** the nightly sync rebuilds it. **Actualizar Portalito · Para ti** also runs when someone finishes a movie
   or an episode, at most every 30 minutes.
@@ -172,6 +181,13 @@ elsewhere for a user. The body is a JSON array of `{tmdbId, isSeries, title, yea
 - The stored history is merged with what the user watches here.
 - An empty array removes it.
 - It is kept in `portalito/parati/seeds-<user id>.json` in Jellyfin's data folder.
+
+**Checking the recommendations.** `GET Portalito/Admin/ForYouCheck` (admin only; `?user=<name>` for one person) hides
+each user's 5 latest watched titles, scores the rest, and counts how many of the hidden ones land in the first 24 --
+with the current scoring and the one before it (`LegacyHits`/`CurrentHits`, and which titles). It changes nothing; it
+leaves out the portal match and the freshness fading, so it measures the scoring alone. Users with too little
+history, or whose titles TMDB mostly didn't answer for, are listed with a note and left out of the totals. An unknown
+`user` is a 404.
 
 ## Server / network
 

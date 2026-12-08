@@ -350,9 +350,11 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool ArrangeLibraries { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets a value indicating whether the platform, genre, series and custom libraries' home rows change every
-    /// day: their newest titles stay first and the day brings others from the whole library right after
-    /// (<see cref="Recent.Rotation"/>), the same for everyone all day. Off, they're ordered by release only. On by default.
+    /// Gets or sets a value indicating whether the home rows move every day (<see cref="Recent.Rotation"/>), the same for
+    /// everyone all day: the platform, genre, series and custom rows lead with up to two titles released in the last 30
+    /// days, then titles from the whole library that stay about three days each, so about a third changes daily, in a
+    /// new order each day; the Novedades rows keep their titles and move each a few places a day. Off, the category rows
+    /// are ordered by release and the Novedades ones by rating. On by default.
     /// </summary>
     public bool RotateRows { get; set; } = true;
 
