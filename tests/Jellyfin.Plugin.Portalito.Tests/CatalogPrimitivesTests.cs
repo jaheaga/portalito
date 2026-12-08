@@ -189,6 +189,37 @@ public class ImageRepairTests
     public void Only_titles_pointing_straight_at_a_portal_cdn_are_broken(string externalId, string? path, bool expected)
         => Assert.Equal(expected, Channels.ImageRepair.IsBrokenTitlePoster(externalId, path));
 
+    private const string Proxied = "http://127.0.0.1:8096/Portalito/img?u=https%3A%2F%2Fcdn.portal.test%2Fpublic%2Fimages%2Fabc.jpg&e=1798941319&s=4e6963869f2f2631";
+
+    [Theory]
+    [InlineData("mov:ABC", Proxied, true)]      // a movie
+    [InlineData("shw:ABC", Proxied, true)]      // a series folder
+    [InlineData("ssn:ABC", Proxied, true)]      // a season
+    [InlineData("epi:ABC:SER", Proxied, true)]  // an episode
+    [InlineData("cat:0", Proxied, false)]       // a folder is not a title
+    [InlineData("lcat:76301", Proxied, false)]  // a live category is not a title
+    [InlineData("garbage", Proxied, false)]
+    [InlineData("mov:ABC", "https://image.tmdb.org/t/p/w342/abc.jpg", false)] // a TMDB poster isn't proxied
+    [InlineData("mov:ABC", "https://cdn.portal.test/public/images/abc.jpg", false)] // a raw hotlink isn't proxied
+    [InlineData("mov:ABC", "/config/metadata/library/ab/abc/poster.jpg", false)] // a local file isn't proxied
+    [InlineData("mov:ABC", null, false)]
+    public void Healable_title_posters_are_proxied_movies_and_series(string externalId, string? path, bool expected)
+        => Assert.Equal(expected, Channels.ImageRepair.IsHealableTitlePoster(externalId, path, out _));
+
+    [Fact]
+    public void Healable_title_poster_returns_the_embedded_upstream_url()
+    {
+        Assert.True(Channels.ImageRepair.IsHealableTitlePoster("mov:ABC", Proxied, out var upstream));
+        Assert.Equal("https://cdn.portal.test/public/images/abc.jpg", upstream.ToString());
+    }
+
+    [Theory]
+    [InlineData("https://dead.host/public/images/abc.jpg", "live.host", "https://live.host/public/images/abc.jpg")]
+    [InlineData("https://dead.host/public/images/abc", "live.host", "https://live.host/public/images/abc")]
+    [InlineData("http://dead.host:8080/public/images/abc", "live.host", "http://live.host:8080/public/images/abc")]
+    public void Rewrite_host_swaps_only_the_authority(string upstream, string liveHost, string expected)
+        => Assert.Equal(expected, Channels.ImageRepair.RewriteHost(new System.Uri(upstream), liveHost).ToString());
+
     [Theory]
     [InlineData("fea:root", true)]  // Destacado holds the row folders
     [InlineData("dis:root", true)]
