@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.12.2 — 2026-12-08
+
+### Fixed
+
+Code review of 1.2.12.x:
+
+- **A movie could match the copy filed under another language's name.** With the wider year window, a Portuguese-named
+  copy one year closer beat the Latin American one; the name preference now decides first, the year after.
+- **A series could match a same-named remake or live-action version.** The portal's bracketed year ("One Piece
+  (2023)") is stripped for comparing names, so it now has to agree with TMDB's year.
+- **AniList refusing for a while could stall "Para ti" for an hour.** After a call fails even on its retry, AniList is
+  left alone for 10 minutes and every anime seed uses TMDB's recommendations at once.
+- **An anime seed could skip AniList for a week** when Jellyfin dated a mirrored series by a later season: AniList is
+  now searched with TMDB's first year.
+- AniList music videos are no longer recommended; a recommendation without an English title no longer passes its
+  romaji as the English one; a `nolang=` row that filters to nothing is cached like any other answer; the "Para ti"
+  check counts failed lookups per scoring.
+
 ## 1.2.12.1 — 2026-12-08
 
 ### Fixed

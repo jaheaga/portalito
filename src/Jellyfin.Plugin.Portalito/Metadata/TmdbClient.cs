@@ -313,8 +313,10 @@ public sealed class TmdbClient
             }
         }
 
-        var entries = TmdbLists.WithoutLanguages(TmdbLists.ToEntries(spanish, english, endpoint.IsSeries, PosterBase), excluded);
-        if (entries.Count > 0 && complete)
+        // Cached when TMDB answered at all, even if the language filter then left nothing: that is a real answer.
+        var fetched = TmdbLists.ToEntries(spanish, english, endpoint.IsSeries, PosterBase);
+        var entries = TmdbLists.WithoutLanguages(fetched, excluded);
+        if (fetched.Count > 0 && complete)
         {
             _lists.Set(key, entries);
         }
@@ -438,13 +440,15 @@ public sealed class TmdbClient
     }
 
     /// <summary>
-    /// A title's English (en-US) and original names, from the same cached answer as <see cref="TasteAsync"/>: what an
-    /// anime is searched by on AniList. Nulls on a TMDB failure.
+    /// A title's English (en-US) and original names and its first year, from the same cached answer as
+    /// <see cref="TasteAsync"/>: what an anime is searched by on AniList. Nulls on a TMDB failure.
     /// </summary>
-    public async Task<(string? English, string? Original)> NamesAsync(int id, bool isSeries, CancellationToken cancellationToken)
+    public async Task<(string? English, string? Original, int? Year)> NamesAsync(int id, bool isSeries, CancellationToken cancellationToken)
     {
         var parts = await DetailAsync(id, isSeries, cancellationToken).ConfigureAwait(false);
-        return parts is null ? (null, null) : (NullIfEmpty(parts[2]), NullIfEmpty(parts[3]));
+        return parts is null
+            ? (null, null, null)
+            : (NullIfEmpty(parts[2]), NullIfEmpty(parts[3]), int.TryParse(parts[4], NumberStyles.None, CultureInfo.InvariantCulture, out var year) ? year : null);
 
         static string? NullIfEmpty(string text) => text.Length == 0 ? null : text;
     }
@@ -452,7 +456,7 @@ public sealed class TmdbClient
     private static string[] Split(string list) => list.Split('|', StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>
-    /// A title's en-US detail, kept as four fields: genres and countries ('|'-joined), English name, original name.
+    /// A title's en-US detail, kept as five fields: genres and countries ('|'-joined), English name, original name, year.
     /// Null on a TMDB failure (not cached).
     /// </summary>
     private async Task<string[]?> DetailAsync(int id, bool isSeries, CancellationToken cancellationToken)
@@ -475,7 +479,8 @@ public sealed class TmdbClient
                     .OfType<string>();
                 var english = PortalJson.NonBlank(node?[isSeries ? "name" : "title"]) ?? string.Empty;
                 var original = PortalJson.NonBlank(node?[isSeries ? "original_name" : "original_title"]) ?? string.Empty;
-                cached = string.Join(Field, string.Join('|', genres), string.Join('|', countries), english.Replace(Field, ' '), original.Replace(Field, ' '));
+                var year = PortalJson.Year(node?[isSeries ? "first_air_date" : "release_date"])?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+                cached = string.Join(Field, string.Join('|', genres), string.Join('|', countries), english.Replace(Field, ' '), original.Replace(Field, ' '), year);
                 _taste.Set(path, cached);
             }
             catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
@@ -485,7 +490,7 @@ public sealed class TmdbClient
         }
 
         var parts = cached.Split(Field);
-        return parts.Length == 4 ? parts : null;
+        return parts.Length == 5 ? parts : null;
     }
 
     /// <summary>TMDB's TV genres join two ("Sci-Fi &amp; Fantasy"); the portal's tags, which the libraries carry, name one.</summary>

@@ -32,6 +32,9 @@ public sealed class DiscoveryBrowser
         @"\s*(?:[-\u2013]|[(\[])\s*(?:español\s+latino|spanish\s+audio|audio\s+latino|doblaje\s+latino|dual\s+audio|latino|castellano|subtitulad[oa]|sub\s+español)\s*[)\]]?\s*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+    // A year in brackets anywhere in a name.
+    private static readonly Regex BracketedYear = new(@"[(\[]\s*((?:19|20)\d{2})\s*[)\]]", RegexOptions.CultureInvariant | RegexOptions.Compiled);
+
     // A year in brackets at the end of a name ("Solo Leveling (2024)").
     private static readonly Regex TrailingYear = new(@"\s*[(\[]\s*(?:19|20)\d{2}\s*[)\]]\s*$", RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
@@ -236,21 +239,33 @@ public sealed class DiscoveryBrowser
             return name.Length > 0 && name == spanish ? 0 : wanted.Contains(name) ? 1 : 2;
         }
 
+        // A year the portal put in the name ("One Piece (2023)") tells a remake or live-action version from the original:
+        // it is stripped for comparing names, so it must agree with TMDB's year instead.
+        var namedYearTolerance = entry.IsSeries ? 1 : MovieYearTolerance;
+        bool NamedYearAgrees(JsonObject c)
+            => entry.Year is not { } year
+               || new[] { PortalJson.Str(c["name"]), PortalJson.Str(c["alias"]) }.All(t => NamedYear(t) is not { } named || Math.Abs(named - year) <= namedYearTolerance);
+
         var matching = candidates
             .Where(c => SeriesTypes.Contains(PortalJson.Str(c["programType"]) ?? string.Empty) == entry.IsSeries)
             .Where(c => new[] { PortalJson.Str(c["name"]), PortalJson.Str(c["alias"]) }
                 .Any(t => wanted.Contains(MatchKey(t))))
-            .OrderBy(Preference)
-            .Select(c => (Item: c, Year: PortalJson.Year(c["releaseTime"])))
+            .Where(NamedYearAgrees)
+            .Select(c => (Item: c, Year: PortalJson.Year(c["releaseTime"]), Preference: Preference(c)))
+            .OrderBy(m => m.Preference)
             .ToList();
 
         if (!entry.IsSeries)
         {
             // Without a TMDB year (an upcoming film, say) only an unambiguous title counts: the first of several
             // same-named films of any year was often an older one (as TmdbMatching.Pick refuses too).
-            // The closest year wins (a same-named remake is further off); among equally close ones, the preference above.
+            // The preference above decides first (the Latin American copy over one filed under another language's name);
+            // among equally preferred copies the closest year wins (a same-named remake is further off).
             return entry.Year is { } year
-                ? matching.Where(m => m.Year is { } y && Math.Abs(y - year) <= MovieYearTolerance).OrderBy(m => Math.Abs(m.Year!.Value - year)).FirstOrDefault().Item
+                ? matching.Where(m => m.Year is { } y && Math.Abs(y - year) <= MovieYearTolerance)
+                    .OrderBy(m => m.Preference)
+                    .ThenBy(m => Math.Abs(m.Year!.Value - year))
+                    .FirstOrDefault().Item
                 : matching.DistinctBy(m => PortalJson.Str(m.Item["contentId"])).Count() == 1 ? matching[0].Item : null;
         }
 
@@ -264,6 +279,13 @@ public sealed class DiscoveryBrowser
     /// (<see cref="WithoutVersionLabels"/>), then normalized.
     /// </summary>
     public static string MatchKey(string? name) => TmdbMatching.Normalize(WithoutVersionLabels(SeasonGrouping.WithoutSeason(name)));
+
+    /// <summary>The bracketed year in a name ("One Piece (2023)" -> 2023), the last one if several; null without one.</summary>
+    public static int? NamedYear(string? name)
+        => BracketedYear.Matches(name ?? string.Empty) is { Count: > 0 } found
+           && int.TryParse(found[^1].Groups[1].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var year)
+            ? year
+            : null;
 
     /// <summary>A name without the version labels and bracketed year the portal appends ("Attack on Titan - Español Latino (2013)" -> "Attack on Titan").</summary>
     public static string WithoutVersionLabels(string? name)

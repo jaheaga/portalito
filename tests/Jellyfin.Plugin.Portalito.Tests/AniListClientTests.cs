@@ -78,7 +78,8 @@ public class AniListClientTests
             Rec("Donghua", "ONA", 2021, country: "CN"),
             Rec("Adult", "TV", 2010, adult: true),
             Rec("Disliked", "TV", 2015, rating: 0),
-            Rec("Your Name", "MOVIE", 2016));
+            Rec("Your Name", "MOVIE", 2016),
+            Rec("A music video", "MUSIC", 2018));
 
         var titles = AniListClient.Recommendations(media);
 
@@ -104,10 +105,12 @@ public class AniListClientTests
         Assert.Empty((await client.RecommendationsAsync(new[] { "Nada" }, null, isSeries: true, CancellationToken.None))!);
         Assert.Equal(3, transport.Searches.Count);
 
-        transport.Body = _ => throw new HttpRequestException("429");
+        // A failure isn't cached, and pauses AniList: the next titles give up at once instead of failing one by one.
+        transport.Body = _ => throw new HttpRequestException("503");
         Assert.Null(await client.RecommendationsAsync(new[] { "Otra" }, null, isSeries: true, CancellationToken.None));
         Assert.Null(await client.RecommendationsAsync(new[] { "Otra" }, null, isSeries: true, CancellationToken.None));
-        Assert.Equal(5, transport.Searches.Count);
+        Assert.Null(await client.RecommendationsAsync(new[] { "Una más" }, null, isSeries: true, CancellationToken.None));
+        Assert.Equal(4, transport.Searches.Count);
     }
 
     [Fact]

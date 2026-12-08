@@ -62,6 +62,12 @@ public sealed class AniListClient
     /// <summary>How long to hold off after AniList answers 429 (too many requests) before the one retry.</summary>
     public static readonly TimeSpan RateLimitPause = TimeSpan.FromSeconds(60);
 
+    /// <summary>
+    /// How long AniList is left alone after a call failed even after its retry: every later call gives up at once, so a
+    /// long block or outage costs one pause, not one per anime seed.
+    /// </summary>
+    public static readonly TimeSpan BreakerPause = TimeSpan.FromMinutes(10);
+
     /// <summary>At most this many of a title's names are searched: each search costs a call of the per-minute budget.</summary>
     public const int MaxSearches = 2;
 
@@ -89,6 +95,7 @@ public sealed class AniListClient
     private readonly TtlCache<IReadOnlyList<AniListTitle>> _cache;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private DateTimeOffset _next = DateTimeOffset.MinValue;
+    private DateTimeOffset _openUntil = DateTimeOffset.MinValue;
 
     public AniListClient(IAniListTransport transport, TimeProvider clock)
     {
@@ -126,6 +133,7 @@ public sealed class AniListClient
             }
             catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
+                _openUntil = _clock.GetUtcNow() + BreakerPause;
                 return null;
             }
 
@@ -169,7 +177,7 @@ public sealed class AniListClient
     }
 
     /// <summary>
-    /// A title's recommendations, best-rated first: Japanese, not adult, voted up by at least one person, at most
+    /// A title's recommendations, best-rated first: Japanese, not adult, not a music video, voted up by at least one person, at most
     /// <see cref="PerTitle"/>.
     /// </summary>
     public static IReadOnlyList<AniListTitle> Recommendations(JsonObject media)
@@ -177,7 +185,8 @@ public sealed class AniListClient
             .Where(n => PortalJson.Int(n["rating"]) is > 0)
             .Select(n => n["mediaRecommendation"] as JsonObject)
             .OfType<JsonObject>()
-            .Where(r => PortalJson.Str(r["countryOfOrigin"]) == "JP" && r["isAdult"]?.GetValueKind() != JsonValueKind.True)
+            .Where(r => PortalJson.Str(r["countryOfOrigin"]) == "JP" && r["isAdult"]?.GetValueKind() != JsonValueKind.True
+                        && PortalJson.Str(r["format"]) is { } format && format != "MUSIC")
             .Select(r => new AniListTitle(
                 PortalJson.NonBlank(r["title"]?["english"]),
                 PortalJson.NonBlank(r["title"]?["romaji"]),
@@ -204,6 +213,12 @@ public sealed class AniListClient
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            // Checked once the gate is ours: calls queued behind the one that failed give up too.
+            if (_clock.GetUtcNow() < _openUntil)
+            {
+                throw new HttpRequestException("AniList is paused after a failure");
+            }
+
             var wait = _next - _clock.GetUtcNow();
             if (wait > TimeSpan.Zero)
             {
