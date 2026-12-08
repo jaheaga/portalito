@@ -1,6 +1,17 @@
 # Changelog
 
-## 1.2.9.2 — 2026-12-07
+## 1.2.10.0 — 2026-12-07
+
+### Fixed
+
+- **The image repair now heals title posters stranded on a retired CDN host.** The portal rotates its image CDN
+  domains over time; because Jellyfin copies a title's poster only when it first saves the item, and because the
+  TMDB blank-filler only fills a *missing* poster (never a present-but-broken one), posters saved months ago kept
+  pointing at now-dead domains and showed as broken. The weekly "Reparar imágenes Portalito" task now detects a
+  poster whose upstream host no longer resolves, re-resolves it against the portal (the same image lives at the same
+  `/public/images/<id>` path on the current host, confirmed with a header-only fetch through the SSRF-guarded image
+  proxy), and falls back to the title's TMDB poster when the portal no longer has the image. Movies, series folders,
+  seasons and episodes are covered. Network probes run concurrently; saved items are written one at a time.
 
 ### Security
 
