@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.12.2",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.12.2/Portalito_1.2.12.2.zip",
+        "checksum": "b8ed78a003ef7e938c3c4dca704fd35f",
+        "changelog": "### Fixed Code review of 1.2.12.x: A movie could match the copy filed under another language's name. With the wider year window, a Portuguese-named copy one year closer beat the Latin American one; the name preference now decides first, the year after. A series could match a same-named remake or\u2026",
+        "timestamp": "2026-12-08T22:31:07Z"
+      },
+      {
         "version": "1.2.12.1",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.12.1/Portalito_1.2.12.1.zip",
