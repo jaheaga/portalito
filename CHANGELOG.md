@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.10.1 — 2026-12-08
+
+### Fixed
+
+- **One slow image CDN no longer aborts the whole image repair.** A header fetch that hits its 20 s timeout surfaces as
+  a cancellation, and the repair's error handlers let cancellations through, so a single stalled poster host ended the
+  run as "Cancelled" before any healed poster was saved. Timeouts are now treated like any other failed fetch (that
+  poster or folder is skipped); only stopping the task itself ends the run.
+
 ## 1.2.10.0 — 2026-12-07
 
 ### Fixed

@@ -220,6 +220,17 @@ public class ImageRepairTests
     public void Rewrite_host_swaps_only_the_authority(string upstream, string liveHost, string expected)
         => Assert.Equal(expected, Channels.ImageRepair.RewriteHost(new System.Uri(upstream), liveHost).ToString());
 
+    [Fact]
+    public void A_timeout_is_a_failure_to_absorb_but_a_stop_request_is_not()
+    {
+        using var stopped = new System.Threading.CancellationTokenSource();
+        stopped.Cancel();
+
+        Assert.True(Channels.ImageRepair.IsFailureNotStop(new System.Threading.Tasks.TaskCanceledException("HttpClient timeout"), System.Threading.CancellationToken.None));
+        Assert.True(Channels.ImageRepair.IsFailureNotStop(new System.IO.IOException("reset"), stopped.Token));
+        Assert.False(Channels.ImageRepair.IsFailureNotStop(new System.OperationCanceledException(stopped.Token), stopped.Token));
+    }
+
     [Theory]
     [InlineData("fea:root", true)]  // Destacado holds the row folders
     [InlineData("dis:root", true)]

@@ -92,6 +92,14 @@ public static class ImageRepair
         => new UriBuilder(upstream) { Host = liveHost, Port = upstream.IsDefaultPort ? -1 : upstream.Port }.Uri;
 
     /// <summary>
+    /// Whether an exception from one network call is a failure to absorb (try the next item) rather than the run being
+    /// stopped. An HttpClient timeout or a linked timeout token surfaces as <see cref="OperationCanceledException"/>
+    /// too, so the exception type alone can't tell a stalled CDN from a stop request: only the run's own token can.
+    /// </summary>
+    public static bool IsFailureNotStop(Exception ex, CancellationToken runToken)
+        => ex is not OperationCanceledException || !runToken.IsCancellationRequested;
+
+    /// <summary>
     /// The folders walked to learn every collage folder's and live channel's current image. Besides the collage-folder
     /// roots it descends into the live-category folders (portal and Xtream) to reach the channels themselves, whose logos
     /// are backfilled over time and so drift from the image Jellyfin saved on first browse.
@@ -456,7 +464,7 @@ public sealed class ImageRepairTask : IScheduledTask
                     return (poster, PosterSource.Tmdb);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ImageRepair.IsFailureNotStop(ex, cancellationToken))
             {
                 // TMDB unreachable or no confident match: leave the poster alone.
             }
@@ -481,7 +489,7 @@ public sealed class ImageRepairTask : IScheduledTask
                 ? ImageProbe.Served
                 : ImageProbe.Missing;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ImageRepair.IsFailureNotStop(ex, cancellationToken))
         {
             return ImageProbe.Unreachable;
         }
@@ -535,7 +543,7 @@ public sealed class ImageRepairTask : IScheduledTask
                     hosts.Add(u.Host);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ImageRepair.IsFailureNotStop(ex, cancellationToken))
             {
                 // Couldn't re-resolve this one; try the next, then fall back to the serving saved-poster hosts.
             }
@@ -593,7 +601,7 @@ public sealed class ImageRepairTask : IScheduledTask
                     }
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ImageRepair.IsFailureNotStop(ex, cancellationToken))
             {
                 failed++;
                 _logger.LogWarning(ex, "Image repair: listing folder {FolderId} failed; continuing", folderId);
