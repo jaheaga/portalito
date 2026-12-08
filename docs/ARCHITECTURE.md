@@ -273,7 +273,8 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   60 days stay after dropping out, so their progress doesn't vanish. An empty listing changes nothing (a portal glitch).
 - **Ranked by "date added"**: Jellyfin's "Recently added" row orders by the item's `DateCreated`, which it reads from the
   NFO's `dateadded`. A ranked title's `dateadded` is today at noon minus a minute per place (`RankAdded`), so the row
-  lists them best first. For a show it's its newest episode that carries it, since a TV library's row orders each
+  lists them best first (give or take the daily jitter, see "Novedades jitter" below). For a show it's its newest
+  episode that carries it, since a TV library's row orders each
   series by its newest episode; the other episodes keep their air day.
 - **Files** (`RecentFiles`): under `RecentLibraryPath` (default `<data>/portalito/novedades`), `peliculas/Title (Year)
   [portalito-<contentId>]/` with `movie.strm` (the never-expiring `/Portalito/play/<contentId>` URL), `movie.nfo` and
@@ -420,9 +421,17 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   (`Target.Ranked`; `Target.Mixed` covers both), TMDB `trending/all/day` resolved in the portal, ten titles dated by
   place. `RankedCards` redraws each of the ten's landscape image with its place (`CollageRenderer.RenderRanked`),
   keeping the title's own image in `.portalito-landscape-source` and restoring it when the title leaves the ten.
-- **Rotation** (`Rotation`, `RotateRows`): for category libraries, after the sync, the day's front (4 newest + 12
-  drawn by a hash of library, day and title) is re-dated with `RankAdded`; a title's own date waits in
-  `.portalito-natural` and comes back when it leaves the front. Own dates are whole days, re-dated ones never are.
+- **Rotation** (`Rotation`, `RotateRows`): for category libraries, after the sync, the day's front (`Rotation.Front`,
+  16 titles) is re-dated with `RankAdded`; a title's own date waits in `.portalito-natural` and comes back when it
+  leaves the front. Own dates are whole days, re-dated ones never are. The front: up to 2 titles released in the last
+  30 days, newest first (a 4-newest lead that never changed was most of what a TV row shows -- owner, 2026-12-08), then
+  the lowest `Turn` draws: a hash of library, turn and title, where a title's turn is (day number + its own phase) / 3,
+  so each title's draw renews every 3 days, a third of them each day -- about 5 of 16 change daily, with no state
+  kept. The drawn ones are then shuffled by a per-day hash. Measured on synthetic libraries of 40-150 titles: 4-5.5
+  new a day (1-9), the first card the same as the day before on at most 4 of 59 days.
+- **Novedades jitter** (`Rotation.Jitter`, `RotateRows`): a Novedades library's titles are dated by place after
+  adding a per-day draw of 0 to 6 to each rank, so each moves at most 6 places a day and the best stay near the top.
+  Membership and the order the library is filled in (shows up to `ShowsPerLibrary`) still follow the rating.
 - **Personal order** (`PersonalRowOrder`): `RecentLibraries.Personal` reorders the genre and series libraries inside
   their band by `RecentLibraries.Affinity` -- each library's three most common genres against the genre counts of the
   person's last 200 played titles.

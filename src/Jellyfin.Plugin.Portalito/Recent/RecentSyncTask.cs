@@ -549,7 +549,7 @@ public sealed class RecentSyncTask : IScheduledTask
             {
                 var minVotes = library.Key == LibraryPresets.NovedadesAnime ? RecentPlanner.MinVotesAnime : RecentPlanner.MinVotes;
                 var shows = library.Shows;
-                targets.Add(new Target(library.Key, spec, root, store, shows, catalog, RecentPlanner.ShowsPerLibrary, DatedByEpisodes: false, GuardPartial: false, (s, ct) => NewestAsync(s, catalog, shows, minVotes, ct)));
+                targets.Add(new Target(library.Key, spec, root, store, shows, catalog, RecentPlanner.ShowsPerLibrary, DatedByEpisodes: false, GuardPartial: false, (s, ct) => NewestAsync(s, catalog, shows, minVotes, library.Key, ct)));
                 continue;
             }
 
@@ -582,11 +582,15 @@ public sealed class RecentSyncTask : IScheduledTask
 
     /// <summary>
     /// A Novedades library's titles: the best-rated of the catalog's recent releases (<see cref="RecentPlanner.TopRated{T}"/>),
-    /// each dated by its place so the "Recently added" row lists them best-rated first. Without a TMDB key there are no
+    /// each dated by its place so the "Recently added" row lists them best-rated first (with <c>RotateRows</c>, each moved
+    /// up to <see cref="Rotation.Spread"/> places a day: <see cref="Rotation.Jitter"/>). Without a TMDB key there are no
     /// ratings: then simply the newest releases, dated by release.
     /// </summary>
-    private async Task<Titles?> NewestAsync(PortalitoServices services, string catalogName, bool shows, int minVotes, CancellationToken cancellationToken)
+    private async Task<Titles?> NewestAsync(PortalitoServices services, string catalogName, bool shows, int minVotes, string libraryKey, CancellationToken cancellationToken)
     {
+        // With RotateRows, the ranked titles move a few places a day (Rotation.Jitter); which titles are kept, and the
+        // order the library is filled in, still follow the rating.
+        var rotate = Plugin.Instance?.Configuration.RotateRows == true;
         if (RecentLibraries.FindCatalog(services.Catalogs.Entries, catalogName) is not { } catalog)
         {
             _logger.LogWarning("Novedades: no catalog called \"{Catalog}\" in the Catalogs setting", catalogName);
@@ -608,7 +612,8 @@ public sealed class RecentSyncTask : IScheduledTask
 
             // Room for seasons of one show and for seasons the portal can't place: the library itself stops at ShowsPerLibrary.
             var best = RecentPlanner.TopRated(rated, today, minVotes, RecentPlanner.MinFill, RecentPlanner.ShowsPerLibrary * 3 / 2);
-            return new Titles(Array.Empty<RecentMovie>(), best.Select((c, rank) => (c.SeasonId, (DateTime?)RecentPlanner.RankAdded(today, rank))).ToList());
+            var places = rotate ? Rotation.Jitter(best.Select(c => c.SeasonId).ToList(), libraryKey, today) : null;
+            return new Titles(Array.Empty<RecentMovie>(), best.Select((c, rank) => (c.SeasonId, (DateTime?)RecentPlanner.RankAdded(today, places?.GetValueOrDefault(c.SeasonId, rank) ?? rank))).ToList());
         }
 
         var movies = RecentPlanner.NewestMovies(listing, today, int.MaxValue, Runtime);
@@ -631,7 +636,8 @@ public sealed class RecentSyncTask : IScheduledTask
             minVotes,
             RecentPlanner.MinFill,
             RecentPlanner.TitlesPerLibrary);
-        return new Titles(top.Select((m, rank) => m with { Added = RecentPlanner.RankAdded(today, rank) }).ToList(), Array.Empty<(string, DateTime?)>());
+        var moviePlaces = rotate ? Rotation.Jitter(top.Select(m => m.ContentId).ToList(), libraryKey, today) : null;
+        return new Titles(top.Select((m, rank) => m with { Added = RecentPlanner.RankAdded(today, moviePlaces?.GetValueOrDefault(m.ContentId, rank) ?? rank) }).ToList(), Array.Empty<(string, DateTime?)>());
     }
 
     /// <summary>TMDB's rating and vote count for each candidate (none for one TMDB doesn't know or won't answer for).</summary>
