@@ -46,7 +46,7 @@ public sealed record AniListTitle(string? English, string? Romaji, string? Nativ
 /// watched anime, since TMDB's recommendations for anime are weak. The title is found by AniList's search and accepted
 /// only on an exact name match (English, romaji, native or a synonym) of the same kind within
 /// <see cref="YearTolerance"/> years. Calls are spaced out (<see cref="MinInterval"/>) to stay under AniList's rate
-/// limit, and answers are cached a week (no match too).
+/// limit (30 a minute), and answers are cached a week (no match too).
 /// </summary>
 public sealed class AniListClient
 {
@@ -56,8 +56,14 @@ public sealed class AniListClient
     /// <summary>How far a title's start year may be from the one asked for: Jellyfin's year can be a later release.</summary>
     public const int YearTolerance = 2;
 
-    /// <summary>The least time between two AniList calls: about 85 a minute, under its limit of 90.</summary>
-    public static readonly TimeSpan MinInterval = TimeSpan.FromMilliseconds(700);
+    /// <summary>The least time between two AniList calls: under 30 a minute, the limit its API announces.</summary>
+    public static readonly TimeSpan MinInterval = TimeSpan.FromMilliseconds(2100);
+
+    /// <summary>How long to hold off after AniList answers 429 (too many requests) before the one retry.</summary>
+    public static readonly TimeSpan RateLimitPause = TimeSpan.FromSeconds(60);
+
+    /// <summary>At most this many of a title's names are searched: each search costs a call of the per-minute budget.</summary>
+    public const int MaxSearches = 2;
 
     private const string Query = """
         query ($search: String) {
@@ -92,13 +98,14 @@ public sealed class AniListClient
     }
 
     /// <summary>
-    /// The recommendations for the anime known by any of <paramref name="titles"/> (searched in order until one matches),
+    /// The recommendations for the anime known by any of <paramref name="titles"/> (the first <see cref="MaxSearches"/>
+    /// distinct ones searched in order until one matches),
     /// of the kind <paramref name="isSeries"/> and around <paramref name="year"/>: empty when AniList has no such title,
     /// null when AniList couldn't be asked (try another source).
     /// </summary>
     public async Task<IReadOnlyList<AniListTitle>?> RecommendationsAsync(IReadOnlyList<string?> titles, int? year, bool isSeries, CancellationToken cancellationToken)
     {
-        var names = titles.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t!).Distinct(StringComparer.Ordinal).ToList();
+        var names = titles.Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t!).DistinctBy(TmdbMatching.Normalize, StringComparer.Ordinal).ToList();
         if (names.Count == 0)
         {
             return Array.Empty<AniListTitle>();
@@ -110,7 +117,7 @@ public sealed class AniListClient
             return cached;
         }
 
-        foreach (var name in names)
+        foreach (var name in names.Take(MaxSearches))
         {
             string body;
             try
@@ -203,9 +210,17 @@ public sealed class AniListClient
                 await Task.Delay(wait, _clock, cancellationToken).ConfigureAwait(false);
             }
 
+            var variables = new Dictionary<string, object?> { ["search"] = search };
             try
             {
-                return await _transport.PostAsync(Query, new Dictionary<string, object?> { ["search"] = search }, cancellationToken).ConfigureAwait(false);
+                return await _transport.PostAsync(Query, variables, cancellationToken).ConfigureAwait(false);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            {
+                // Over the budget (another client on the same address, or a lower limit than announced): hold off, then
+                // one retry; a second refusal goes to the caller, which falls back to TMDB.
+                await Task.Delay(RateLimitPause, _clock, cancellationToken).ConfigureAwait(false);
+                return await _transport.PostAsync(Query, variables, cancellationToken).ConfigureAwait(false);
             }
             finally
             {

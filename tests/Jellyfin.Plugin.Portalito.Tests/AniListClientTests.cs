@@ -7,12 +7,12 @@ namespace Jellyfin.Plugin.Portalito.Tests;
 
 public class AniListClientTests
 {
-    // A clock a second further on at every reading: the client never has to wait between calls.
+    // A clock ten seconds further on at every reading: the client never has to wait between calls.
     private sealed class TickingClock : TimeProvider
     {
         private DateTimeOffset _now = DateTimeOffset.UnixEpoch;
 
-        public override DateTimeOffset GetUtcNow() => _now = _now.AddSeconds(1);
+        public override DateTimeOffset GetUtcNow() => _now = _now.AddSeconds(10);
     }
 
     private sealed class FakeAniList : IAniListTransport
@@ -108,6 +108,17 @@ public class AniListClientTests
         Assert.Null(await client.RecommendationsAsync(new[] { "Otra" }, null, isSeries: true, CancellationToken.None));
         Assert.Null(await client.RecommendationsAsync(new[] { "Otra" }, null, isSeries: true, CancellationToken.None));
         Assert.Equal(5, transport.Searches.Count);
+    }
+
+    [Fact]
+    public async Task Only_the_first_two_names_are_searched()
+    {
+        var transport = new FakeAniList { Body = _ => Answer() };
+        var client = new AniListClient(transport, new TickingClock());
+
+        await client.RecommendationsAsync(new[] { "One", "one", "Two", "Three" }, null, isSeries: true, CancellationToken.None);
+
+        Assert.Equal(new[] { "One", "Two" }, transport.Searches);
     }
 
     [Theory]

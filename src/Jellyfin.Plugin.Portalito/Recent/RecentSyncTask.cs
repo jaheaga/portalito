@@ -793,9 +793,11 @@ public sealed class RecentSyncTask : IScheduledTask
         var shownPath = ForYou.ShownPath(_paths.DataPath, who.Id);
         var shown = ForYou.ParseShown(ReadOrNull(shownPath));
         IReadOnlyList<TmdbEntry> ranked = Array.Empty<TmdbEntry>();
+        var fromAniList = 0;
         if (ForYou.Enough(picked, now))
         {
-            var (lists, failedLists) = await RecommendationsAsync(tmdb, picked, useAniList: true, cancellationToken).ConfigureAwait(false);
+            var (lists, failedLists, aniList) = await RecommendationsAsync(tmdb, picked, useAniList: true, cancellationToken).ConfigureAwait(false);
+            fromAniList = aniList;
 
             // TMDB down for a while: a trending-only list would replace everyone's picks. Left as it was instead.
             if (failedLists * 2 > picked.Count)
@@ -838,10 +840,11 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         _logger.LogInformation(
-            "Novedades: {Library} from {Seeds} titles watched ({Imported} imported): {Picks} recommended, {Found} in the portal",
+            "Novedades: {Library} from {Seeds} titles watched ({Imported} imported, {AniList} anime recommended by AniList): {Picks} recommended, {Found} in the portal",
             ForYouName(who),
             picked.Count,
             history.Count(h => h.OriginalTitle == ImportedMark),
+            fromAniList,
             ranked.Count,
             resolved.Count);
         if (Plugin.Instance?.Configuration is { } config)
@@ -914,8 +917,8 @@ public sealed class RecentSyncTask : IScheduledTask
             var current = ForYou.PickSeeds(kept, now, ForYouModel.Current);
             // The previous scoring used TMDB's recommendations only; the current one asks AniList for anime seeds.
             var asked = legacy.Concat(current).DistinctBy(ForYou.Key).ToList();
-            var (legacyLists, legacyFailed) = await RecommendationsAsync(tmdb, legacy, useAniList: false, cancellationToken).ConfigureAwait(false);
-            var (currentLists, currentFailed) = await RecommendationsAsync(tmdb, current, useAniList: true, cancellationToken).ConfigureAwait(false);
+            var (legacyLists, legacyFailed, _) = await RecommendationsAsync(tmdb, legacy, useAniList: false, cancellationToken).ConfigureAwait(false);
+            var (currentLists, currentFailed, _) = await RecommendationsAsync(tmdb, current, useAniList: true, cancellationToken).ConfigureAwait(false);
             var failed = Math.Max(legacyFailed, currentFailed);
 
             // A run would keep the old row then (ForYouAsync): scoring this one would only lower the totals.
@@ -966,11 +969,12 @@ public sealed class RecentSyncTask : IScheduledTask
     /// <summary>
     /// The recommendations for each seed, four at a time: for an anime seed with <paramref name="useAniList"/>, AniList's
     /// (<see cref="AnimeRecommendationsAsync"/>) when it gives at least <see cref="MinAniListEntries"/>; otherwise TMDB's.
-    /// A seed TMDB didn't answer for gets none and is counted.
+    /// A seed TMDB didn't answer for gets none and is counted; so is one AniList recommended for.
     /// </summary>
-    private static async Task<((ForYouSeed Seed, IReadOnlyList<TmdbEntry> Recommended)[] Lists, int Failed)> RecommendationsAsync(TmdbClient tmdb, IReadOnlyList<ForYouSeed> seeds, bool useAniList, CancellationToken cancellationToken)
+    private static async Task<((ForYouSeed Seed, IReadOnlyList<TmdbEntry> Recommended)[] Lists, int Failed, int FromAniList)> RecommendationsAsync(TmdbClient tmdb, IReadOnlyList<ForYouSeed> seeds, bool useAniList, CancellationToken cancellationToken)
     {
         var failed = 0;
+        var fromAniList = 0;
         using var slots = new SemaphoreSlim(TmdbConcurrency);
         var lists = await Task.WhenAll(seeds.Select(async seed =>
         {
@@ -979,6 +983,7 @@ public sealed class RecentSyncTask : IScheduledTask
             {
                 if (useAniList && await AnimeRecommendationsAsync(tmdb, seed, cancellationToken).ConfigureAwait(false) is { Count: >= MinAniListEntries } anime)
                 {
+                    Interlocked.Increment(ref fromAniList);
                     return (seed, anime);
                 }
 
@@ -994,7 +999,7 @@ public sealed class RecentSyncTask : IScheduledTask
                 slots.Release();
             }
         })).ConfigureAwait(false);
-        return (lists, failed);
+        return (lists, failed, fromAniList);
     }
 
     /// <summary>Fewer AniList recommendations than this for an anime seed (few found on TMDB), and TMDB's are used instead.</summary>
