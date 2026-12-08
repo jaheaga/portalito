@@ -201,6 +201,43 @@ public class DiscoveryBrowserTests
         Assert.Null(DiscoveryBrowser.PickMatch(new[] { candidates[0] }, entry));
     }
 
+    [Fact]
+    public void A_movie_dated_by_its_latin_american_release_still_matches_the_closest_year_winning()
+    {
+        var entry = new TmdbEntry("129", false, "El viaje de Chihiro", "Spirited Away", "千と千尋の神隠し", 2001, null);
+        Assert.Equal("LATAM", PortalJson.Str(DiscoveryBrowser.PickMatch(new[] { Asset("LATAM", "El viaje de Chihiro", "", "movie", "2003-07-18") }, entry)!["contentId"]));
+
+        var remake = new TmdbEntry("3", false, "Suspiria", "Suspiria", "Suspiria", 2018, null);
+        var candidates = new[]
+        {
+            Asset("FAR", "Suspiria", "", "movie", "2015-01-01"),
+            Asset("NEAR", "Suspiria", "", "movie", "2019-02-01"),
+        };
+        Assert.Equal("NEAR", PortalJson.Str(DiscoveryBrowser.PickMatch(candidates, remake)!["contentId"]));
+        Assert.Null(DiscoveryBrowser.PickMatch(new[] { Asset("OLD", "Suspiria", "", "movie", "1977-02-01") }, remake));
+    }
+
+    [Fact]
+    public void A_name_with_a_version_label_or_year_suffix_still_matches()
+    {
+        var titan = new TmdbEntry("1429", true, "Ataque a los titanes", "Attack on Titan", "進撃の巨人", 2013, null);
+        Assert.NotNull(DiscoveryBrowser.PickMatch(new[] { Asset("AOT", "Attack on Titan - Español Latino (2013)", "", "teleplay", "2013-04-07") }, titan));
+        Assert.NotNull(DiscoveryBrowser.PickMatch(new[] { Asset("AOT2", "Attack on Titan-Spanish audio (2013)", "", "teleplay", "2013-04-07") }, titan));
+
+        var solo = new TmdbEntry("127532", true, "Solo Leveling", "Solo Leveling", "俺だけレベルアップな件", 2024, null);
+        Assert.NotNull(DiscoveryBrowser.PickMatch(new[] { Asset("SL", "Solo Leveling (2024)", "", "teleplay", "2024-01-07") }, solo));
+    }
+
+    [Theory]
+    [InlineData("Attack on Titan - Español Latino (2013)", "Attack on Titan")]
+    [InlineData("Los Simpson - Español Latino", "Los Simpson")]
+    [InlineData("Solo Leveling (2024)", "Solo Leveling")]
+    [InlineData("Akira (Castellano)", "Akira")]
+    [InlineData("Stand-up latino", "Stand-up latino")] // no separator: part of the title
+    [InlineData("1917", "1917")]
+    public void Version_labels_and_bracketed_years_are_stripped(string name, string expected)
+        => Assert.Equal(expected, DiscoveryBrowser.WithoutVersionLabels(name));
+
     [Theory]
     [InlineData(7.84, 12000, 7.8)]
     [InlineData(8.0, 10, 8.0)]
