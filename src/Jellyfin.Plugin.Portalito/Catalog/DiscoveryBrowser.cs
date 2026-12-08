@@ -4,8 +4,8 @@ using Jellyfin.Plugin.Portalito.Portal;
 
 namespace Jellyfin.Plugin.Portalito.Catalog;
 
-/// <summary>A row's portal title (a raw asset, the same shape as a catalog listing's) and TMDB's rating of it, if any.</summary>
-public sealed record RowTitle(JsonObject Item, double? Rating);
+/// <summary>A row's portal title (a raw asset, the same shape as a catalog listing's), TMDB's rating of it, if any, and the TMDB entry it was matched from.</summary>
+public sealed record RowTitle(JsonObject Item, double? Rating, TmdbEntry? Source = null);
 
 /// <summary>
 /// "Destacado" rows built from TMDB lists (trending, popular, discover by country/genre...) and reconciled against the
@@ -186,7 +186,7 @@ public sealed class DiscoveryBrowser
             {
                 if (matches[i] is { } match && seen.Add(ShowKey(match)))
                 {
-                    row.Add(new RowTitle(match, batch[i].Rating));
+                    row.Add(new RowTitle(match, batch[i].Rating, batch[i]));
                 }
             }
         }

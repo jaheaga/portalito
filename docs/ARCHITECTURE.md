@@ -348,9 +348,34 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
     `RecentLibraries.Order` pins it to the front of its owner's `OrderedViews` on every run.
   - **Seeds:** the user's played, in-progress and favorite movies and episodes (as their series), in the libraries and
     the channel, plus imported history. TMDB ids come from the provider ids, otherwise from a cached lookup.
-  - **Scoring:** each seed's TMDB recommendations, weighted by recency (90-day half-life, `ForYou.HalfLife`) and favorite/finished, scored
-    weight / (1 + place), merged.
-  - **Filtering:** seen titles are excluded. The movie/series mix follows the seeds' (25% floor each), interleaved.
+  - **Seed weight** (`ForYou.Weight`): recency (90-day half-life, `ForYou.HalfLife`) × 1.5 for a favorite ×
+    engagement (`ForYou.Engagement`): a series 0.5 + 0.7 × min(1, distinct episodes played / 6) (episodes counted once
+    across the show's copies, by season and number); otherwise 1.2 finished, 1.0 not. A dropped title weighs −0.5:
+    a movie left over 14 days before 20% (or with no resume point), a series left over 14 days after at most 2
+    episodes (0 counts: partway into the first) with 2+ more there (`IsAbandonedMovie`/`IsAbandonedSeries`). A
+    favorite is never dropped. The history window holds only the latest plays, so a series with fewer than 6 episodes
+    there is counted again from its own episodes (`CountEpisodes`: played ones, then all ones only for a possible
+    drop; 40 rows each in episode order; at most 150 queries a run, latest shows first -- past that, the window's count
+    and never dropped). Live TV library items are skipped (their play state is cleared on stop). Seeds are capped by
+    |weight|, and only positive ones count towards `MinSeeds`.
+  - **Scoring:** each seed's TMDB recommendations scored weight / (1 + place), merged; a title whose total isn't
+    positive is dropped (only dropped seeds recommended it, or mostly).
+  - **Fading** (`ForYouShown`, `portalito/parati/shown-<user>.json`): each run records the first `ForYou.Visible` (16)
+    titles. A title gains a shown day when a run on a later day finds it still there (last seen within 50 h,
+    `ShownGap`) and the user was active (`User.LastActivityDate`) since the last count; back after a longer gap, it
+    keeps its days and counting restarts. Its score is × 0.9^days; the trending top-up is ordered by 1 / (1 + place)
+    × the same factor (`WithFallback`). Out of the row 30 days, its record is forgotten. A detail page opened without playing doesn't count as engagement (Jellyfin doesn't record it); a play,
+    a favorite or a resume point makes it a seed, which is excluded anyway.
+  - **Variety** (`CapPerSeed`): a title belongs to the seed that gave it the most score; the list is reordered in
+    rounds of `ForYou.PerSeed` (3) per seed, rank order within each round.
+  - **Filtering:** seen titles are excluded. The movie/series mix follows the seeds' positive weight (25% floor
+    each), interleaved.
+  - **Offline check** (`GET Portalito/Admin/ForYouCheck`, `RecentSyncTask.CheckForYouAsync`): per user, the 5 latest
+    watched seeds (finished, or a series with an episode played; never dropped ones) are hidden (`ForYou.HoldOut`, on
+    the uncapped `ForYou.Merge`, so every other title watched is excluded as in a run), the rest capped and ranked with `ForYouModel.Current` and `ForYouModel.Legacy` (the scoring before engagement, variety and
+    fading), and the hidden ones in the first 24 counted (`ForYou.Hits`). No portal match and no fading: it measures
+    the TMDB-side ranking only. A user whose TMDB lists mostly failed is noted and left out of the totals, as a run
+    would keep the old row. Read-only; TMDB lists are the same cached ones the sync uses.
   - **Matching:** titles are matched to the portal in batches (`DiscoveryBrowser.ResolveAllAsync` stops once 24 match)
     and topped up with trending. Rank is written as `dateadded`.
   - **Removal:** in the one folder, the movie and series passes each own only their kind's folders. A user who's gone,

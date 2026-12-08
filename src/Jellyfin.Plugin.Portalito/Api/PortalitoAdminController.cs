@@ -225,6 +225,30 @@ public class PortalitoAdminController : ControllerBase
         return Ok(new { User = who.Name, Titles = seeds.Count });
     }
 
+    /// <summary>
+    /// The offline check of the "Para ti" scoring: hides each user's latest watched titles and counts how many the
+    /// current and the previous scoring recommend back (<see cref="RecentSyncTask.CheckForYouAsync"/>). Only reads; one
+    /// TMDB call per title watched, cached. <paramref name="user"/> limits it to one person.
+    /// </summary>
+    [HttpGet("ForYouCheck")]
+    public async Task<ActionResult<ForYouCheckReport>> ForYouCheck([FromQuery] string? user, CancellationToken cancellationToken)
+    {
+        if (_tasks.ScheduledTasks.Select(t => t.ScheduledTask).OfType<RecentSyncTask>().FirstOrDefault() is not { } sync)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "The Novedades sync isn't registered.");
+        }
+
+        var only = string.IsNullOrWhiteSpace(user) ? null : user.Trim();
+        if (only is not null && !_cleaner.ForYouUsers().Any(u => string.Equals(u.Name, only, StringComparison.OrdinalIgnoreCase)))
+        {
+            return NotFound($"No user called \"{only}\" gets a \"Para ti\" library (they must exist, be enabled and see the Portalito channel).");
+        }
+
+        return await sync.CheckForYouAsync(only, cancellationToken).ConfigureAwait(false) is { } report
+            ? Ok(report)
+            : StatusCode(StatusCodes.Status503ServiceUnavailable, "The check needs the plugin configured: the portal account and a TMDB key.");
+    }
+
     /// <summary>The next time a daily trigger fires after <paramref name="now"/> (server-local), as UTC; null without one.</summary>
     internal static DateTime? NextDaily(IEnumerable<TaskTriggerInfo> triggers, DateTime now)
         => triggers

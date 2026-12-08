@@ -157,7 +157,16 @@ Each user who can open the Portalito channel gets a library of their own, **Para
 - **Contents:** up to 24 titles, mixing movies and series. They come from TMDB's recommendations for the 100 titles the
   user played, favorited or left in progress most recently, across every library and the channel, plus any history
   imported for them (another server, Netflix); a play counts half as much after 90 days. Titles they already watched are left out, and only titles the portal has are kept.
-- **Little or no history:** with fewer than 3 such titles, or too few matches, trending titles fill the row.
+- **What counts more:** a series counts more the more of its episodes they watched (full from 6). A title they
+  started and dropped (a movie stopped before 20%, a series left after at most 2 episodes -- or partway into the
+  first -- with more waiting; two weeks untouched, not a favorite) counts *against* what it recommends.
+- **Variety:** one title watched brings at most 3 recommendations before every other one has brought as many, so
+  the row isn't all "more of the last show".
+- **Freshness:** a title that sits in the row unplayed loses 10% for each day they used Jellyfin, so after about two
+  weeks it gives way to something new; a month out of the row and it may come back. Trending titles that fill the
+  row fade the same way. Kept in `portalito/parati/shown-<user id>.json`.
+- **Little or no history:** with fewer than 3 such titles (dropped ones don't count), or too few matches, trending
+  titles fill the row.
 - **Wide cards:** it's a mixed library (no content type), which jellyfin-web draws as wide 16:9 cards.
 - **Refresh:** the nightly sync rebuilds it. **Actualizar Portalito · Para ti** also runs when someone finishes a movie
   or an episode, at most every 30 minutes.
@@ -172,6 +181,13 @@ elsewhere for a user. The body is a JSON array of `{tmdbId, isSeries, title, yea
 - The stored history is merged with what the user watches here.
 - An empty array removes it.
 - It is kept in `portalito/parati/seeds-<user id>.json` in Jellyfin's data folder.
+
+**Checking the recommendations.** `GET Portalito/Admin/ForYouCheck` (admin only; `?user=<name>` for one person) hides
+each user's 5 latest watched titles, scores the rest, and counts how many of the hidden ones land in the first 24 --
+with the current scoring and the one before it (`LegacyHits`/`CurrentHits`, and which titles). It changes nothing; it
+leaves out the portal match and the freshness fading, so it measures the scoring alone. Users with too little
+history, or whose titles TMDB mostly didn't answer for, are listed with a note and left out of the totals. An unknown
+`user` is a 404.
 
 ## Server / network
 

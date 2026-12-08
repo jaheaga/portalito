@@ -741,32 +741,15 @@ public sealed class RecentSyncTask : IScheduledTask
         var history = History(user, channelId).Concat(Imported(who)).ToList();
         var seeds = await WithTmdbIdsAsync(tmdb, history, now, cancellationToken).ConfigureAwait(false);
         var picked = ForYou.PickSeeds(seeds, now);
-        var exclude = seeds.Where(s => s.TmdbId is not null)
-            .Select(s => ForYou.Key(s.IsSeries, s.TmdbId!.Value.ToString(CultureInfo.InvariantCulture)))
-            .ToHashSet(StringComparer.Ordinal);
+        var exclude = seeds.Where(s => s.TmdbId is not null).Select(ForYou.Key).ToHashSet(StringComparer.Ordinal);
 
+        var shownPath = ForYou.ShownPath(_paths.DataPath, who.Id);
+        var shown = ForYou.ParseShown(ReadOrNull(shownPath));
         IReadOnlyList<TmdbEntry> ranked = Array.Empty<TmdbEntry>();
-        var failedLists = 0;
-        if (picked.Count >= ForYou.MinSeeds)
+        if (ForYou.Enough(picked, now))
         {
-            using var slots = new SemaphoreSlim(TmdbConcurrency);
-            var lists = await Task.WhenAll(picked.Select(async seed =>
-            {
-                await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
-                try
-                {
-                    return (seed, await tmdb.RecommendationsAsync(seed.TmdbId!.Value, seed.IsSeries, cancellationToken).ConfigureAwait(false));
-                }
-                catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
-                {
-                    Interlocked.Increment(ref failedLists);
-                    return (seed, (IReadOnlyList<TmdbEntry>)Array.Empty<TmdbEntry>());
-                }
-                finally
-                {
-                    slots.Release();
-                }
-            })).ConfigureAwait(false);
+            var (lists, failedLists) = await RecommendationsAsync(tmdb, picked, cancellationToken).ConfigureAwait(false);
+
             // TMDB down for a while: a trending-only list would replace everyone's picks. Left as it was instead.
             if (failedLists * 2 > picked.Count)
             {
@@ -774,7 +757,7 @@ public sealed class RecentSyncTask : IScheduledTask
                 return null;
             }
 
-            ranked = ForYou.Rank(lists, exclude, now);
+            ranked = ForYou.Rank(lists, exclude, now, shown);
         }
 
         IReadOnlyList<TmdbEntry> trending;
@@ -791,7 +774,7 @@ public sealed class RecentSyncTask : IScheduledTask
         int failedSearches;
         try
         {
-            (resolved, failedSearches) = await browser.ResolveAllAsync(services.Portal, ForYou.WithFallback(ranked, trending, exclude), ForYou.Cap, cancellationToken).ConfigureAwait(false);
+            (resolved, failedSearches) = await browser.ResolveAllAsync(services.Portal, ForYou.WithFallback(ranked, trending, exclude, shown), ForYou.Cap, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is PortalException or HttpRequestException or System.Text.Json.JsonException
                                    || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
@@ -819,7 +802,155 @@ public sealed class RecentSyncTask : IScheduledTask
             ForYou.MarkStarter(Path.Combine(RecentLibraries.ForYouRoot(config, _paths.DataPath), who.Id.ToString("N", CultureInfo.InvariantCulture)), ranked.Count == 0);
         }
 
+        // What the home row shows now, for the next run's fading (ForYou.ShownPenalty). A record that can't be written
+        // only costs the fading.
+        var visible = resolved.Take(ForYou.Visible).Select(r => r.Source).OfType<TmdbEntry>().Select(e => ForYou.Key(e.IsSeries, e.Id));
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(shownPath)!);
+            File.WriteAllText(shownPath, ForYou.SerializeShown(ForYou.UpdateShown(shown, visible, user.LastActivityDate, now)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Novedades: couldn't record what {User}'s \"Para ti\" shows ({Reason})", who.Name, ex.Message);
+        }
+
         return InRankOrder(resolved);
+    }
+
+    /// <summary>
+    /// The offline check of the "Para ti" scoring: for each user (or the one named <paramref name="only"/>), their
+    /// <see cref="ForYou.HeldOut"/> latest watched titles are hidden, the rest scored the way a run would (before the portal
+    /// match, without the shown fading), and the hidden titles found in the first <see cref="ForYou.Cap"/> counted -- for
+    /// the current scoring and the one before it. Changes nothing. Null when TMDB isn't set up.
+    /// </summary>
+    public async Task<ForYouCheckReport?> CheckForYouAsync(string? only, CancellationToken cancellationToken)
+    {
+        PortalitoServices services;
+        try
+        {
+            services = _services.Get();
+        }
+        catch (PortalException)
+        {
+            return null;
+        }
+
+        if (services.Tmdb is not { } tmdb)
+        {
+            return null;
+        }
+
+        var channels = await _channels.GetChannelsInternalAsync(new ChannelQuery()).ConfigureAwait(false);
+        var channelId = channels.Items.FirstOrDefault(c => c.Name == "Portalito VOD")?.Id ?? Guid.Empty;
+        var now = DateTime.UtcNow;
+        var results = new List<ForYouCheckUser>();
+        foreach (var who in _cleaner.ForYouUsers().Where(u => only is null || string.Equals(u.Name, only, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (_users.GetUserById(who.Id) is not { } user)
+            {
+                continue;
+            }
+
+            // As a run would see it, less the hidden titles: every title watched is excluded, the seeds are capped after.
+            var history = History(user, channelId).Concat(Imported(who)).ToList();
+            var seeds = ForYou.Merge(await WithTmdbIdsAsync(tmdb, history, now, cancellationToken).ConfigureAwait(false));
+            var (kept, hidden) = ForYou.HoldOut(seeds);
+            if (hidden.Count == 0 || !ForYou.Enough(kept, now, ForYouModel.Legacy))
+            {
+                results.Add(new ForYouCheckUser(who.Name, seeds.Count, Array.Empty<string>(), 0, 0, Array.Empty<string>(), Array.Empty<string>(), "too little history"));
+                continue;
+            }
+
+            var exclude = kept.Select(ForYou.Key).ToHashSet(StringComparer.Ordinal);
+            var legacy = ForYou.PickSeeds(kept, now, ForYouModel.Legacy);
+            var current = ForYou.PickSeeds(kept, now, ForYouModel.Current);
+            var asked = legacy.Concat(current).DistinctBy(ForYou.Key).ToList();
+            var (fetched, failed) = await RecommendationsAsync(tmdb, asked, cancellationToken).ConfigureAwait(false);
+
+            // A run would keep the old row then (ForYouAsync): scoring this one would only lower the totals.
+            if (failed * 2 > asked.Count)
+            {
+                results.Add(new ForYouCheckUser(who.Name, seeds.Count, Array.Empty<string>(), 0, 0, Array.Empty<string>(), Array.Empty<string>(), $"TMDB didn't answer for {failed} of {asked.Count} titles; not scored"));
+                continue;
+            }
+
+            var byKey = fetched.ToDictionary(l => ForYou.Key(l.Seed), l => l.Recommended, StringComparer.Ordinal);
+
+            IReadOnlyList<TmdbEntry> RankWith(IReadOnlyList<ForYouSeed> picked, ForYouModel model)
+                => ForYou.Enough(picked, now, model)
+                    ? ForYou.Rank(picked.Select(s => (s, byKey[ForYou.Key(s)])).ToList(), exclude, now, null, model)
+                    : Array.Empty<TmdbEntry>();
+
+            IReadOnlyList<string> Found(IReadOnlyList<TmdbEntry> ranked)
+                => hidden.Where(h => ForYou.Hits(ranked, new[] { h }) > 0).Select(h => h.Title).ToList();
+
+            var legacyFound = Found(RankWith(legacy, ForYouModel.Legacy));
+            var currentFound = Found(RankWith(current, ForYouModel.Current));
+            results.Add(new ForYouCheckUser(
+                who.Name,
+                seeds.Count,
+                hidden.Select(h => h.Title).ToList(),
+                legacyFound.Count,
+                currentFound.Count,
+                legacyFound,
+                currentFound,
+                failed > 0 ? $"TMDB didn't answer for {failed} titles" : null));
+        }
+
+        var scored = results.Where(r => r.Hidden.Count > 0).ToList();
+        var report = new ForYouCheckReport(
+            ForYou.Cap,
+            scored.Count,
+            scored.Sum(r => r.Hidden.Count),
+            scored.Sum(r => r.LegacyHits),
+            scored.Sum(r => r.CurrentHits),
+            results);
+        _logger.LogInformation(
+            "Novedades: \"Para ti\" check over {Users} users: {Current}/{Hidden} hidden titles recommended back (before: {Legacy})",
+            report.Users,
+            report.CurrentHits,
+            report.Hidden,
+            report.LegacyHits);
+        return report;
+    }
+
+    /// <summary>TMDB's recommendations for each seed, four at a time; a seed TMDB didn't answer for gets none and is counted.</summary>
+    private static async Task<((ForYouSeed Seed, IReadOnlyList<TmdbEntry> Recommended)[] Lists, int Failed)> RecommendationsAsync(TmdbClient tmdb, IReadOnlyList<ForYouSeed> seeds, CancellationToken cancellationToken)
+    {
+        var failed = 0;
+        using var slots = new SemaphoreSlim(TmdbConcurrency);
+        var lists = await Task.WhenAll(seeds.Select(async seed =>
+        {
+            await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return (seed, await tmdb.RecommendationsAsync(seed.TmdbId!.Value, seed.IsSeries, cancellationToken).ConfigureAwait(false));
+            }
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                Interlocked.Increment(ref failed);
+                return (seed, (IReadOnlyList<TmdbEntry>)Array.Empty<TmdbEntry>());
+            }
+            finally
+            {
+                slots.Release();
+            }
+        })).ConfigureAwait(false);
+        return (lists, failed);
+    }
+
+    /// <summary>A file's text, or null when it's missing or can't be read.</summary>
+    private static string? ReadOrNull(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Titles matched in the portal as movies and series seasons, each dated by its place so the home row keeps that order.</summary>
@@ -942,10 +1073,20 @@ public sealed class RecentSyncTask : IScheduledTask
             }
         }
 
+        var now = DateTime.UtcNow;
         var seeds = new Dictionary<string, ForYouSeed>(StringComparer.Ordinal);
+        var episodesPlayed = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var shows = new Dictionary<string, HashSet<Guid>>(StringComparer.Ordinal);
+        var config = Plugin.Instance?.Configuration;
         foreach (var item in items.DistinctBy(i => i.Id))
         {
             if (_userData.GetUserData(user, item) is not { } data || !(data.Played || data.IsFavorite || data.PlaybackPositionTicks > 0 || data.LastPlayedDate is not null))
+            {
+                continue;
+            }
+
+            // A live channel's play state is cleared when it stops (RecentTrigger): it would read as a movie dropped.
+            if (config is not null && FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path))
             {
                 continue;
             }
@@ -962,6 +1103,20 @@ public sealed class RecentSyncTask : IScheduledTask
 
             var tmdb = int.TryParse(title.GetProviderId(MediaBrowser.Model.Entities.MetadataProvider.Tmdb), NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : (int?)null;
             var key = (isSeries ? "s:" : "m:") + (tmdb?.ToString(CultureInfo.InvariantCulture) ?? TmdbMatching.Normalize(name));
+            if (isSeries)
+            {
+                // Copies of a show (the channel's, a mirrored library's) are one title: episodes count once, by number.
+                if ((episode?.Series ?? item as MediaBrowser.Controller.Entities.TV.Series) is { } show)
+                {
+                    (shows.TryGetValue(key, out var ids) ? ids : shows[key] = new HashSet<Guid>()).Add(show.Id);
+                }
+
+                if (episode is not null && data.Played)
+                {
+                    (episodesPlayed.TryGetValue(key, out var played) ? played : episodesPlayed[key] = new HashSet<string>(StringComparer.Ordinal)).Add(EpisodeKey(episode));
+                }
+            }
+
             var seed = new ForYouSeed(
                 tmdb,
                 isSeries,
@@ -970,19 +1125,76 @@ public sealed class RecentSyncTask : IScheduledTask
                 data.LastPlayedDate,
                 data.IsFavorite,
                 data.Played,
-                ImdbId: title.GetProviderId(MediaBrowser.Model.Entities.MetadataProvider.Imdb));
+                ImdbId: title.GetProviderId(MediaBrowser.Model.Entities.MetadataProvider.Imdb),
+                Abandoned: !isSeries && ForYou.IsAbandonedMovie(data.Played, data.PlaybackPositionTicks, item.RunTimeTicks, data.LastPlayedDate, data.IsFavorite, now));
             seeds[key] = seeds.TryGetValue(key, out var known)
                 ? known with
                 {
                     LastPlayed = new[] { known.LastPlayed, seed.LastPlayed }.Max(),
                     Favorite = known.Favorite || seed.Favorite,
                     Finished = known.Finished || seed.Finished,
+                    Abandoned = known.Abandoned && seed.Abandoned,
                 }
                 : seed;
         }
 
+        // A series' engagement: its distinct episodes played. The window above holds only the latest plays, so a show
+        // that has fewer there than counts as full is counted again from its own episodes, latest played first (a
+        // query each, the most recent first, at most MaxSeriesQueries per run); one past that keeps the window's count
+        // and is never taken as dropped.
+        var queries = 0;
+        foreach (var (key, seed) in seeds.Where(s => s.Value.IsSeries).OrderByDescending(s => s.Value.LastPlayed ?? DateTime.MinValue).ToList())
+        {
+            var played = episodesPlayed.TryGetValue(key, out var set) ? set.Count : 0;
+            var abandoned = false;
+            if (played < ForYou.EpisodesForFull && shows.TryGetValue(key, out var ids) && queries < MaxSeriesQueries)
+            {
+                queries++;
+                played = Math.Max(played, CountEpisodes(user, ids, true));
+                if (ForYou.IsAbandonedSeries(played, int.MaxValue, seed.LastPlayed, seed.Favorite, now) && queries < MaxSeriesQueries)
+                {
+                    queries++;
+                    abandoned = ForYou.IsAbandonedSeries(played, CountEpisodes(user, ids, null), seed.LastPlayed, seed.Favorite, now);
+                }
+            }
+
+            seeds[key] = seed with { EpisodesPlayed = played, Abandoned = abandoned };
+        }
+
         return seeds.Values.ToList();
     }
+
+    /// <summary>At most this many episode queries per run go to counting a user's series (<see cref="CountEpisodes"/>).</summary>
+    private const int MaxSeriesQueries = 150;
+
+    /// <summary>
+    /// How many distinct episodes (<see cref="EpisodeKey"/>) the copies <paramref name="shows"/> of a series have -- played
+    /// ones only with <paramref name="played"/> true. Read in episode order and capped, enough to tell a couple from
+    /// <see cref="ForYou.EpisodesForFull"/> with a few copies of each, without loading a long show whole.
+    /// </summary>
+    private int CountEpisodes(User user, IReadOnlyCollection<Guid> shows, bool? played)
+        => _library.GetItemList(new InternalItemsQuery(user)
+            {
+                IncludeItemTypes = new[] { BaseItemKind.Episode },
+                AncestorIds = shows.ToArray(),
+                IsVirtualItem = false,
+                IsPlayed = played,
+                OrderBy = new[] { (ItemSortBy.ParentIndexNumber, SortOrder.Ascending), (ItemSortBy.IndexNumber, SortOrder.Ascending) },
+                Limit = EpisodeCountLimit,
+            })
+            .OfType<MediaBrowser.Controller.Entities.TV.Episode>()
+            .Select(EpisodeKey)
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+
+    /// <summary>The most episodes <see cref="CountEpisodes"/> reads for one series.</summary>
+    private const int EpisodeCountLimit = 40;
+
+    /// <summary>An episode told apart across copies of its show: season and number, or its own id without them.</summary>
+    private static string EpisodeKey(MediaBrowser.Controller.Entities.TV.Episode episode)
+        => episode.ParentIndexNumber is { } season && episode.IndexNumber is { } number
+            ? season.ToString(CultureInfo.InvariantCulture) + "x" + number.ToString(CultureInfo.InvariantCulture)
+            : episode.Id.ToString("N", CultureInfo.InvariantCulture);
 
     /// <summary>At most this many seeds are looked up in TMDB per run (the cache covers the next runs).</summary>
     private const int MaxIdLookups = 400;
