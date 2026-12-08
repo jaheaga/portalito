@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.12.1 — 2026-12-08
+
+### Fixed
+
+- **"Series animadas" held half the titles it could.** Popular animated series on TMDB are mostly anime, and `nolang=`
+  drops those after fetching, so the 8 pages a series library read left only ~80 western candidates (73 titles). A
+  library whose row leaves languages out now reads 20 pages (~200 candidates).
+
 ## 1.2.12.0 — 2026-12-08
 
 ### Added

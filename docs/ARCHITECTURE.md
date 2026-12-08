@@ -291,7 +291,9 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   "Animación" and "Series animadas" leave Japanese, Korean and Chinese out (`nolang=ja,ko,zh`, filtered after fetching:
   TMDB's discover can't exclude a language). "Anime nuevo" reads the portal's anime catalog, which also files western
   cartoons, so its shows are kept only when TMDB lists Japan among their countries of origin
-  (`RecentPlanner.IsJapanese`, from the cached `TmdbClient.TasteAsync`); a show TMDB doesn't know stays.
+  (`RecentPlanner.IsJapanese`, from the cached `TmdbClient.TasteAsync`); a show TMDB doesn't know stays. A library
+  whose row leaves languages out reads 20 TMDB pages instead of 8–10 (`RecentSyncTask.FilteredPages`), since the
+  filter drops most of a list of animated series.
 - **Matching a TMDB title to the portal** (`DiscoveryBrowser.PickMatch`): names are compared without the season marker
   and without a trailing version label or bracketed year the portal appends ("- Español Latino", "(2013)"); a movie
   may be up to 3 years off TMDB's date, the closest winning, since the portal often dates a film by its Latin American
