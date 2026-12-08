@@ -679,6 +679,10 @@ public static class RecentPlanner
     public static bool IsJapanese(IReadOnlyCollection<string> countries)
         => countries.Count == 0 || countries.Contains("JP", StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Whether TMDB's genres and countries of origin make a title Japanese animation (anime).</summary>
+    public static bool IsAnime(IReadOnlyCollection<string> genres, IReadOnlyCollection<string> countries)
+        => genres.Contains("Animation", StringComparer.OrdinalIgnoreCase) && countries.Contains("JP", StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// Whether a fresh list of titles looks cut short next to what the library holds -- under half of it, for a library
     /// of 10 or more. The portal hiccuping mid-row leaves a partial row (a few of its searches failed); deleting

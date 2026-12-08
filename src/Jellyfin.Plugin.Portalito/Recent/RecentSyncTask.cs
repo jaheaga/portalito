@@ -52,6 +52,10 @@ public sealed class RecentSyncTask : IScheduledTask
     private readonly LibraryCleaner _cleaner;
     private readonly ILogger<RecentSyncTask> _logger;
 
+    // AniList's fan-voted recommendations for anime seeds ("Para ti"): public, no key. One client for the server's
+    // lifetime, so its week-long cache and its call spacing hold across runs.
+    private static readonly AniListClient AniList = new(new HttpAniListTransport(new HttpClient { Timeout = TimeSpan.FromSeconds(15) }), TimeProvider.System);
+
     private readonly ITaskManager _tasks;
 
     public RecentSyncTask(
@@ -791,7 +795,7 @@ public sealed class RecentSyncTask : IScheduledTask
         IReadOnlyList<TmdbEntry> ranked = Array.Empty<TmdbEntry>();
         if (ForYou.Enough(picked, now))
         {
-            var (lists, failedLists) = await RecommendationsAsync(tmdb, picked, cancellationToken).ConfigureAwait(false);
+            var (lists, failedLists) = await RecommendationsAsync(tmdb, picked, useAniList: true, cancellationToken).ConfigureAwait(false);
 
             // TMDB down for a while: a trending-only list would replace everyone's picks. Left as it was instead.
             if (failedLists * 2 > picked.Count)
@@ -908,8 +912,11 @@ public sealed class RecentSyncTask : IScheduledTask
             var exclude = kept.Select(ForYou.Key).ToHashSet(StringComparer.Ordinal);
             var legacy = ForYou.PickSeeds(kept, now, ForYouModel.Legacy);
             var current = ForYou.PickSeeds(kept, now, ForYouModel.Current);
+            // The previous scoring used TMDB's recommendations only; the current one asks AniList for anime seeds.
             var asked = legacy.Concat(current).DistinctBy(ForYou.Key).ToList();
-            var (fetched, failed) = await RecommendationsAsync(tmdb, asked, cancellationToken).ConfigureAwait(false);
+            var (legacyLists, legacyFailed) = await RecommendationsAsync(tmdb, legacy, useAniList: false, cancellationToken).ConfigureAwait(false);
+            var (currentLists, currentFailed) = await RecommendationsAsync(tmdb, current, useAniList: true, cancellationToken).ConfigureAwait(false);
+            var failed = Math.Max(legacyFailed, currentFailed);
 
             // A run would keep the old row then (ForYouAsync): scoring this one would only lower the totals.
             if (failed * 2 > asked.Count)
@@ -918,18 +925,16 @@ public sealed class RecentSyncTask : IScheduledTask
                 continue;
             }
 
-            var byKey = fetched.ToDictionary(l => ForYou.Key(l.Seed), l => l.Recommended, StringComparer.Ordinal);
-
-            IReadOnlyList<TmdbEntry> RankWith(IReadOnlyList<ForYouSeed> picked, ForYouModel model)
-                => ForYou.Enough(picked, now, model)
-                    ? ForYou.Rank(picked.Select(s => (s, byKey[ForYou.Key(s)])).ToList(), exclude, now, null, model)
+            IReadOnlyList<TmdbEntry> RankWith(IReadOnlyList<(ForYouSeed Seed, IReadOnlyList<TmdbEntry> Recommended)> lists, ForYouModel model)
+                => ForYou.Enough(lists.Select(l => l.Seed), now, model)
+                    ? ForYou.Rank(lists, exclude, now, null, model)
                     : Array.Empty<TmdbEntry>();
 
             IReadOnlyList<string> Found(IReadOnlyList<TmdbEntry> ranked)
                 => hidden.Where(h => ForYou.Hits(ranked, new[] { h }) > 0).Select(h => h.Title).ToList();
 
-            var legacyFound = Found(RankWith(legacy, ForYouModel.Legacy));
-            var currentFound = Found(RankWith(current, ForYouModel.Current));
+            var legacyFound = Found(RankWith(legacyLists, ForYouModel.Legacy));
+            var currentFound = Found(RankWith(currentLists, ForYouModel.Current));
             results.Add(new ForYouCheckUser(
                 who.Name,
                 seeds.Count,
@@ -958,8 +963,12 @@ public sealed class RecentSyncTask : IScheduledTask
         return report;
     }
 
-    /// <summary>TMDB's recommendations for each seed, four at a time; a seed TMDB didn't answer for gets none and is counted.</summary>
-    private static async Task<((ForYouSeed Seed, IReadOnlyList<TmdbEntry> Recommended)[] Lists, int Failed)> RecommendationsAsync(TmdbClient tmdb, IReadOnlyList<ForYouSeed> seeds, CancellationToken cancellationToken)
+    /// <summary>
+    /// The recommendations for each seed, four at a time: for an anime seed with <paramref name="useAniList"/>, AniList's
+    /// (<see cref="AnimeRecommendationsAsync"/>) when it gives at least <see cref="MinAniListEntries"/>; otherwise TMDB's.
+    /// A seed TMDB didn't answer for gets none and is counted.
+    /// </summary>
+    private static async Task<((ForYouSeed Seed, IReadOnlyList<TmdbEntry> Recommended)[] Lists, int Failed)> RecommendationsAsync(TmdbClient tmdb, IReadOnlyList<ForYouSeed> seeds, bool useAniList, CancellationToken cancellationToken)
     {
         var failed = 0;
         using var slots = new SemaphoreSlim(TmdbConcurrency);
@@ -968,6 +977,11 @@ public sealed class RecentSyncTask : IScheduledTask
             await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                if (useAniList && await AnimeRecommendationsAsync(tmdb, seed, cancellationToken).ConfigureAwait(false) is { Count: >= MinAniListEntries } anime)
+                {
+                    return (seed, anime);
+                }
+
                 return (seed, await tmdb.RecommendationsAsync(seed.TmdbId!.Value, seed.IsSeries, cancellationToken).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
@@ -981,6 +995,72 @@ public sealed class RecentSyncTask : IScheduledTask
             }
         })).ConfigureAwait(false);
         return (lists, failed);
+    }
+
+    /// <summary>Fewer AniList recommendations than this for an anime seed (few found on TMDB), and TMDB's are used instead.</summary>
+    private const int MinAniListEntries = 4;
+
+    /// <summary>
+    /// AniList's recommendations for a seed TMDB calls Japanese animation (<see cref="RecentPlanner.IsAnime"/>), each
+    /// turned into its TMDB entry (looked up by its English or romaji title and native one) so it is matched, excluded
+    /// when seen and faded like any other; null when the seed isn't anime or AniList couldn't help. AniList is searched
+    /// by the seed's TMDB English and original names, then the ones Jellyfin has.
+    /// </summary>
+    private static async Task<IReadOnlyList<TmdbEntry>?> AnimeRecommendationsAsync(TmdbClient tmdb, ForYouSeed seed, CancellationToken cancellationToken)
+    {
+        if (seed.TmdbId is not { } id)
+        {
+            return null;
+        }
+
+        var (genres, countries) = await tmdb.TasteAsync(id, seed.IsSeries, cancellationToken).ConfigureAwait(false);
+        if (!RecentPlanner.IsAnime(genres, countries))
+        {
+            return null;
+        }
+
+        var (english, original) = await tmdb.NamesAsync(id, seed.IsSeries, cancellationToken).ConfigureAwait(false);
+        if (await AniList.RecommendationsAsync(new[] { english, original, seed.OriginalTitle, seed.Title }, seed.Year, seed.IsSeries, cancellationToken).ConfigureAwait(false) is not { Count: > 0 } recommended)
+        {
+            return null;
+        }
+
+        var entries = new List<TmdbEntry>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var title in recommended)
+        {
+            var name = title.English ?? title.Romaji!;
+            TmdbInfo? info;
+            try
+            {
+                info = await tmdb.LookupAsync(new TitleQuery(name, title.Native ?? title.Romaji, title.Year, IsSeries: !title.IsMovie), cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                continue; // one title TMDB didn't answer for: the rest still count
+            }
+
+            if (info?.Id is not { } tmdbId)
+            {
+                continue;
+            }
+
+            var entry = new TmdbEntry(
+                tmdbId.ToString(CultureInfo.InvariantCulture),
+                !title.IsMovie,
+                info.Title ?? name,
+                name,
+                info.OriginalTitle ?? title.Native,
+                info.Year ?? title.Year,
+                info.PosterUrl,
+                info.Rating);
+            if (seen.Add(ForYou.Key(entry.IsSeries, entry.Id)))
+            {
+                entries.Add(entry);
+            }
+        }
+
+        return entries;
     }
 
     /// <summary>A file's text, or null when it's missing or can't be read.</summary>

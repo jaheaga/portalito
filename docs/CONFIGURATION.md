@@ -109,7 +109,7 @@ works: [ARCHITECTURE.md](ARCHITECTURE.md#recently-added-the-novedades-libraries)
 
 | Library | Group | Key | Source |
 |---|---|---|---|
-| Para ti · *user* (one per user who can open the channel) | Para ti | `for-you-<user id>`; `for-you` switches all off, new users included | movies and series TMDB recommends from what that user watched, that the portal has; shown only to them, first of all, as wide cards. Trending titles fill in for little history |
+| Para ti · *user* (one per user who can open the channel) | Para ti | `for-you-<user id>`; `for-you` switches all off, new users included | movies and series TMDB recommends from what that user watched (AniList's fan recommendations for anime they watched), that the portal has; shown only to them, first of all, as wide cards. Trending titles fill in for little history |
 | Top 10 de hoy | Top 10 de hoy | `top-10` | TMDB's trending movies and series of the day that the portal has, the first ten, ranked; shared, right after "Para ti", as wide cards with the place drawn on each |
 | Series nuevas / Películas nuevas / Anime nuevo | Novedades | `novedades-series`, `novedades-movies`, `novedades-anime` | the catalog chosen for each (below): the best-rated of its recent releases |
 | Netflix, Apple TV, Disney+, Prime Video, HBO Max, Paramount+ | Streaming platforms | `platform-netflix`, `platform-apple`, `platform-disney`, `platform-prime`, `platform-hbo`, `platform-paramount` | each network's own series on TMDB |

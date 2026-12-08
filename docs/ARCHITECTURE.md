@@ -358,6 +358,12 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
     `RecentLibraries.Order` pins it to the front of its owner's `OrderedViews` on every run.
   - **Seeds:** the user's played, in-progress and favorite movies and episodes (as their series), in the libraries and
     the channel, plus imported history. TMDB ids come from the provider ids, otherwise from a cached lookup.
+  - **Anime seeds** (`RecentSyncTask.AnimeRecommendationsAsync`, `AniListClient`): a seed TMDB lists as Animation from
+    Japan (`RecentPlanner.IsAnime`) takes AniList's fan-voted recommendations instead of TMDB's, which are weak for
+    anime. AniList (public GraphQL, no key) is searched by the seed's TMDB English and original names and accepted on an
+    exact name of the same kind within 2 years; its Japanese, non-adult, upvoted recommendations (12, best-rated first)
+    are each looked up on TMDB so they match, exclude and fade like any other entry. Fewer than 4, or AniList down, and
+    TMDB's are used. Calls are spaced 700 ms apart (AniList allows 90 a minute); answers are cached a week.
   - **Seed weight** (`ForYou.Weight`): recency (90-day half-life, `ForYou.HalfLife`) × 1.5 for a favorite ×
     engagement (`ForYou.Engagement`): a series 0.5 + 0.7 × min(1, distinct episodes played / 6) (episodes counted once
     across the show's copies, by season and number); otherwise 1.2 finished, 1.0 not. A dropped title weighs −0.5:
