@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.11.0 — 2026-12-08
+
+### Changed
+
+- **"Para ti" weighs what was actually watched.** A series counts by its distinct episodes played (full from 6); a
+  title started and dropped (a movie left before 20%, a series left after at most 2 episodes with more waiting, 14
+  days untouched, not a favorite) now counts against what it recommends. Live TV items are no longer seeds.
+- **"Para ti" is more varied.** One watched title brings at most 3 recommendations before every other one has had as
+  many, so the row isn't all "more of the last show".
+- **"Para ti" titles you keep skipping fade.** A title left unplayed in the row's first 16 places loses 10% per day
+  you were active (`portalito/parati/shown-<user>.json`), trending top-ups included; forgotten after 30 days out of
+  the row.
+- **Home rows move a little every day.** Platform, genre, series and custom rows lead with up to 2 titles released in
+  the last 30 days, then titles from the whole library that stay about 3 days each (about a third changes daily), in a
+  new order each day. The new movies, series and anime rows keep their titles and move each up to 6 places a day.
+
+### Added
+
+- **`GET Portalito/Admin/ForYouCheck`** (admin): hides each user's 5 latest watched titles and counts how many the
+  current and the previous "Para ti" scoring recommend back in the first 24. Read-only.
+
 ## 1.2.10.1 — 2026-12-08
 
 ### Fixed
