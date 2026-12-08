@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.12.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.12.0/Portalito_1.2.12.0.zip",
+        "checksum": "a09effa47ee062b3f2f9262f7633d1fc",
+        "changelog": "### Added Anime rows of their own. New built-in libraries \"Pel\u00edculas de anime\" and \"Anime\" (Japanese-language titles) and \"Series animadas\" (western animated series, children's shows included). \"Animaci\u00f3n\" is now western only. \"Para ti\" recommends anime like an anime fan would. For anime someone\u2026",
+        "timestamp": "2026-12-08T20:18:06Z"
+      },
+      {
         "version": "1.2.11.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.11.0/Portalito_1.2.11.0.zip",
