@@ -116,6 +116,16 @@ public sealed class RecentSyncTask : IScheduledTask
 
     private const int MoviePages = 10;
 
+    /// <summary>
+    /// TMDB pages a library reads when its row leaves languages out (<c>nolang=</c>): those are dropped after fetching,
+    /// so a list mostly in them (popular animated series are mostly anime) needs more pages to fill the library.
+    /// </summary>
+    internal const int FilteredPages = 20;
+
+    /// <summary>How many TMDB pages a category library built from <paramref name="row"/> reads.</summary>
+    internal static int LibraryPages(FeaturedRow row, bool series)
+        => TmdbLists.ExcludedLanguages(row).Count > 0 ? FilteredPages : series ? SeriesPages : MoviePages;
+
     // A row browser for libraries that define their own rows when no Destacado rows are configured (services.Discovery
     // is null then); kept across runs for its title-match cache, rebuilt if the TMDB client changes.
     private Catalog.DiscoveryBrowser? _ownBrowser;
@@ -565,7 +575,7 @@ public sealed class RecentSyncTask : IScheduledTask
 
             // The library reads more of the TMDB list than the browsing row does.
             var series = library.Shows;
-            var parameters = new Dictionary<string, string>(row.Params, StringComparer.OrdinalIgnoreCase) { ["pages"] = (series ? SeriesPages : MoviePages).ToString(CultureInfo.InvariantCulture) };
+            var parameters = new Dictionary<string, string>(row.Params, StringComparer.OrdinalIgnoreCase) { ["pages"] = LibraryPages(row, series).ToString(CultureInfo.InvariantCulture) };
             var definition = new FeaturedRow(row.Label, row.Source, parameters);
             targets.Add(new Target(
                 library.Key,
@@ -751,7 +761,7 @@ public sealed class RecentSyncTask : IScheduledTask
         IReadOnlyList<RowTitle> row;
         try
         {
-            row = await browser.RowAsync(services.Portal, definition, CategoryCap, TmdbLists.MaxLibraryPages, cancellationToken).ConfigureAwait(false);
+            row = await browser.RowAsync(services.Portal, definition, CategoryCap, Math.Max(TmdbLists.MaxLibraryPages, FilteredPages), cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is PortalException or HttpRequestException or System.Text.Json.JsonException
                                    || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))

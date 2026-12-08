@@ -57,6 +57,16 @@ public class LibraryPresetsTests
     }
 
     [Fact]
+    public void A_library_row_that_leaves_languages_out_reads_more_tmdb_pages()
+    {
+        FeaturedRow Row(string key) => Assert.Single(DiscoveryBrowser.ParseRows(LibraryPresets.All.Single(p => p.Key == key).Row));
+
+        Assert.Equal(RecentSyncTask.FilteredPages, RecentSyncTask.LibraryPages(Row("series-animated"), series: true));
+        Assert.Equal(RecentSyncTask.FilteredPages, RecentSyncTask.LibraryPages(Row("genre-animation"), series: false));
+        Assert.True(RecentSyncTask.LibraryPages(Row("series-anime"), series: true) < RecentSyncTask.FilteredPages);
+    }
+
+    [Fact]
     public void Presets_follow_the_agreed_home_order()
     {
         Assert.Equal(
