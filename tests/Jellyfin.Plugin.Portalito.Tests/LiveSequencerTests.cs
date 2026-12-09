@@ -58,15 +58,50 @@ public class LiveSequencerTests
     }
 
     [Fact]
-    public void Segments_are_told_apart_by_their_uri_without_the_query_and_everything_else_passes_through()
+    public void A_segment_is_recognized_by_its_file_name_on_another_cdn_host_or_token_path()
     {
         var sequencer = new LiveSequencer();
-        var first = sequencer.Renumber(Playlist(5, "http://cdn.test/live/a.ts", "b.ts"), Base);
-        var again = sequencer.Renumber(Playlist(9, "a.ts", "http://cdn.test/live/b.ts"), Base); // same files, other spelling
+        sequencer.Renumber(Playlist(5, "http://edge-a.test/live/ch/a.ts", "http://edge-a.test/live/ch/b.ts"), Base);
+
+        // A failover to another edge, then a panel that puts a fresh token in the path: the same files, not new ones.
+        Assert.Equal(5, Sequence(sequencer.Renumber(Playlist(9, "http://edge-b.test/live/ch/a.ts", "http://edge-b.test/live/ch/b.ts"), Base)));
+        Assert.Equal(6, Sequence(sequencer.Renumber(Playlist(2, "http://p.test/hlsr/T2/ch/b.ts", "http://p.test/hlsr/T2/ch/c.ts"), Base)));
+    }
+
+    [Fact]
+    public void Segments_that_differ_only_by_query_are_left_alone()
+    {
+        var sequencer = new LiveSequencer();
+        const string byQuery = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n#EXTINF:5,\nseg.ts?n=1\n#EXTINF:5,\nseg.ts?n=2\n";
+
+        Assert.Equal(byQuery, sequencer.Renumber(byQuery, Base));
+        Assert.Equal(100, Sequence(sequencer.Renumber(byQuery, Base)));
+    }
+
+    [Fact]
+    public void Everything_but_the_sequence_passes_through()
+    {
+        var sequencer = new LiveSequencer();
+        var first = sequencer.Renumber(Playlist(5, "a.ts", "b.ts"), Base);
+        var again = sequencer.Renumber(Playlist(9, "a.ts", "b.ts"), Base);
 
         Assert.Equal(5, Sequence(again));
         Assert.Contains("#EXT-X-TARGETDURATION:6", again, StringComparison.Ordinal);
         Assert.Equal(first.Split('\n').Length, again.Split('\n').Length);
+    }
+
+    [Fact]
+    public void A_channel_keeps_its_numbers_while_watched_and_is_forgotten_once_idle()
+    {
+        var registry = new LiveSequencers();
+        var start = DateTimeOffset.UnixEpoch;
+        var sequencer = registry.For("portal:ch", start);
+
+        Assert.Same(sequencer, registry.For("portal:ch", start + TimeSpan.FromMinutes(20)));
+        registry.For("portal:other", start + TimeSpan.FromMinutes(20) + LiveSequencers.IdleAfter + TimeSpan.FromSeconds(1));
+
+        Assert.Equal(1, registry.Count);
+        Assert.NotSame(sequencer, registry.For("portal:ch", start + TimeSpan.FromHours(2)));
     }
 
     [Fact]

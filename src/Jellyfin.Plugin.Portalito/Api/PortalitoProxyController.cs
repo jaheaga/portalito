@@ -124,6 +124,7 @@ public class PortalitoProxyController : ControllerBase
                     var upstream = xtream.Client.LiveUrl(streamId, ext);
                     var playlist = await services.Proxy.GetXtreamPlaylistAsync(
                         upstream,
+                        id,
                         // Mask the account credentials the panel embeds in each segment URL before signing it into the
                         // served playlist; xseg.ts restores them server-side. Keeps credentials out of the m3u8 body.
                         url => services.Signer.XtreamSegmentUrl(xtream.Client.MaskCredentials(url), Proxy.PortalitoProxyService.SegmentUrlValidity),
@@ -396,11 +397,6 @@ public class PortalitoProxyController : ControllerBase
     /// <summary>How many times a video's upstream connection is reopened when it breaks mid-stream.</summary>
     internal const int MaxResumes = 3;
 
-    /// <param name="reopen">
-    /// For a file (VOD): opens the same file again from a byte range (<c>bytes=N-M</c>), so a CDN connection that breaks
-    /// mid-stream is picked up where it stopped instead of ending the player's stream early (ffmpeg takes a short read
-    /// for the end of the file and playback just stops). Null for live segments (short, and retried by the player).
-    /// </param>
     /// <summary>
     /// Sends a live segment read whole (<see cref="PortalitoProxyService.FetchWholeSegmentAsync"/>) with its exact length,
     /// or its upstream status with no body. Says so in the log when the CDN broke off and the segment had to be fetched
@@ -414,7 +410,7 @@ public class PortalitoProxyController : ControllerBase
                 "Live {Channel}: the CDN broke off a segment {Count} time(s); {Outcome}",
                 channel,
                 segment.Refetches,
-                segment.Body is null ? "gave up (502)" : "sent whole after fetching it again");
+                segment.Body is null ? $"gave up ({(int)segment.Status})" : "sent whole after fetching it again");
         }
 
         if (segment.Body is not { } body)
@@ -440,6 +436,11 @@ public class PortalitoProxyController : ControllerBase
         return new EmptyResult();
     }
 
+    /// <param name="reopen">
+    /// For a file (VOD): opens the same file again from a byte range (<c>bytes=N-M</c>), so a CDN connection that breaks
+    /// mid-stream is picked up where it stopped instead of ending the player's stream early (ffmpeg takes a short read
+    /// for the end of the file and playback just stops). Null for anything else.
+    /// </param>
     private async Task<IActionResult> RelayAsync(HttpResponseMessage upstream, string contentType, bool forwardRangeHeaders, CancellationToken cancellationToken, Func<string, CancellationToken, Task<HttpResponseMessage>>? reopen = null)
     {
         // ffmpeg (transcoding, not just relaying) can read this response far slower and burstier than a plain

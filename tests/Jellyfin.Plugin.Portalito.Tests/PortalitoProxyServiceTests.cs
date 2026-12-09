@@ -502,6 +502,26 @@ public class PortalitoProxyServiceTests
     }
 
     [Fact]
+    public async Task A_refetch_whose_connection_fails_is_tried_again_while_attempts_remain()
+    {
+        var full = new byte[] { 0x47, 1, 2, 3 };
+        var opens = 0;
+
+        var whole = await _service.FetchWholeSegmentAsync(
+            _ => ++opens switch
+            {
+                1 => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new BreakingContent(full, breakAfter: 2) }),
+                2 => Task.FromException<HttpResponseMessage>(new HttpRequestException("connection refused")),
+                _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(full) }),
+            },
+            default);
+
+        Assert.Equal(full, whole.Body);
+        Assert.Equal(2, whole.Refetches);
+        Assert.Equal(3, opens);
+    }
+
+    [Fact]
     public async Task A_segment_error_status_comes_back_as_is_without_a_body()
     {
         _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new ByteArrayContent(new byte[] { 1 }) };
