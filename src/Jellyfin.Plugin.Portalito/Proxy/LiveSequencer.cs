@@ -7,8 +7,9 @@ namespace Jellyfin.Plugin.Portalito.Proxy;
 /// Keeps one live channel's segment numbers steady when the CDN shifts its own numbering by a segment or two for the
 /// same files. Every playlist goes out with the CDN's <c>#EXT-X-MEDIA-SEQUENCE</c> plus a per-channel offset; the
 /// offset only moves when files already served would otherwise change number by at most <see cref="MaxShift"/> (two or
-/// more of them agreeing, or a single one that doesn't take the newest number back). Anything further off -- a restart,
-/// a recycled name, another CDN -- is served as the CDN numbered it, as without this class.
+/// more of them agreeing, or a single one that doesn't take the newest number back from the last list's). Anything
+/// further off -- a restart, a recycled name, another CDN -- moves with the CDN's numbering (keeping the offset already
+/// learned), never by a number this class made up.
 /// </summary>
 /// <remarks>
 /// ffmpeg's HLS demuxer follows a live playlist by sequence number alone. The portal's CDN now and then lists the same

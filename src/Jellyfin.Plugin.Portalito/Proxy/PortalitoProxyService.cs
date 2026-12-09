@@ -39,10 +39,11 @@ public sealed partial class PortalitoProxyService
     public const int MaxWholeSegment = 32 * 1024 * 1024;
 
     /// <summary>
-    /// How long one live segment may take in all -- opening, refetches and stalls together -- before it is given up
-    /// (504): past that it has likely left the live window, and the player is better off moving on.
+    /// How long a live segment may take once its first fetch has answered -- reading it, and any refetches and stalls
+    /// after a break -- before it is given up (504): past that it has likely left the live window, and the player is
+    /// better off moving on. The first open keeps its own budget (<see cref="OpenSegmentAsync"/>'s retries).
     /// </summary>
-    public static readonly TimeSpan SegmentDeadline = TimeSpan.FromSeconds(45);
+    public static readonly TimeSpan SegmentDeadline = TimeSpan.FromSeconds(20);
 
     /// <summary>How long a live segment's body may go without a single byte before the fetch counts as stalled and is retried.</summary>
     public static readonly TimeSpan SegmentBodyTimeout = TimeSpan.FromSeconds(10);
@@ -394,15 +395,20 @@ public sealed partial class PortalitoProxyService
     /// </remarks>
     public async Task<WholeSegment> FetchWholeSegmentAsync(Func<CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
     {
+        // Armed once the first fetch has answered (below): the first open has OpenSegmentAsync's own retries and budget.
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(SegmentDeadline);
         string? lastBreak = null;
         for (var attempt = 0; ; attempt++)
         {
             HttpResponseMessage? response = null;
             try
             {
-                response = await open(deadline.Token).ConfigureAwait(false);
+                response = await open(attempt == 0 ? cancellationToken : deadline.Token).ConfigureAwait(false);
+                if (attempt == 0)
+                {
+                    deadline.CancelAfter(SegmentDeadline);
+                }
+
                 if (!response.IsSuccessStatusCode)
                 {
                     return new WholeSegment(response.StatusCode, null, attempt, lastBreak is null ? null : $"upstream answered {(int)response.StatusCode} after {attempt} break(s) (last: {lastBreak})");
