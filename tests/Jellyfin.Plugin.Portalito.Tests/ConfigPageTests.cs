@@ -16,7 +16,7 @@ namespace Jellyfin.Plugin.Portalito.Tests;
 public class ConfigPageTests
 {
     // Set programmatically (generated on first use / a one-time migration flag / learned), deliberately not on the page.
-    private static readonly string[] NotOnThePage = { nameof(PluginConfiguration.ProxySigningSecret), nameof(PluginConfiguration.FeaturedRowsSeeded), nameof(PluginConfiguration.DiscoveredSeeds) };
+    private static readonly string[] NotOnThePage = { nameof(PluginConfiguration.ProxySigningSecret), nameof(PluginConfiguration.FeaturedRowsSeeded), nameof(PluginConfiguration.DiscoveredSeeds), nameof(PluginConfiguration.LiveDeviceSerials) };
 
     private static readonly Lazy<string> Html = new(() =>
     {
@@ -120,11 +120,12 @@ public class ConfigPageTests
                 "text" => new[] { "text", "password", "url", "hidden" },
                 "list" => new[] { "textarea" },
                 "select" => new[] { "select" },
+                "number" => new[] { "number" },
                 _ => Array.Empty<string>(),
             };
             Assert.Contains(control, expected);
             var property = typeof(PluginConfiguration).GetProperty(id)!.PropertyType;
-            Assert.Equal(type == "bool" ? typeof(bool) : typeof(string), property);
+            Assert.Equal(type switch { "bool" => typeof(bool), "number" => typeof(int), _ => typeof(string) }, property);
         }
     }
 
@@ -151,6 +152,7 @@ public class ConfigPageTests
 
         // Learned by the plugin itself (not on the page; listed in .env.example only for reference).
         keys.Remove(Normalize(nameof(PluginConfiguration.DiscoveredSeeds)));
+        keys.Remove(Normalize(nameof(PluginConfiguration.LiveDeviceSerials)));
         Assert.Empty(keys.Except(registry));
         Assert.Empty(registry.Except(keys));
     }

@@ -52,12 +52,12 @@ public class ConnectionTesterTests
     }
 
     [Fact]
-    public async Task Without_an_account_live_tv_is_a_warning_not_an_error()
+    public async Task Without_extra_devices_live_tv_plays_one_channel_at_a_time()
     {
         var live = Check(await Run(), "Live TV");
 
-        Assert.Equal("warning", live.Status);
-        Assert.Contains("needs a Portalito account", live.Message);
+        Assert.Equal("ok", live.Status);
+        Assert.Contains("one channel at a time", live.Message);
     }
 
     [Fact]
@@ -91,6 +91,7 @@ public class ConnectionTesterTests
 
         Assert.Equal("error", portal.Status);
         Assert.Contains("aaa100027", portal.Message);
+        Assert.Equal("error", Check(await Run(), "Live TV").Status);
     }
 
     [Fact]

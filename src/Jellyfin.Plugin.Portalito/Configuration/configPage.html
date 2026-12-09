@@ -128,7 +128,7 @@
                         <div class="inputContainer">
                             <label class="inputLabel inputLabelUnfocused" for="AccountEmail">Account email</label>
                             <input id="AccountEmail" type="text" is="emby-input" autocomplete="off" aria-describedby="AccountEmail-desc" />
-                            <div class="fieldDescription" id="AccountEmail-desc">Needed for live TV. Leave email and password empty to use anonymous device activation (catalog and VOD only). An account holds one session at a time, so a dedicated account avoids signing out your phone &mdash; or another server using the same one.</div>
+                            <div class="fieldDescription" id="AccountEmail-desc">Optional. Leave email and password empty to use anonymous device activation; live TV, the catalog and VOD work either way. An account holds one session at a time, so a dedicated account avoids signing out your phone &mdash; or another server using the same one.</div>
                         </div>
                         <div class="inputContainer">
                             <label class="inputLabel inputLabelUnfocused" for="AccountPassword">Account password</label>
@@ -138,6 +138,11 @@
                             <label class="inputLabel inputLabelUnfocused" for="DeviceSn">Device serial</label>
                             <input id="DeviceSn" type="password" is="emby-input" autocomplete="new-password" aria-describedby="DeviceSn-desc" />
                             <div class="fieldDescription" id="DeviceSn-desc">Leave empty to provision a free device automatically; its serial is then saved here.</div>
+                        </div>
+                        <div class="inputContainer">
+                            <label class="inputLabel inputLabelUnfocused" for="LiveExtraDevices">Extra live devices</label>
+                            <input id="LiveExtraDevices" type="number" min="0" max="8" step="1" is="emby-input" aria-describedby="LiveExtraDevices-desc" />
+                            <div class="fieldDescription" id="LiveExtraDevices-desc">The portal plays one live channel per device or account. With this many extra free devices (registered automatically), this many more different channels play at once without cutting each other off. 0 = one channel at a time; empty = the default (2).</div>
                         </div>
                     </fieldset>
 
@@ -672,10 +677,10 @@
 
             // ---- The field registry: one entry per setting on the page. Load, save, import, export and the
             // unsaved-changes check all walk it. Types: text (input), bool (checkbox), select, list (a textarea shown one
-            // item per line, stored ';'-separated so .env stays one line). ----
+            // item per line, stored ';'-separated so .env stays one line), number (a whole-number input; blank = default). ----
             var fields = [
                 ['Hosts', 'text'], ['TripleDesKeyHex', 'text'], ['AppId', 'text'], ['ApkVersion', 'text'],
-                ['AccountEmail', 'text'], ['AccountPassword', 'text'], ['DeviceSn', 'text'],
+                ['AccountEmail', 'text'], ['AccountPassword', 'text'], ['DeviceSn', 'text'], ['LiveExtraDevices', 'number'],
                 ['DeviceDrmId', 'text'], ['DeviceToken', 'text'], ['DeviceReserve1', 'text'],
                 ['Catalogs', 'text'], ['PortalCode', 'text'], ['ApiBasePath', 'text'], ['PortalApkVer', 'text'], ['PortalSpkgVer', 'text'],
                 ['RequestSignSecret', 'text'], ['LoginPasswordSalt', 'text'], ['SnTokenSalt', 'text'], ['PortalUserAgent', 'text'],
@@ -692,7 +697,7 @@
                 ['ProxyBaseUrl', 'text']
             ].map(function (f) { return { id: f[0], type: f[1] }; });
             // The server's defaults for settings a blank import or a missing value falls back to.
-            var defaults = { PlaybackSource: 'PortalOnly', LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, RotateRows: true, PersonalRowOrder: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, FeaturedRow: true, BecauseYouWatchedRows: true, LogoOnCards: true, TvSafePlayback: true, WarmUpOnOpen: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
+            var defaults = { PlaybackSource: 'PortalOnly', LiveExtraDevices: 2, LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, RotateRows: true, PersonalRowOrder: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, FeaturedRow: true, BecauseYouWatchedRows: true, LogoOnCards: true, TvSafePlayback: true, WarmUpOnOpen: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
 
             // The Novedades libraries' catalog pickers live inside their library cards (built below), so they're created
             // up front -- the registry needs them before the library list arrives. Plain selects styled like
@@ -752,6 +757,8 @@
                     input.value = P.splitList(value).join('\n');
                 } else if (catalogFields[f.id]) {
                     fillCatalogPicker(input, value);
+                } else if (f.type === 'number') {
+                    input.value = value == null || value === '' ? String(defaults[f.id] || 0) : String(value);
                 } else if (f.type === 'select') {
                     setSelect(input, value == null || value === '' ? defaults[f.id] : value);
                 } else if (f.id === 'Catalogs') {
@@ -764,6 +771,12 @@
             function getField(f) {
                 var input = el(f.id);
                 if (f.type === 'bool') { return input.checked; }
+                if (f.type === 'number') {
+                    // Kept within the control's own min/max: the server clamps too, and the page should show what is used.
+                    var n = parseInt(input.value, 10);
+                    if (isNaN(n)) { return defaults[f.id] || 0; } // blank = the default, as on import
+                    return Math.max(Number(input.min || n), Math.min(Number(input.max || n), n));
+                }
                 if (f.type === 'list') {
                     var lines = P.splitList(input.value);
                     // Unchanged lists keep their exact saved text (a migration compares it to old defaults).

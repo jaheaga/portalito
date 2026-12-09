@@ -69,8 +69,44 @@ itself instead of breaking Jellyfin's channel listing.
 
 ### Account login
 
-`v8/login` with `MD5(password + LoginPasswordSalt)`. Live TV needs an account; catalog and VOD work with an
-anonymous device.
+`v8/login` with `MD5(password + LoginPasswordSalt)`. Live TV, the catalog and VOD all work with an anonymous device
+too (measured 2026-12-09). An account holds one session: signing it in on a second device answers the first with
+`aaa100083` on every call.
+
+### Live identities (several channels at once)
+
+The portal grants **one live license per identity** (device or account): a second channel's `startPlayLive` makes the
+first one's CDN answer 409, and the two then take the license from each other every few seconds. Measured 2026-12-09:
+one device with two channels bounced every 15–20 s; four devices played three different channels (two on one) for
+2.5 min with no 409.
+
+- `LiveExtraDevices` extra free devices are built next to the main client (`PortalitoRuntime.BuildLiveDevices`): the
+  main options without the account, each with its own serial from `LiveDeviceSerials` (blank: it provisions itself and
+  its serial is saved in its slot; that save is in no fingerprint, so it doesn't rebuild anything).
+- `LiveIdentityPool` (main client first, then the extras) gives each live channel being watched one identity. The same
+  channel keeps it (viewers of one channel share a session). Each request holds its lease until it ends (`Leave`), and a
+  channel with a request in progress is never released or taken over, however slow the CDN. A minute with none
+  (`IdleRelease`) gives the identity back. When all are busy a new channel's playlist takes the identity of one quiet for
+  25 s (`ReclaimAfter`: somebody flipping channels), else gets 503 instead of taking one away. A segment request only takes
+  a healthy free identity (after a rebuild the pool starts empty), never one in use.
+- An identity that is signed out or can't sign in (`PortalClient.IsIdentityError`; not a fault of the channel such as no
+  license or no CDN, `LiveChannelException`, nor a transport error on a play request), or whose 409 outlives a re-resolve
+  made by that same request (and still the cached one), is avoided for 10 min (`FailedPause`); a sign-in the portal
+  answered with another error code, for 1 min -- unless its channel has moved off it since (the failure may be the new
+  channel's license). Leases carry their turn (`Tenure`), so a request from an earlier turn can't end a later one's. Its channel keeps it until a healthy one is free and then moves, within the
+  same playlist request, so a refused channel can't snatch it from under a viewer.
+- Resolves run one at a time per identity and only while the channel still holds it, checked before and after
+  (`LiveIdentityPool.ResolveAsync`, `LiveIdentityLostException`): a late resolve for a channel that moved off would take
+  the license of the channel now playing there.
+- Changing `LiveExtraDevices` between two non-zero counts resizes the pool in place (existing slots keep their client,
+  channels on remaining identities keep them, sessions stay); to or from 0 the proxy is rebuilt around the same main
+  client (no new sign-in).
+- Known limits: a settings-page Save that races an extra device's registration can drop its serial from the saved XML
+  (the device is re-registered after the next restart); `LiveDeviceSerials` isn't on the page, so a serial the portal no
+  longer knows (without `SnTokenSalt` to re-provision) is cleared by editing the XML.
+- The proxy caches live sessions per channel **and** identity (`channel#index`), and a channel that gets an identity anew
+  drops the session cached under that key (the identity has played another channel since).
+- With 0 extra devices there is no pool: every channel uses the main client, as before.
 
 ## The channel tree
 
@@ -494,7 +530,8 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
 
 - Upstream segment/VOD/image requests must answer with headers within 20 s (`HeadersTimeout`; scoped to the wait
   for headers, never the body), so a stalled CDN fails over instead of hanging.
-- A live playlist answering 409 (license in use elsewhere) re-resolves at most once per 30 s (`ConflictBackoff`).
+- A live playlist answering 409 (license in use elsewhere) re-resolves at most once per 30 s (`ConflictBackoff`), on the
+  same identity (see "Live identities").
 - Portal live playlists keep steady sequence numbers (`LiveSequencer`, one per channel in `LiveSequencers`, owned by the
   runtime so a proxy rebuild keeps them): the CDN's MEDIA-SEQUENCE plus an offset that moves only when files already
   served (told apart by file name) confirm a shift of at most 2. The CDN sometimes lists the same files one number off,

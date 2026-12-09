@@ -193,7 +193,7 @@ public class StreamResolutionTests
         });
         var client = new PortalClient(Options(), transport);
 
-        var ex = await Assert.ThrowsAsync<PortalException>(() => client.ResolveLiveAsync("chan1"));
+        var ex = await Assert.ThrowsAsync<LiveChannelException>(() => client.ResolveLiveAsync("chan1"));
         Assert.Contains("cfl", ex.Message);
     }
 
@@ -203,7 +203,7 @@ public class StreamResolutionTests
         var transport = Portal((t, r) => t.Ok(new JsonObject { ["liveAddressList"] = new JsonArray() }));
         var client = new PortalClient(Options(), transport);
 
-        await Assert.ThrowsAsync<PortalException>(() => client.ResolveLiveAsync("chan1"));
+        await Assert.ThrowsAsync<LiveChannelException>(() => client.ResolveLiveAsync("chan1"));
     }
 
     [Fact]
@@ -214,7 +214,7 @@ public class StreamResolutionTests
             : Slb(t, Cdn("live", "http://x.test", "sign_type=cfl&token=short")));
         var client = new PortalClient(Options(), transport);
 
-        await Assert.ThrowsAsync<PortalException>(() => client.ResolveLiveAsync("chan1"));
+        await Assert.ThrowsAsync<LiveChannelException>(() => client.ResolveLiveAsync("chan1"));
     }
 
     [Fact]

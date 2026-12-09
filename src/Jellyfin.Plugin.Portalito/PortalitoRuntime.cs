@@ -20,7 +20,8 @@ public sealed record PortalitoServices(
     string? ChannelImageUrl = null,
     XtreamCatalog? Xtream = null,
     Configuration.PlaybackSourceMode PlaybackSource = Configuration.PlaybackSourceMode.PortalOnly,
-    bool ShowIptvLiveTab = false);
+    bool ShowIptvLiveTab = false,
+    IReadOnlyList<PortalClient>? LiveDevices = null);
 
 public interface IPortalitoServicesProvider
 {
@@ -45,7 +46,12 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
     private readonly Action _saveConfig;
     private readonly TimeProvider _clock;
     private readonly Func<string>? _localBaseUrl;
+    private readonly Microsoft.Extensions.Logging.ILogger? _liveLogger;
     private readonly object _gate = new();
+    // Every configuration write from a background callback (a device serial, discovery seeds) and from Get: several clients
+    // may register devices at once (the connection test signs every extra device in together), and two saves writing the
+    // plugin's XML at the same time can fail or tear it.
+    private readonly object _saveGate = new();
 
     // Created once and shared by every rebuild: none of them depends on the configuration (the portal's one only on
     // the TLS switch, so there are at most two). Rebuilding them on every config save leaked a connection pool per
@@ -77,7 +83,8 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
     // The parts rebuilt only when their own settings change (see Build): a new portal client means a new login -- with an
     // account that signs out whatever else holds it -- and a new proxy drops the live/VOD sessions of whatever is playing,
     // so a TMDB key or a Destacado row must not cause either.
-    private (PortalClient Portal, ProxyUrlSigner Signer, PortalitoProxyService Proxy)? _core;
+    private Core? _core;
+    private int _coreLiveExtraDevices;
     private string? _coreFingerprint;
     private string? _coreDeviceSn;
     private volatile string? _selfProvisionedSn;
@@ -94,8 +101,10 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
     /// This server's own address as ffmpeg (running on it) reaches it, used when the proxy base URL is left empty.
     /// Jellyfin knows its port, HTTPS setting and base path; a hand-typed default doesn't.
     /// </param>
-    public PortalitoRuntime(Func<PluginConfiguration> getConfig, Action saveConfig, TimeProvider clock, Func<string>? localBaseUrl = null)
+    /// <param name="liveLogger">Where the live identity pool logs which channel plays on which identity; null: nowhere.</param>
+    public PortalitoRuntime(Func<PluginConfiguration> getConfig, Action saveConfig, TimeProvider clock, Func<string>? localBaseUrl = null, Microsoft.Extensions.Logging.ILogger? liveLogger = null)
     {
+        _liveLogger = liveLogger;
         _getConfig = getConfig;
         _saveConfig = saveConfig;
         _clock = clock;
@@ -109,8 +118,11 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
             var config = _getConfig();
             if (string.IsNullOrEmpty(config.ProxySigningSecret))
             {
-                config.ProxySigningSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
-                _saveConfig();
+                lock (_saveGate)
+                {
+                    config.ProxySigningSecret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+                    _saveConfig();
+                }
             }
 
             var fingerprint = Fingerprint(config);
@@ -156,9 +168,19 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
             _coreFingerprint = coreFingerprint;
             _selfProvisionedSn = null;
         }
+        else if (LiveDeviceCount(config) != _coreLiveExtraDevices)
+        {
+            // Only the number of live devices changed. Between two non-zero counts the pool is resized in place, so the
+            // proxy and every session playing stay; to or from 0 (no pool at all) the proxy is rebuilt around the same main
+            // client -- a new main client would sign in again, and with an account sign out whatever else uses it.
+            _core = _core.Pool is { } pool && LiveDeviceCount(config) > 0
+                ? ResizeLiveDevices(_core, pool, config)
+                : WithLiveDevices(_core, config);
+        }
 
+        _coreLiveExtraDevices = LiveDeviceCount(config);
         _coreDeviceSn = config.DeviceSn;
-        var (portal, signer, proxy) = _core.Value;
+        var (portal, signer, proxy, liveDevices) = (_core.Portal, _core.Signer, _core.Proxy, _core.LiveDevices);
 
         if (_catalogs is not { } catalogs || catalogs.Catalogs != config.Catalogs)
         {
@@ -198,10 +220,10 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
             : null;
         // The "TV IPTV" live tab only makes sense when the IPTV source is configured; the flag is ignored otherwise.
         var showIptvLiveTab = xtream is not null && config.ShowIptvLiveTab;
-        return new PortalitoServices(portal, signer, proxy, catalogs.Browser, tmdb, epgZone, epgZoneProblem, discovery, channelImage, xtream, config.PlaybackSourceMode(), showIptvLiveTab);
+        return new PortalitoServices(portal, signer, proxy, catalogs.Browser, tmdb, epgZone, epgZoneProblem, discovery, channelImage, xtream, config.PlaybackSourceMode(), showIptvLiveTab, liveDevices);
     }
 
-    private (PortalClient Portal, ProxyUrlSigner Signer, PortalitoProxyService Proxy) BuildCore(PluginConfiguration config)
+    private Core BuildCore(PluginConfiguration config)
     {
         var options = PortalOptions.FromConfiguration(config);
         if (!_portalHttp.TryGetValue(config.SkipPortalTlsVerification, out var portalHttp))
@@ -217,8 +239,11 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
                 // A discovery turned up fresher bootstrap seeds: record them so a later restart can still reach the
                 // discovery service after the configured Hosts are retired. Into the current configuration (see the
                 // device-serial note below); kept out of the fingerprint, so this write never rebuilds the runtime.
-                _getConfig().DiscoveredSeeds = string.Join(',', seeds);
-                _saveConfig();
+                lock (_saveGate)
+                {
+                    _getConfig().DiscoveredSeeds = string.Join(',', seeds);
+                    _saveConfig();
+                }
             })
             : null;
         var portal = new PortalClient(options, transport, provisionedSn =>
@@ -226,17 +251,123 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
             // A fresh free-tier device was registered: persist its serial so later activations reuse it. Into the current
             // configuration, not the one this client was built from: Jellyfin swaps the instance on every save, and a
             // serial written to a replaced one was lost (so every re-authentication provisioned yet another device).
-            _selfProvisionedSn = provisionedSn;
-            _getConfig().DeviceSn = provisionedSn;
-            _saveConfig();
+            lock (_saveGate)
+            {
+                _selfProvisionedSn = provisionedSn;
+                _getConfig().DeviceSn = provisionedSn;
+                _saveConfig();
+            }
         },
         _clock,
         slbDiscovery);
         var signer = new ProxyUrlSigner(config.ProxySigningSecret, ProxyBaseUrl(config), _clock);
         var contentAuth = BuildContentAuthSigner(config);
-        var proxy = new PortalitoProxyService(_upstream, portal, signer, contentAuth, new ProxyIdentity(options.AppId, options.ApkVersion, options.CdnUserAgent), _clock, _liveSequencers);
-        return (portal, signer, proxy);
+        return WithLiveDevices(new Core(portal, signer, null!, Array.Empty<PortalClient>(), null, options, transport, slbDiscovery, contentAuth), config);
     }
+
+    private Core ResizeLiveDevices(Core core, LiveIdentityPool pool, PluginConfiguration config)
+    {
+        var liveDevices = BuildLiveDevices(config, core.Options, core.Transport, core.Discovery, core.LiveDevices);
+        pool.Resize(new IStreamResolver[] { core.Portal }.Concat(liveDevices).ToList());
+        return core with { LiveDevices = liveDevices };
+    }
+
+    /// <summary><paramref name="core"/> with the configured extra live devices, their pool and a proxy using them.</summary>
+    private Core WithLiveDevices(Core core, PluginConfiguration config)
+    {
+        var liveDevices = BuildLiveDevices(config, core.Options, core.Transport, core.Discovery, core.LiveDevices);
+        var pool = liveDevices.Count == 0 ? null : new LiveIdentityPool(new IStreamResolver[] { core.Portal }.Concat(liveDevices).ToList(), _liveLogger);
+        var options = core.Options;
+        var proxy = new PortalitoProxyService(_upstream, core.Portal, core.Signer, core.ContentAuth, new ProxyIdentity(options.AppId, options.ApkVersion, options.CdnUserAgent), _clock, _liveSequencers, pool);
+        return core with { Proxy = proxy, LiveDevices = liveDevices, Pool = pool };
+    }
+
+    /// <summary>The parts rebuilt only when their own settings change (see <see cref="Build"/>), and what they were built from.</summary>
+    private sealed record Core(
+        PortalClient Portal,
+        ProxyUrlSigner Signer,
+        PortalitoProxyService Proxy,
+        IReadOnlyList<PortalClient> LiveDevices,
+        LiveIdentityPool? Pool,
+        PortalOptions Options,
+        IPortalTransport Transport,
+        IHostDiscovery? Discovery,
+        IContentAuthSigner ContentAuth);
+
+    /// <summary>The most extra live devices honoured, whatever the setting says: each is a device registered with the portal.</summary>
+    public const int MaxLiveExtraDevices = 8;
+
+    /// <summary>
+    /// The extra free-tier devices live TV plays on (<see cref="PluginConfiguration.LiveExtraDevices"/>): the main options
+    /// without the account, each with its own serial from <see cref="PluginConfiguration.LiveDeviceSerials"/>. A device with
+    /// no serial yet registers itself on first use and the serial is saved in its slot, so a restart reuses it.
+    /// </summary>
+    private List<PortalClient> BuildLiveDevices(PluginConfiguration config, PortalOptions options, IPortalTransport transport, IHostDiscovery? discovery, IReadOnlyList<PortalClient> previous)
+    {
+        var count = LiveDeviceCount(config);
+        var serials = SplitSerials(config.LiveDeviceSerials);
+        var devices = new List<PortalClient>(count);
+        for (var i = 0; i < count; i++)
+        {
+            // A slot that already has a client keeps it (with its session, and a registration in progress): a second
+            // client for the slot could register a second device and lose one serial.
+            if (i < previous.Count)
+            {
+                devices.Add(previous[i]);
+                continue;
+            }
+
+            var slot = i;
+            var deviceOptions = options with
+            {
+                // A device of its own: the main device's optional ids would make every extra one look like it.
+                DeviceSn = slot < serials.Count ? serials[slot] : string.Empty,
+                DeviceDrmId = string.Empty,
+                DeviceToken = string.Empty,
+                DeviceReserve1 = string.Empty,
+                AccountEmail = string.Empty,
+                AccountPassword = string.Empty,
+            };
+            PortalClient? device = null;
+            device = new PortalClient(
+                deviceOptions,
+                transport,
+                provisionedSn =>
+                {
+                    // Into the current configuration (see the main device's note above). Not part of any fingerprint, so
+                    // this save never rebuilds the runtime. Only while this client is still the slot's: one discarded by a
+                    // rebuild mid-registration must not overwrite the serial its successor saved.
+                    lock (_saveGate)
+                    {
+                        if (_core is not { } core || slot >= core.LiveDevices.Count || !ReferenceEquals(core.LiveDevices[slot], device))
+                        {
+                            return;
+                        }
+
+                        var current = _getConfig();
+                        var saved = SplitSerials(current.LiveDeviceSerials);
+                        while (saved.Count <= slot)
+                        {
+                            saved.Add(string.Empty);
+                        }
+
+                        saved[slot] = provisionedSn;
+                        current.LiveDeviceSerials = string.Join(',', saved);
+                        _saveConfig();
+                    }
+                },
+                _clock,
+                discovery);
+            devices.Add(device);
+        }
+
+        return devices;
+    }
+
+    private static int LiveDeviceCount(PluginConfiguration config) => Math.Clamp(config.LiveExtraDevices, 0, MaxLiveExtraDevices);
+
+    private static List<string> SplitSerials(string serials)
+        => serials.Trim().Length == 0 ? new List<string>() : serials.Split(',', StringSplitOptions.TrimEntries).ToList();
 
     /// <summary>The settings the portal client, the URL signer and the proxy are built from (the device serial is compared apart).</summary>
     private static string CoreFingerprint(PluginConfiguration c)
@@ -397,6 +528,7 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
             c.LoginPasswordSalt,
             c.LiveColumnCode,
             c.AllChannelsColumnId,
+            c.LiveExtraDevices,
             c.Catalogs,
             c.XtreamBaseUrl,
             c.XtreamUsername,

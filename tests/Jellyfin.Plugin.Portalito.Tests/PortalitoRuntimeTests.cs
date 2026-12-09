@@ -94,6 +94,46 @@ public class PortalitoRuntimeTests
         Assert.Contains("Nowhere/Special", services.EpgTimeZoneProblem);
     }
 
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(2, 2)]
+    [InlineData(-1, 0)]
+    [InlineData(50, PortalitoRuntime.MaxLiveExtraDevices)]
+    public void Extra_live_devices_are_built_as_configured_within_bounds(int configured, int built)
+    {
+        var config = ValidConfig();
+        config.LiveExtraDevices = configured;
+        var runtime = new PortalitoRuntime(() => config, () => { }, TimeProvider.System);
+
+        var devices = runtime.Get().LiveDevices!;
+
+        Assert.Equal(built, devices.Count);
+        Assert.All(devices, d => Assert.False(d.HasAccount));
+    }
+
+    [Fact]
+    public void Changing_the_number_of_extra_live_devices_rebuilds_the_live_parts_around_the_same_main_client()
+    {
+        var config = ValidConfig();
+        config.LiveExtraDevices = 1;
+        var runtime = new PortalitoRuntime(() => config, () => { }, TimeProvider.System);
+        var first = runtime.Get();
+
+        config.LiveExtraDevices = 3;
+        var second = runtime.Get();
+
+        Assert.Same(first.Proxy, second.Proxy);   // resized in place: sessions playing stay
+        Assert.Same(first.Portal, second.Portal); // no new sign-in for the main identity (an account would sign out its other users)
+        Assert.Equal(3, second.LiveDevices!.Count);
+        Assert.Same(first.LiveDevices![0], second.LiveDevices[0]); // an existing slot keeps its client
+
+        config.LiveExtraDevices = 0;
+        var third = runtime.Get();
+        Assert.NotSame(second.Proxy, third.Proxy);
+        Assert.Same(first.Portal, third.Portal);
+        Assert.Empty(third.LiveDevices!);
+    }
+
     [Fact]
     public void Rebuilds_reuse_the_same_upstream_http_client()
     {
