@@ -499,6 +499,7 @@ public class PortalitoProxyServiceTests
         Assert.Equal(HttpStatusCode.BadGateway, whole.Status);
         Assert.Null(whole.Body);
         Assert.Equal(3, _upstream.Requests.Count);
+        Assert.Contains("connection reset", whole.Problem, StringComparison.Ordinal);
     }
 
     [Fact]

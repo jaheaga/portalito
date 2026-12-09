@@ -35,8 +35,14 @@ public sealed partial class PortalitoProxyService
     private const int SegmentAttempts = 3;
     private static readonly TimeSpan SegmentRetryDelay = TimeSpan.FromMilliseconds(800);
 
-    /// <summary>The most a live segment may weigh to be read whole (one is a few MB); a bigger body is refused (502).</summary>
-    public const int MaxWholeSegment = 32 * 1024 * 1024;
+    /// <summary>The most a live segment may weigh to be read whole (an HD one is a few MB); a bigger body is refused (502).</summary>
+    public const int MaxWholeSegment = 16 * 1024 * 1024;
+
+    /// <summary>
+    /// How long one live segment may take in all -- opening, refetches and stalls together -- before it is given up
+    /// (504): past that it has likely left the live window, and the player is better off moving on.
+    /// </summary>
+    public static readonly TimeSpan SegmentDeadline = TimeSpan.FromSeconds(30);
 
     /// <summary>How long a live segment's body may go without a single byte before the fetch counts as stalled and is retried.</summary>
     public static readonly TimeSpan SegmentBodyTimeout = TimeSpan.FromSeconds(10);
@@ -392,34 +398,42 @@ public sealed partial class PortalitoProxyService
     /// </remarks>
     public async Task<WholeSegment> FetchWholeSegmentAsync(Func<CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
     {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(SegmentDeadline);
+        string? lastBreak = null;
         for (var attempt = 0; ; attempt++)
         {
             HttpResponseMessage? response = null;
             try
             {
-                response = await open(cancellationToken).ConfigureAwait(false);
+                response = await open(deadline.Token).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
-                    return new WholeSegment(response.StatusCode, null, attempt);
+                    return new WholeSegment(response.StatusCode, null, attempt, lastBreak);
                 }
 
                 if (response.Content.Headers.ContentLength is > MaxWholeSegment)
                 {
-                    return new WholeSegment(HttpStatusCode.BadGateway, null, attempt);
+                    return new WholeSegment(HttpStatusCode.BadGateway, null, attempt, $"segment of {response.Content.Headers.ContentLength} bytes is over the {MaxWholeSegment}-byte limit");
                 }
 
-                var body = await ReadWholeAsync(response, cancellationToken).ConfigureAwait(false);
+                var body = await ReadWholeAsync(response, deadline.Token).ConfigureAwait(false);
                 return body is null
-                    ? new WholeSegment(HttpStatusCode.BadGateway, null, attempt)
-                    : new WholeSegment(HttpStatusCode.OK, body, attempt);
+                    ? new WholeSegment(HttpStatusCode.BadGateway, null, attempt, $"segment is over the {MaxWholeSegment}-byte limit")
+                    : new WholeSegment(response.StatusCode, body, attempt, lastBreak);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                return new WholeSegment(HttpStatusCode.GatewayTimeout, null, attempt, $"no whole segment within {SegmentDeadline.TotalSeconds:0} s" + (lastBreak is null ? string.Empty : $" (last break: {lastBreak})"));
             }
             catch (Exception ex) when (IsSegmentBreak(ex, cancellationToken) && (response is not null || attempt > 0))
             {
                 // The body broke off or stalled, or reopening after that failed (the first open's own failures are the
                 // opener's to retry -- OpenSegmentAsync does -- and propagate). Fetched again from the start.
+                lastBreak = ex.Message;
                 if (attempt + 1 >= SegmentAttempts)
                 {
-                    return new WholeSegment(HttpStatusCode.BadGateway, null, attempt + 1);
+                    return new WholeSegment(HttpStatusCode.BadGateway, null, attempt + 1, lastBreak);
                 }
             }
             finally
@@ -427,7 +441,7 @@ public sealed partial class PortalitoProxyService
                 response?.Dispose();
             }
 
-            await Task.Delay(SegmentRetryDelay, cancellationToken).ConfigureAwait(false);
+            await Task.Delay(SegmentRetryDelay, deadline.Token).ConfigureAwait(false);
         }
     }
 
@@ -708,6 +722,7 @@ public sealed partial class PortalitoProxyService
 
 /// <summary>
 /// A live segment read whole (<see cref="PortalitoProxyService.FetchWholeSegmentAsync"/>): the status to relay, the body
-/// when it is a success, and how many earlier fetches broke off before this one.
+/// when it is a success, how many earlier fetches broke off before this one, and why the last one broke (or why there
+/// is no body).
 /// </summary>
-public sealed record WholeSegment(System.Net.HttpStatusCode Status, byte[]? Body, int Refetches);
+public sealed record WholeSegment(System.Net.HttpStatusCode Status, byte[]? Body, int Refetches, string? Problem = null);

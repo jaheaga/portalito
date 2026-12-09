@@ -112,6 +112,38 @@ public class LiveSequencerTests
     }
 
     [Fact]
+    public void Names_alternating_in_a_short_window_never_hold_the_number_back()
+    {
+        // A two-entry window of names that come round every other segment: a match MaxShift away must not pin the list
+        // back to a number already served, or ffmpeg never sees a new one.
+        var sequencer = new LiveSequencer();
+        var served = new List<long> { Sequence(sequencer.Renumber(Playlist(100, "s0.ts", "s1.ts"), Base)) };
+        for (var n = 101; n < 110; n++)
+        {
+            served.Add(Sequence(sequencer.Renumber(Playlist(n, n % 2 == 0 ? "s1.ts" : "s0.ts", n % 2 == 0 ? "s0.ts" : "s1.ts"), Base)));
+        }
+
+        // The second list ([s0, s1] again, one higher) looks exactly like the CDN fault and is held once; after that
+        // the number moves on with every reload and never goes back.
+        Assert.Equal(served.OrderBy(n => n), served);
+        Assert.All(served.Skip(2).Zip(served.Skip(1)), p => Assert.Equal(p.Second + 1, p.First));
+    }
+
+    [Fact]
+    public void A_number_kept_at_zero_carries_on_in_step_with_the_cdn()
+    {
+        var sequencer = new LiveSequencer();
+        sequencer.Renumber(Playlist(1, "a.ts"), Base);
+        sequencer.Renumber(Playlist(2, "a.ts"), Base); // the same file one higher: offset -1
+        const string unnamed0 = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:5,\nx.ts?n=1\n#EXTINF:5,\nx.ts?n=2\n";
+        const string unnamed1 = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:5,\nx.ts?n=2\n#EXTINF:5,\nx.ts?n=3\n";
+
+        // The CDN restarted at 0: clamped to 0, and the next list must move on, not repeat 0.
+        Assert.Equal(0, Sequence(sequencer.Renumber(unnamed0, Base)));
+        Assert.Equal(1, Sequence(sequencer.Renumber(unnamed1, Base)));
+    }
+
+    [Fact]
     public void A_channel_keeps_its_numbers_while_watched_and_is_forgotten_once_idle()
     {
         var registry = new LiveSequencers();

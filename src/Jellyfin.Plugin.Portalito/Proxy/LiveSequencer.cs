@@ -6,7 +6,8 @@ namespace Jellyfin.Plugin.Portalito.Proxy;
 /// <summary>
 /// Keeps one live channel's segment numbers steady when the CDN shifts its own numbering by a segment or two for the
 /// same files. Every playlist goes out with the CDN's <c>#EXT-X-MEDIA-SEQUENCE</c> plus a per-channel offset; the
-/// offset only moves when a file already served would otherwise change number by at most <see cref="MaxShift"/>.
+/// offset only moves when a file already served would otherwise change number by at most <see cref="MaxShift"/>, and
+/// never takes a list back before the first number already served.
 /// </summary>
 /// <remarks>
 /// ffmpeg's HLS demuxer follows a live playlist by sequence number alone. The portal's CDN now and then lists the same
@@ -33,6 +34,7 @@ public sealed partial class LiveSequencer
     private readonly Queue<string> _order = new();
     private readonly object _gate = new();
     private long _offset;
+    private long _lastFirst = -1;
 
     /// <summary>
     /// <paramref name="playlist"/> with its <c>#EXT-X-MEDIA-SEQUENCE</c> set to the CDN's number plus this channel's
@@ -60,13 +62,16 @@ public sealed partial class LiveSequencer
         {
             first = upstream + _offset;
             var anchor = named ? keys.FindLastIndex(k => _numbers.ContainsKey(k!)) : -1;
-            if (anchor >= 0 && _numbers[keys[anchor]!] - anchor is var pinned && pinned >= 0 && Math.Abs(pinned - first) <= MaxShift)
+            // Pinned only when it doesn't take the list back before one already served: names that come round again
+            // within MaxShift (a window of one or two alternating names) must not hold the number in place.
+            if (anchor >= 0 && _numbers[keys[anchor]!] - anchor is var pinned && pinned >= Math.Max(0, _lastFirst) && Math.Abs(pinned - first) <= MaxShift)
             {
                 first = pinned;
-                _offset = first - upstream;
             }
 
             first = Math.Max(0, first);
+            _offset = first - upstream;
+            _lastFirst = Math.Max(_lastFirst, first);
             if (named)
             {
                 for (var i = 0; i < keys.Count; i++)

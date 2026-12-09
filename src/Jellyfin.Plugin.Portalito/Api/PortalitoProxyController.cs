@@ -404,13 +404,13 @@ public class PortalitoProxyController : ControllerBase
     /// </summary>
     private async Task<IActionResult> SendWholeSegmentAsync(WholeSegment segment, string channel, CancellationToken cancellationToken)
     {
-        if (segment.Refetches > 0)
+        if (segment.Body is null && segment.Problem is not null)
         {
-            _logger.LogInformation(
-                "Live {Channel}: the CDN broke off a segment {Count} time(s); {Outcome}",
-                channel,
-                segment.Refetches,
-                segment.Body is null ? $"gave up ({(int)segment.Status})" : "sent whole after fetching it again");
+            _logger.LogWarning("Live {Channel}: answering {Status} for a segment: {Problem}", channel, (int)segment.Status, segment.Problem);
+        }
+        else if (segment.Refetches > 0)
+        {
+            _logger.LogInformation("Live {Channel}: the CDN broke off a segment {Count} time(s) ({Problem}); sent whole after fetching it again", channel, segment.Refetches, segment.Problem);
         }
 
         if (segment.Body is not { } body)
@@ -425,14 +425,10 @@ public class PortalitoProxyController : ControllerBase
             minRate.MinDataRate = null;
         }
 
-        Response.StatusCode = StatusCodes.Status200OK;
+        Response.StatusCode = (int)segment.Status;
         Response.ContentType = MpegTs;
         Response.ContentLength = body.Length;
-        if (!HttpMethods.IsHead(Request.Method))
-        {
-            await Response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
-        }
-
+        await Response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
         return new EmptyResult();
     }
 
