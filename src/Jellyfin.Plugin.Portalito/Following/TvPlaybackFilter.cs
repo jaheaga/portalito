@@ -21,7 +21,10 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// </list>
 /// For these clients, on a Portalito title's playback info, the video is encoded to H.264 from the first request (no
 /// stream copy, H.264 the only video codec of their transcoding profiles): one play session, steady segments, and a
-/// codec every TV plays; with the server's hardware encoder this is cheap. Wholphin and the other apps are left alone.
+/// codec every TV plays; with the server's hardware encoder this is cheap. The web app in any browser gets the same
+/// (<c>WebSafePlayback</c>): copied, the HEVC can only be cut on its own keyframes, and after a jump back the new parts
+/// didn't fit the ones the player held -- a scene twice, a gap, sound out of step (measured 2026-12-09). Wholphin and the
+/// other apps are left alone.
 /// <para>
 /// It also writes a warning, naming the person and device, whenever an HLS segment request finds its play's files
 /// already deleted -- the symptom above, so a TV that still stops shows up in the log even if nobody reports it.
@@ -37,8 +40,11 @@ public sealed class TvPlaybackFilter : IAsyncActionFilter
     private readonly IApplicationPaths _paths;
     private readonly ILogger<TvPlaybackFilter> _logger;
 
-    public TvPlaybackFilter(ILibraryManager library, IApplicationPaths paths, ILogger<TvPlaybackFilter> logger)
+    private readonly MediaBrowser.Common.Configuration.IConfigurationManager? _server;
+
+    public TvPlaybackFilter(ILibraryManager library, IApplicationPaths paths, ILogger<TvPlaybackFilter> logger, MediaBrowser.Controller.Configuration.IServerConfigurationManager? server = null)
     {
+        _server = server;
         _library = library;
         _paths = paths;
         _logger = logger;
@@ -63,8 +69,8 @@ public sealed class TvPlaybackFilter : IAsyncActionFilter
         }
 
         if (FollowPlaybackFilter.IsPlaybackInfo(action)
-            && Plugin.Instance?.Configuration is { TvSafePlayback: true } config
-            && IsBrowserTv(Claim(context, ClientClaim), Claim(context, DeviceClaim), context.HttpContext.Request.Headers.UserAgent.ToString())
+            && Plugin.Instance?.Configuration is { } config
+            && Encodes(config, Claim(context, ClientClaim), Claim(context, DeviceClaim), context.HttpContext.Request.Headers.UserAgent.ToString(), HardwareEncoding())
             && context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId && !itemId.Equals(Guid.Empty)
             && _library.GetItemById(itemId) is { } item
             && (FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path) || item.SourceType == MediaBrowser.Controller.Entities.SourceType.Channel)
@@ -79,13 +85,42 @@ public sealed class TvPlaybackFilter : IAsyncActionFilter
             }
 
             _logger.LogInformation(
-                "Playback: {Item} for {Device} ({Client}) encoded to H.264, the way that device plays",
+                "Playback: {Item} for {Device} ({Client}) encoded to H.264, the way that app plays",
                 item.Name,
-                Claim(context, DeviceClaim) ?? "a TV",
+                Claim(context, DeviceClaim) ?? "a device",
                 Claim(context, ClientClaim) ?? "unknown app");
         }
 
         await next().ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Whether the caller gets the video encoded: a TV app on a browser engine (<c>TvSafePlayback</c>), or the web app in
+    /// any browser (<c>WebSafePlayback</c>). The other apps (Wholphin, Jellyfin for Android TV, Moonfin...) are left alone.
+    /// </summary>
+    /// The web app counts only with the server's hardware encoder on: in software, a few people watching in browsers would
+    /// take the whole processor.
+    internal static bool Encodes(Configuration.PluginConfiguration config, string? client, string? device, string? userAgent, bool hardwareEncoding = true)
+        => IsBrowserTv(client, device, userAgent)
+            ? config.TvSafePlayback
+            : config.WebSafePlayback && hardwareEncoding && IsWebPlayer(client);
+
+    /// <summary>The apps built on the web client's player: the web app itself and Jellyfin Media Player (desktop).</summary>
+    internal static bool IsWebPlayer(string? client)
+        => string.Equals(client, "Jellyfin Web", StringComparison.OrdinalIgnoreCase)
+           || string.Equals(client, "Jellyfin Media Player", StringComparison.OrdinalIgnoreCase);
+
+    private bool HardwareEncoding()
+    {
+        try
+        {
+            var options = _server?.GetConfiguration<MediaBrowser.Model.Configuration.EncodingOptions>("encoding");
+            return options is null || (options.HardwareAccelerationType != MediaBrowser.Model.Entities.HardwareAccelerationType.none && options.EnableHardwareEncoding);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException)
+        {
+            return true;
+        }
     }
 
     /// <summary>

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.14.5 — 2026-12-09
+
+### Changed
+
+- **The web app gets the video encoded to H.264** (`WebSafePlayback`, "Smooth playback on the web", on by default).
+  Copied as it comes, the portal's HEVC can only be cut on its own keyframes, and after a jump back the new parts didn't
+  fit the ones the player held: a scene played twice, a gap, the sound out of step (reported on the web, reproduced);
+  some browsers also decode HEVC poorly (artifacts in Firefox). Encoded, every part starts on a keyframe of its own,
+  the way the LG and Samsung TV apps already get it. Uses the server's hardware encoder: four at once ran at about 3x
+  real time each. Also for Jellyfin Media Player (desktop); not without a hardware encoder (the web app then keeps
+  copying). Wholphin and the Android TV apps are left as they were.
+
 ## 1.2.14.4 — 2026-12-09
 
 ### Changed

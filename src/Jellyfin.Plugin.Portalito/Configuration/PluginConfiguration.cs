@@ -444,6 +444,15 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool TvSafePlayback { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the web app (any browser) also gets Portalito's titles encoded to H.264
+    /// (<see cref="Following.TvPlaybackFilter"/>). Copied as it comes, the portal's HEVC can only be cut on its own
+    /// keyframes: after a jump back the new parts didn't fit the ones the player held (a scene played twice, a gap,
+    /// sound out of step; measured 2026-12-09), and some browsers decode HEVC poorly. Encoded, every part starts on a
+    /// keyframe of its own. Uses the server's hardware encoder per person watching on the web. On by default.
+    /// </summary>
+    public bool WebSafePlayback { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose apps get a
     /// Portalito title's subtitles inside its stream instead of as a file of their own
     /// (<see cref="Following.StreamSubtitlesFilter"/>): subtitles then follow the picture's own timestamps and stay in step
