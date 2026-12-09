@@ -197,8 +197,9 @@ public sealed class XtreamCatalog
 
         return _flights.RunAsync(LiveKey, async () =>
         {
-            var categoriesTask = _client.GetLiveCategoriesAsync(cancellationToken);
-            var streams = await _client.GetLiveStreamsAsync(cancellationToken).ConfigureAwait(false);
+            // Shared by everyone waiting on it, so not on the first caller's token (the client's own timeout ends it).
+            var categoriesTask = _client.GetLiveCategoriesAsync(CancellationToken.None);
+            var streams = await _client.GetLiveStreamsAsync(CancellationToken.None).ConfigureAwait(false);
             var categories = await categoriesTask.ConfigureAwait(false);
             var result = BuildLiveIndex(categories, streams);
             _live.Set(LiveKey, result);

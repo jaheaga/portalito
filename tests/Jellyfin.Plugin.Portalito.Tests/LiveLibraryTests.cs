@@ -73,6 +73,65 @@ public class LiveLibraryTests
     }
 
     [Fact]
+    public void The_permanent_iptv_live_url_verifies_and_is_not_interchangeable()
+    {
+        var signer = new ProxyUrlSigner("secret", "http://srv", TimeProvider.System);
+        var url = signer.XtreamLivePlayUrl("4242");
+        var signature = url[(url.IndexOf("s=", StringComparison.Ordinal) + 2)..];
+
+        Assert.StartsWith("http://srv/Portalito/xtv/4242.m3u8?s=", url);
+        Assert.True(signer.VerifyXtreamLivePlay("4242", signature));
+        Assert.False(signer.VerifyXtreamLivePlay("4243", signature));
+        // Neither a portal channel of the same code nor the expiring IPTV route takes it.
+        Assert.False(signer.VerifyLivePlay("4242", signature));
+        Assert.False(signer.VerifyXtreamLivePlaylist("4242", 0, signature));
+    }
+
+    [Fact]
+    public void An_iptv_category_is_found_by_name_whatever_decorates_it()
+    {
+        var categories = new[]
+        {
+            new Xtream.XtreamCategory("7", "⚽ ZONA \"UNO\" / DOS ⚽ "), new Xtream.XtreamCategory("9", "México"), new Xtream.XtreamCategory("12", "MEXICO"),
+        };
+
+        Assert.Equal("7", IptvLive.Find(categories, "zona uno dos")?.Id);
+        Assert.Equal("9", IptvLive.Find(categories, " mexico ")?.Id);
+        Assert.Null(IptvLive.Find(categories, "Deportes"));
+        Assert.Null(IptvLive.Find(categories, "⚽"));
+    }
+
+    [Fact]
+    public void An_iptv_channel_becomes_an_entry_with_a_clean_name_and_its_own_code()
+    {
+        var entry = IptvLive.Entry(new Xtream.XtreamLiveItem(4242, "AR | Canal Uno HD", "http://icons.test/uno.png", "7"));
+
+        Assert.Equal("x4242", entry.Code);
+        Assert.Equal("4242", IptvLive.StreamId(entry.Code));
+        Assert.Equal(Channels.ChannelDisplayName.Clean("AR | Canal Uno HD"), entry.Name);
+        Assert.Equal("http://icons.test/uno.png", entry.PosterUrl);
+        Assert.Equal("http://srv/xtv/4242\n", LiveFiles.Strm(entry, code => "http://srv/xtv/" + IptvLive.StreamId(code)));
+        Assert.EndsWith("[portalito-x4242]", LiveFiles.Stem(entry));
+    }
+
+    [Theory]
+    [InlineData("ESPN 2 · AR HD #2", "ESPN 2 HD")]
+    [InlineData("ESPN · SD", "ESPN SD")]
+    [InlineData("ESPN · US", "ESPN")]
+    [InlineData("ESPN 8", "ESPN 8")]
+    public void An_iptv_channel_is_ordered_by_its_name_and_quality_alone(string clean, string expected)
+        => Assert.Equal(expected, IptvLive.OrderName(clean));
+
+    [Fact]
+    public void Copies_of_an_iptv_channel_follow_one_of_each()
+    {
+        var names = new[] { "ESPN · SD", "ESPN · HD", "ESPN · FHD #2", "ESPN 2 · SD", "ESPN 2 · AR HD" };
+        var order = LiveChannelOrder.Arrange(names.Select((n, i) => new LiveChannelEntry("x" + i, IptvLive.OrderName(n), null, null)).ToList(), numberedFeedsAreCopies: false);
+
+        Assert.Equal(new[] { "x2", "x4" }, order.Take(2).Select(c => c.Code)); // the best ESPN, the best ESPN 2
+    }
+
+    [Fact]
     public void Channel_cards_are_wide_or_square_jpegs_with_or_without_a_logo()
     {
         using var logo = new SkiaSharp.SKBitmap(64, 64);

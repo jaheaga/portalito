@@ -119,6 +119,7 @@ public class PortalitoProxyServiceTests
             ContentAuth,
             new ProxyIdentity("com.example.app", "12345", "ua"),
             _clock);
+        _service.Delay = (wait, _) => { _clock.Now += wait; return Task.CompletedTask; };
         _resolver.Live = _ => new LiveStream("chan1", "cfl.test", BaseAuth, "LIC-live", Token, null);
         _resolver.Vod = _ => new VodStream("MEDIA123", "vod.test", "vod-auth-base", "LIC-vod", null);
     }
@@ -247,6 +248,325 @@ public class PortalitoProxyServiceTests
         Assert.Equal("http://panel.test/live/u/p/9_hi.m3u8", _upstream.Requests[^1].Uri.ToString()); // highest bandwidth
         var q = System.Web.HttpUtility.ParseQueryString(new Uri(result.Body!.Split('\n').First(l => l.Contains("xseg.ts"))).Query);
         Assert.Equal("http://cdn.test/hi/a.ts", q["u"]);
+    }
+
+    // The panel as measured: the account's address redirects to a new session address every time it is asked.
+    private void ScriptPanel(Func<Uri, HttpResponseMessage?>? session = null)
+    {
+        var opened = 0;
+        _upstream.Respond = req =>
+        {
+            if (req.Uri.AbsolutePath.StartsWith("/live/", StringComparison.Ordinal))
+            {
+                var redirected = Text("#EXTM3U\n#EXTINF:4,\n/hls/a.ts\n");
+                redirected.RequestMessage = new HttpRequestMessage(HttpMethod.Get, new Uri($"http://panel.test/session{++opened}"));
+                return redirected;
+            }
+
+            return session?.Invoke(req.Uri) ?? Text("#EXTM3U\n#EXTINF:4,\n/hls/b.ts\n");
+        };
+    }
+
+    private Task<PlaylistResult> XtreamLive(string channel = "9")
+        => _service.GetXtreamLivePlaylistAsync(
+            channel,
+            new[] { new Uri($"http://panel.test/live/u/p/{channel}.m3u8"), new Uri($"http://panel.test/live/u/p/{channel}.ts") },
+            url => url,
+            default);
+
+    [Fact]
+    public async Task Xtream_live_viewers_of_a_channel_share_one_panel_session()
+    {
+        ScriptPanel();
+
+        var first = await XtreamLive();
+        Assert.Contains("http://panel.test/hls/a.ts", first.Body);
+        // Another viewer right away: the same answer, without asking the panel.
+        Assert.Equal(first.Body, (await XtreamLive()).Body);
+        Assert.Single(_upstream.Requests);
+
+        // Later reloads ask the session's own address, never the account's again.
+        _clock.Now += PortalitoProxyService.XtreamPlaylistShare + TimeSpan.FromSeconds(1);
+        Assert.Contains("http://panel.test/hls/b.ts", (await XtreamLive()).Body);
+        _clock.Now += PortalitoProxyService.XtreamPlaylistShare + TimeSpan.FromSeconds(1);
+        await XtreamLive();
+        Assert.Equal(
+            new[] { "http://panel.test/live/u/p/9.m3u8", "http://panel.test/session1", "http://panel.test/session1" },
+            _upstream.Requests.Select(r => r.Uri.ToString()));
+
+        // Another channel has its own.
+        await XtreamLive("12");
+        Assert.Equal("http://panel.test/live/u/p/12.m3u8", _upstream.Requests[^1].Uri.ToString());
+    }
+
+    [Fact]
+    public async Task Xtream_live_session_that_stops_answering_is_replaced_within_the_request()
+    {
+        var gone = false;
+        ScriptPanel(uri => gone && uri.AbsolutePath == "/session1" ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) : null);
+        await XtreamLive();
+
+        gone = true;
+        _clock.Now += TimeSpan.FromSeconds(10);
+        var result = await XtreamLive();
+
+        Assert.Equal(HttpStatusCode.OK, result.Status);
+        Assert.Equal(
+            new[] { "http://panel.test/live/u/p/9.m3u8", "http://panel.test/session1", "http://panel.test/live/u/p/9.m3u8" },
+            _upstream.Requests.Select(r => r.Uri.ToString()));
+        _clock.Now += TimeSpan.FromSeconds(10);
+        await XtreamLive();
+        Assert.Equal("http://panel.test/session2", _upstream.Requests[^1].Uri.ToString());
+    }
+
+    [Fact]
+    public async Task Xtream_live_session_whose_playlist_stops_moving_is_replaced_and_numbers_go_on()
+    {
+        // The panel restarted the channel: the old session lists the same segments for good, a new one starts from 0.
+        var opened = 0;
+        var why = new List<string>();
+        _upstream.Respond = req =>
+        {
+            if (req.Uri.AbsolutePath.StartsWith("/live/", StringComparison.Ordinal))
+            {
+                var list = Text(++opened == 1
+                    ? "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:10,\n/hls/a/9_7.ts\n#EXTINF:10,\n/hls/b/9_8.ts\n"
+                    : "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:10,\n/hls/n/9_0.ts\n");
+                list.RequestMessage = new HttpRequestMessage(HttpMethod.Get, new Uri($"http://panel.test/session{opened}"));
+                return list;
+            }
+
+            return Text("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:10,\n/hls/a/9_7.ts\n#EXTINF:10,\n/hls/b/9_8.ts\n");
+        };
+        Task<PlaylistResult> Ask() => _service.GetXtreamLivePlaylistAsync(
+            "9", new[] { new Uri("http://panel.test/live/u/p/9.m3u8") }, url => url, default, why.Add);
+
+        await Ask();
+        _clock.Now += TimeSpan.FromSeconds(10);
+        Assert.Contains("#EXT-X-MEDIA-SEQUENCE:7", (await Ask()).Body); // late, not yet given up
+        Assert.Empty(why);
+
+        _clock.Now += TimeSpan.FromSeconds(10);
+        var restarted = await Ask();
+
+        Assert.Equal(new[] { "nothing new for 20 s" }, why);
+        Assert.Equal("http://panel.test/live/u/p/9.m3u8", _upstream.Requests[^1].Uri.ToString());
+        Assert.Contains("#EXT-X-MEDIA-SEQUENCE:9", restarted.Body); // right after 7 and 8
+        Assert.Contains("http://panel.test/hls/n/9_0.ts", restarted.Body);
+    }
+
+    [Fact]
+    public async Task Xtream_live_channel_that_stays_stalled_is_not_given_a_new_session_every_time()
+    {
+        // Off the air: every session lists the same segments for good.
+        var opened = 0;
+        _upstream.Respond = req =>
+        {
+            var list = Text("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:10,\n/hls/a/9_7.ts\n");
+            if (req.Uri.AbsolutePath.StartsWith("/live/", StringComparison.Ordinal))
+            {
+                list.RequestMessage = new HttpRequestMessage(HttpMethod.Get, new Uri($"http://panel.test/session{++opened}"));
+            }
+
+            return list;
+        };
+
+        var until = _clock.Now + TimeSpan.FromSeconds(180);
+        while (_clock.Now < until)
+        {
+            await XtreamLive(); // held while the list has nothing new
+            _clock.Now += TimeSpan.FromSeconds(5);
+        }
+
+        // The first at once, one after 16 s, then 30 s, 60 s and 120 s apart: not one every 16 s (eleven in three minutes).
+        Assert.InRange(opened, 3, 4);
+        Assert.Equal(TimeSpan.FromSeconds(30), PortalitoProxyService.StallRetryAfter(1));
+        Assert.Equal(TimeSpan.FromSeconds(300), PortalitoProxyService.StallRetryAfter(9));
+    }
+
+    [Fact]
+    public async Task Xtream_live_channel_that_cant_be_opened_answers_the_requests_behind_it_without_asking_again()
+    {
+        _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await XtreamLive()).Status);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await XtreamLive()).Status);
+        Assert.Equal(2, _upstream.Requests.Count); // the two addresses, once
+
+        _clock.Now += PortalitoProxyService.XtreamFailureHold + TimeSpan.FromSeconds(1);
+        await XtreamLive();
+        Assert.Equal(4, _upstream.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Xtream_live_channel_that_restarts_drops_the_segments_kept_under_its_reused_names()
+    {
+        var run = 1;
+        _upstream.Respond = req => req.Uri.AbsolutePath.EndsWith(".ts", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new[] { (byte)run }) }
+            : Text(run == 1
+                ? "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:10,\n/hls/9_5.ts\n#EXTINF:10,\n/hls/9_6.ts\n"
+                : "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:9,\n/hls/9_0.ts\n#EXTINF:9,\n/hls/9_5.ts\n");
+        Task<PlaylistResult> Ask() => _service.GetXtreamLivePlaylistAsync("9", new[] { new Uri("http://panel.test/live/u/p/9.m3u8") }, url => url, default);
+        var reused = new Uri("http://panel.test/hls/9_5.ts");
+
+        await Ask();
+        Assert.Equal(new byte[] { 1 }, (await _service.GetXtreamSegmentAsync(reused, default))!.Body);
+
+        run = 2;
+        _clock.Now += TimeSpan.FromSeconds(10);
+        Assert.Contains("#EXT-X-MEDIA-SEQUENCE:7", (await Ask()).Body);
+        Assert.Equal(new byte[] { 2 }, (await _service.GetXtreamSegmentAsync(reused, default))!.Body);
+    }
+
+    [Fact]
+    public async Task Xtream_live_playlist_with_nothing_new_is_held_until_the_overdue_segment_comes()
+    {
+        var asks = 0;
+        _upstream.Respond = req =>
+        {
+            var late = ++asks < 4; // the opening answer and two reloads
+            return Text("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:10,\n/hls/9_7.ts\n" + (late ? string.Empty : "#EXTINF:10,\n/hls/9_8.ts\n"));
+        };
+        await XtreamLive();
+
+        // Not overdue yet: handed out as it is.
+        _clock.Now += TimeSpan.FromSeconds(8);
+        Assert.DoesNotContain("9_8.ts", (await XtreamLive()).Body);
+
+        // Overdue: asked again every 2 s until the segment is listed.
+        _clock.Now += TimeSpan.FromSeconds(5);
+        var before = _clock.Now;
+        Assert.Contains("9_8.ts", (await XtreamLive()).Body);
+        Assert.Equal(PortalitoProxyService.XtreamHoldPoll, _clock.Now - before);
+        Assert.Equal(4, _upstream.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Xtream_live_channel_left_idle_starts_a_new_session()
+    {
+        ScriptPanel();
+        await XtreamLive();
+
+        _clock.Now += PortalitoProxyService.XtreamSessionIdle + TimeSpan.FromSeconds(1);
+        await XtreamLive();
+
+        Assert.Equal(
+            new[] { "http://panel.test/live/u/p/9.m3u8", "http://panel.test/live/u/p/9.m3u8" },
+            _upstream.Requests.Select(r => r.Uri.ToString()));
+    }
+
+    [Fact]
+    public async Task Xtream_live_channel_the_panel_refuses_tries_the_other_address_and_reports_the_last_answer()
+    {
+        _upstream.Respond = req => new HttpResponseMessage(req.Uri.AbsolutePath.EndsWith(".ts", StringComparison.Ordinal) ? HttpStatusCode.Forbidden : HttpStatusCode.ServiceUnavailable);
+
+        var result = await XtreamLive();
+
+        Assert.Null(result.Body);
+        Assert.Equal(HttpStatusCode.Forbidden, result.Status);
+        Assert.Equal(2, _upstream.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Xtream_live_segment_is_fetched_once_for_every_viewer_and_a_failed_one_again()
+    {
+        var bytes = new byte[] { 0x47, 1, 2, 3 };
+        var fail = true;
+        _upstream.Respond = req => fail
+            ? new HttpResponseMessage(HttpStatusCode.NotFound)
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+        var a = new Uri("http://panel.test/hls/t/9_1.ts");
+
+        Assert.Equal(HttpStatusCode.NotFound, (await _service.GetXtreamSegmentAsync(a, default))!.Status);
+        fail = false;
+        var first = await _service.GetXtreamSegmentAsync(a, default);
+        var second = await _service.GetXtreamSegmentAsync(a, default);
+
+        Assert.Equal(bytes, first!.Body);
+        Assert.Same(first.Body, second!.Body);
+        Assert.Equal(2, _upstream.Requests.Count); // the failure, then one fetch for both viewers
+        Assert.Equal("ua", _upstream.Requests[^1].Header("User-Agent"));
+
+        // Another segment is its own fetch; one kept past its time is asked again.
+        await _service.GetXtreamSegmentAsync(new Uri("http://panel.test/hls/t/9_2.ts"), default);
+        _clock.Now += PortalitoProxyService.XtreamSegmentKeep + TimeSpan.FromSeconds(1);
+        await _service.GetXtreamSegmentAsync(a, default);
+        Assert.Equal(4, _upstream.Requests.Count);
+    }
+
+    private static HttpResponseMessage Unsized(byte[] bytes)
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new MemoryStream(bytes)) };
+        response.Content.Headers.ContentLength = null;
+        return response;
+    }
+
+    [Fact]
+    public async Task Xtream_live_segment_without_an_announced_length_is_still_shared_when_it_ends()
+    {
+        _upstream.Respond = _ => Unsized(new byte[] { 0x47, 1 });
+        var a = new Uri("http://panel.test/hls/t/9_1.ts");
+
+        var first = await _service.GetXtreamSegmentAsync(a, default);
+        Assert.Equal(new byte[] { 0x47, 1 }, first!.Body);
+        Assert.Same(first.Body, (await _service.GetXtreamSegmentAsync(a, default))!.Body);
+        Assert.Single(_upstream.Requests);
+    }
+
+    [Fact]
+    public async Task Xtream_live_segment_without_a_length_or_an_end_is_left_to_be_relayed()
+    {
+        _upstream.Respond = _ => Unsized(new byte[PortalitoProxyService.MaxWholeSegment + 1]);
+
+        Assert.Null(await _service.GetXtreamSegmentAsync(new Uri("http://panel.test/hls/t/9_1.ts"), default));
+        // The host is remembered: its next segment isn't read first just to find out.
+        Assert.Null(await _service.GetXtreamSegmentAsync(new Uri("http://panel.test/hls/t/9_2.ts"), default));
+        Assert.Single(_upstream.Requests);
+        _clock.Now += PortalitoProxyService.XtreamUnsizedFor + TimeSpan.FromSeconds(1);
+        await _service.GetXtreamSegmentAsync(new Uri("http://panel.test/hls/t/9_3.ts"), default);
+        Assert.Equal(2, _upstream.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Xtream_live_segment_over_the_whole_read_limit_is_left_to_be_relayed()
+    {
+        _upstream.Respond = _ =>
+        {
+            var big = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 0x47 }) };
+            big.Content.Headers.ContentLength = PortalitoProxyService.MaxWholeSegment + 1L;
+            return big;
+        };
+
+        Assert.Null(await _service.GetXtreamSegmentAsync(new Uri("http://panel.test/hls/t/9_1.ts"), default));
+        // Not taken for a host that gives no lengths: the next segment is asked.
+        Assert.Null(await _service.GetXtreamSegmentAsync(new Uri("http://panel.test/hls/t/9_2.ts"), default));
+        Assert.Equal(2, _upstream.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Xtream_live_session_opened_for_a_viewer_who_left_is_kept_for_the_next()
+    {
+        ScriptPanel();
+        using var gone = new CancellationTokenSource();
+        var respond = _upstream.Respond;
+        _upstream.Respond = req => { gone.Cancel(); return respond(req); }; // the viewer gives up while the panel starts the channel
+
+        await _service.GetXtreamLivePlaylistAsync("9", new[] { new Uri("http://panel.test/live/u/p/9.m3u8") }, url => url, gone.Token);
+        _clock.Now += TimeSpan.FromSeconds(5);
+        await XtreamLive();
+
+        Assert.Equal(new[] { "http://panel.test/live/u/p/9.m3u8", "http://panel.test/session1" }, _upstream.Requests.Select(r => r.Uri.ToString()));
+    }
+
+    [Fact]
+    public async Task Xtream_playlist_bigger_than_a_playlist_is_refused()
+    {
+        _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[PortalitoProxyService.MaxPlaylistBytes + 1]) };
+
+        var result = await _service.GetXtreamPlaylistAsync(new Uri("http://panel.test/live/u/p/9.ts"), url => url, default);
+
+        Assert.Equal(HttpStatusCode.BadGateway, result.Status);
     }
 
     [Fact]

@@ -51,6 +51,11 @@ through the plugin, so the credentials never reach a client.
 | `XtreamBaseUrl` | `PORTALITO_XTREAM_BASE_URL` | The Xtream panel URL, scheme and port included, e.g. `http://host:8080`. No trailing slash. |
 | `XtreamUsername`, `XtreamPassword` | `PORTALITO_XTREAM_USERNAME`, `…_PASSWORD` | The IPTV account credentials. |
 | `PlaybackSource` | `PORTALITO_PLAYBACK_SOURCE` | Which source a title plays from — decided here, never at playback. One of `PortalOnly` (default), `IptvOnly`, `PortalThenIptv`, `IptvThenPortal`, `Auto`. The two "Then" modes serve the primary and fall back to the backup only if the primary can't be resolved; `Auto` lets the source-health task pick the primary from whichever source is reachable. |
+| `IptvLiveLibraryFolders` | `PORTALITO_IPTV_LIVE_LIBRARY_FOLDERS` | Empty by default. The account's **live categories** kept as home-screen libraries, one each ("En vivo · Name"), after the portal's own live ones: for channels the portal doesn't carry. `;`-separated category names, matched in any case with accents and the symbols panels decorate names with optional, each optionally `Category = Name to show` (without one, the category's own name minus its symbols). On the page (**Home & libraries**) the account's categories are checkboxes with their channel counts, and a ticked one has a box for its row's name. Works like `LiveLibraryFolders` below — one copy of each channel first, logo cards, never in "Continue watching" — with the channel names cleaned of country, quality and operator tags. Independent of `PlaybackSource` and of the "TV IPTV" tab. A category the account doesn't list is skipped (its library is kept as it was); one that would be named like another library isn't built. |
+
+Every person watching an IPTV live channel shares **one** of the account's connections per channel, however many
+they are: three channels being watched use three connections. The connection test's **IPTV source** line shows how
+many the account allows and how many are in use.
 
 ## Portal protocol (Advanced)
 
@@ -122,6 +127,7 @@ works: [ARCHITECTURE.md](ARCHITECTURE.md#recently-added-the-novedades-libraries)
 | Acción, Comedia, Terror, Ciencia ficción, Romance, Animación, Películas de anime, Documentales, En familia | Movie genres | `genre-action`, `genre-comedy`, `genre-horror`, `genre-scifi`, `genre-romance`, `genre-animation`, `genre-anime-movies`, `genre-documentary`, `genre-family` | TMDB discover by genre (100+ votes; 50 for documentaries). "Animación" is western only (no Japanese, Korean or Chinese originals); "Películas de anime" is Japanese only |
 | Series populares, Series mejor valoradas, Series coreanas, En emisión hoy, Anime, Series animadas | Series | `series-popular`, `series-top`, `series-korean`, `series-airing`, `series-anime`, `series-animated` | TMDB popular / top rated / Korean / airing today / Japanese animation / western animation, children's shows included (50+ votes for the last two) |
 | En vivo · Colombia, En vivo · Deportes (by default; any folder of the channel's **TV en vivo** tab) | TV en vivo | — (chosen by name in `LiveLibraryFolders`) | that folder's live channels, as logo cards; last of all |
+| En vivo · *name* (none by default; any live category of the IPTV account) | TV en vivo · IPTV | — (chosen in `IptvLiveLibraryFolders`) | that category's live channels from the IPTV account, as logo cards; after the portal's live ones |
 
 | Field | `.env` key | What it is |
 |---|---|---|

@@ -106,47 +106,59 @@ public class PortalitoProxyController : ControllerBase
             cancellationToken);
 
     // The IPTV (Xtream) live equivalent of live/{channel}.m3u8: this panel (and most) serve live channels as HLS, not a
-    // raw TS stream, so the segments must be rewritten through the proxy just like the portal's. Tries the account's
-    // .m3u8 first, then .ts (some panels only emit the playlist from the .ts path).
+    // raw TS stream, so the segments must be rewritten through the proxy just like the portal's.
     [HttpGet("xlive/{id}.m3u8")]
     public Task<IActionResult> XtreamLivePlaylist(string id, [FromQuery] long e, [FromQuery] string? s, CancellationToken cancellationToken)
         => Guard(
-            async () =>
-            {
-                var services = _provider.Get();
-                if (services.Xtream is not { } xtream || !services.Signer.VerifyXtreamLivePlaylist(id, e, s))
-                {
-                    return StatusCode(StatusCodes.Status403Forbidden);
-                }
-
-                if (!int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var streamId))
-                {
-                    return BadRequest();
-                }
-
-                var lastStatus = System.Net.HttpStatusCode.BadGateway;
-                foreach (var ext in new[] { "m3u8", "ts" })
-                {
-                    var upstream = xtream.Client.LiveUrl(streamId, ext);
-                    var playlist = await services.Proxy.GetXtreamPlaylistAsync(
-                        upstream,
-                        // Mask the account credentials the panel embeds in each segment URL before signing it into the
-                        // served playlist; xseg.ts restores them server-side. Keeps credentials out of the m3u8 body.
-                        url => services.Signer.XtreamSegmentUrl(xtream.Client.MaskCredentials(url), Proxy.PortalitoProxyService.SegmentUrlValidity),
-                        cancellationToken).ConfigureAwait(false);
-                    if (playlist.Body is not null)
-                    {
-                        Response.Headers.CacheControl = "no-store";
-                        return Content(playlist.Body, MpegUrl);
-                    }
-
-                    lastStatus = playlist.Status;
-                }
-
-                _logger.LogWarning("xlive/{Id}: IPTV live playlist unavailable, answering {Status}", id, (int)lastStatus);
-                return StatusCode((int)lastStatus);
-            },
+            () => _provider.Get().Signer.VerifyXtreamLivePlaylist(id, e, s)
+                ? ServeXtreamLivePlaylistAsync(id, cancellationToken)
+                : Task.FromResult<IActionResult>(StatusCode(StatusCodes.Status403Forbidden)),
             cancellationToken);
+
+    /// <summary>The same playlist as <see cref="XtreamLivePlaylist"/>, under the never-expiring signature the IPTV "En vivo" library .strm files carry.</summary>
+    [HttpGet("xtv/{id}.m3u8")]
+    public Task<IActionResult> XtreamLivePlay(string id, [FromQuery] string? s, CancellationToken cancellationToken)
+        => Guard(
+            () => _provider.Get().Signer.VerifyXtreamLivePlay(id, s)
+                ? ServeXtreamLivePlaylistAsync(id, cancellationToken)
+                : Task.FromResult<IActionResult>(StatusCode(StatusCodes.Status403Forbidden)),
+            cancellationToken);
+
+    private async Task<IActionResult> ServeXtreamLivePlaylistAsync(string id, CancellationToken cancellationToken)
+    {
+        var services = _provider.Get();
+        if (services.Xtream is not { } xtream)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        if (!int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var streamId))
+        {
+            return BadRequest();
+        }
+
+        // .m3u8 first, then .ts (some panels only emit the playlist from the .ts path); one panel session per channel
+        // for every viewer (see GetXtreamLivePlaylistAsync).
+        // Keyed by the account's own address for the channel: another account's channel of the same id is another channel.
+        var candidates = new[] { xtream.Client.LiveUrl(streamId, "m3u8"), xtream.Client.LiveUrl(streamId, "ts") };
+        var playlist = await services.Proxy.GetXtreamLivePlaylistAsync(
+            candidates[0].AbsoluteUri,
+            candidates,
+            // Mask the account credentials the panel embeds in each segment URL before signing it into the
+            // served playlist; xseg.ts restores them server-side. Keeps credentials out of the m3u8 body.
+            url => services.Signer.XtreamSegmentUrl(xtream.Client.MaskCredentials(url), Proxy.PortalitoProxyService.SegmentUrlValidity),
+            cancellationToken,
+            why => _logger.LogInformation("xlive/{Id}: the IPTV server's session for this channel gave out ({Why}); starting a new one", id, why)).ConfigureAwait(false);
+        if (playlist.Body is not null)
+        {
+            Response.Headers.CacheControl = "no-store";
+            return Content(playlist.Body, MpegUrl);
+        }
+
+        var lastStatus = playlist.Status;
+        _logger.LogWarning("xlive/{Id}: IPTV live playlist unavailable, answering {Status}", id, (int)lastStatus);
+        return StatusCode((int)lastStatus);
+    }
 
     // ".ts" in the PATH for the same ffmpeg segment-extension reason as seg.ts. The real segment URL is in `u`, signed.
     [HttpGet("xseg.ts")]
@@ -165,6 +177,13 @@ public class PortalitoProxyController : ControllerBase
                 if (!Uri.TryCreate(xtream.Client.RestoreCredentials(u), UriKind.Absolute, out var upstreamUri))
                 {
                     return BadRequest();
+                }
+
+                // Whole, and once for every viewer of the channel (see GetXtreamSegmentAsync); as it comes when it is too
+                // big for that or has no end.
+                if (await services.Proxy.GetXtreamSegmentAsync(upstreamUri, cancellationToken).ConfigureAwait(false) is { } segment)
+                {
+                    return await SendWholeSegmentAsync(segment, "IPTV", cancellationToken).ConfigureAwait(false);
                 }
 
                 var upstream = await services.Proxy.OpenDirectAsync(upstreamUri, HttpMethod.Get, null, null, cancellationToken).ConfigureAwait(false);

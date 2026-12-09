@@ -62,6 +62,9 @@
         #PortalitoConfigPage .ptl-lib-meta[data-tone="warning"] { opacity: 1; font-weight: 600; }
         #PortalitoConfigPage .ptl-lib select { margin: 0 0 .25rem 2.2em; width: calc(100% - 2.2em); text-overflow: ellipsis; }
         #PortalitoConfigPage .ptl-lib select + .ptl-lib-meta { margin-top: 0; }
+        #PortalitoConfigPage .ptl-lib .ptl-lib-oneline { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #PortalitoConfigPage .ptl-lib input.ptl-lib-name { margin: 0 0 .25rem 2.2em; width: calc(100% - 2.2em); box-sizing: border-box; padding: .3em .5em; font: inherit; font-size: .9em;
+            color: inherit; background: transparent; border: 1px solid rgba(128,128,128,.5); border-radius: 4px; }
         #PortalitoConfigPage .ptl-libgroup.ptl-off .ptl-libgrid { opacity: .55; }
 
         /* The save bar stays in view at the bottom of the page. */
@@ -418,6 +421,7 @@
                     <div id="PortalitoLockedUsers" class="fieldDescription ptl-results" role="status" hidden></div>
                     <input id="DisabledLibraries" type="hidden" />
                     <input id="LiveLibraryFolders" type="hidden" />
+                    <input id="IptvLiveLibraryFolders" type="hidden" />
                     <div id="PortalitoLibraryGroups"></div>
 
                     <div class="ptl-actions">
@@ -689,7 +693,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
@@ -910,6 +914,7 @@
                 Platforms: { title: 'Streaming platforms', desc: 'Each platform’s own series that your portal has. Need the TMDB key.' },
                 Genres: { title: 'Movie genres', desc: 'Up to 150 well-known movies per genre that your portal has, newest first. Need the TMDB key.' },
                 Series: { title: 'Series', desc: 'Up to 150 series each, with every episode. Need the TMDB key.' },
+                IptvLive: { title: 'TV en vivo \u00b7 IPTV', desc: 'One home row per live category of your IPTV account, after the rows above: for channels the portal doesn\u2019t carry. Tick the categories; a ticked one can be given a shorter name for its row.' },
                 Live: { title: 'TV en vivo', desc: 'One home row per folder of the channel\u2019s \u201cTV en vivo\u201d tab, with its channels as logo cards, below all the other rows. Pick the folders.' }
             };
 
@@ -972,7 +977,13 @@
                 parkPickers();
                 host.textContent = '';
                 Object.keys(groupInfo).forEach(function (group) {
-                    if (group === 'Live') { host.appendChild(liveCard(status)); return; }
+                    if (group === 'IptvLive') { return; } // drawn right after the portal's live folders
+                    if (group === 'Live') {
+                        host.appendChild(liveCard(status));
+                        var iptv = iptvLiveCard(status);
+                        if (iptv) { host.appendChild(iptv); }
+                        return;
+                    }
                     var libs = status.Libraries.filter(function (l) { return l.Group === group; });
                     if (!libs.length) { return; }
                     var card = document.createElement('section'); card.className = 'ptl-libgroup';
@@ -1069,7 +1080,7 @@
                     box.input.setAttribute('data-live-folder', name);
                     box.input.addEventListener('change', function () { writeLive(); updateDirty(); });
                     item.appendChild(box.container);
-                    var lib = status.Libraries.filter(function (l) { return l.Group === 'Live' && P.folderKey(l.Name.replace(/^En vivo \u00b7 /, '')) === P.folderKey(name); })[0];
+                    var lib = status.Libraries.filter(function (l) { return l.Key === 'live-' + P.folderKey(name); })[0]; // by key: an IPTV row may show the same name
                     var meta = lib ? metaLine(lib) : { text: '', tone: '' };
                     if (status.LiveFolders && missing.indexOf(name) >= 0) { meta = { text: '\u26A0\uFE0F Not in the channel right now', tone: 'warning' }; }
                     else if (lib && lib.Exists && lib.Items != null) { meta = { text: lib.Items + ' channels', tone: '' }; }
@@ -1085,6 +1096,122 @@
                 });
                 var n = chosen.length;
                 count.textContent = n + ' selected';
+                return card;
+            }
+
+            // ---- IPTV live TV: one checkbox per live category of the IPTV account (from the server), plus any chosen
+            // category it doesn't list right now. The choice is IptvLiveLibraryFolders: "Category" or "Category = Row
+            // name" entries, in the order their rows take (the server reads it with RecentLibraries.ParseIptvLiveFolders). ----
+            function iptvEntries(value) {
+                var seen = [];
+                return P.splitList(value).map(function (entry) {
+                    var at = entry.lastIndexOf('=');
+                    return { category: (at < 0 ? entry : entry.slice(0, at)).trim(), name: at < 0 ? '' : entry.slice(at + 1).trim() };
+                }).filter(function (e) {
+                    var key = P.folderKey(e.category);
+                    if (!key || seen.indexOf(key) >= 0) { return false; }
+                    seen.push(key);
+                    return true;
+                });
+            }
+            // What the server names a row whose category has no name given (RecentLibraries.PlainName).
+            function iptvPlainName(category) {
+                return String(category).replace(/[^\p{L}\p{N}+&\-.']/gu, ' ').split(' ').filter(Boolean).join(' ').replace(/^[-.'& ]+|[-.'& ]+$/g, '');
+            }
+            function iptvBoxes() { return Array.prototype.slice.call(page.querySelectorAll('input[data-iptv-folder]')); }
+            function iptvNameOf(box) {
+                var input = box.closest('.ptl-lib').querySelector('input.ptl-lib-name');
+                // Cleaned as the server cleans it: no separators of the setting, no path characters.
+                return input ? iptvPlainName(input.value) : '';
+            }
+            // Categories still ticked keep their place, newly ticked ones go last.
+            function writeIptvLive() {
+                var ticked = iptvBoxes().filter(function (b) { return b.checked; });
+                var byKey = {};
+                ticked.forEach(function (b) {
+                    var category = b.getAttribute('data-iptv-folder'), name = iptvNameOf(b);
+                    byKey[P.folderKey(category)] = name && name !== iptvPlainName(category) ? category + ' = ' + name : category;
+                });
+                var keptKeys = iptvEntries(el('IptvLiveLibraryFolders').value).map(function (e) { return P.folderKey(e.category); }).filter(function (k) { return k in byKey; });
+                var added = Object.keys(byKey).filter(function (k) { return keptKeys.indexOf(k) < 0; });
+                el('IptvLiveLibraryFolders').value = keptKeys.concat(added).map(function (k) { return byKey[k]; }).join('; ');
+                syncIptvLive();
+            }
+            function syncIptvLive() {
+                iptvBoxes().forEach(function (b) {
+                    var input = b.closest('.ptl-lib').querySelector('input.ptl-lib-name');
+                    if (input) { input.hidden = !b.checked; }
+                });
+                var count = page.querySelector('[data-group-count="IptvLive"]');
+                if (count) { count.textContent = iptvBoxes().filter(function (b) { return b.checked; }).length + ' selected'; }
+            }
+            function applyIptvLiveToBoxes() {
+                var chosen = iptvEntries(el('IptvLiveLibraryFolders').value);
+                iptvBoxes().forEach(function (b) {
+                    var entry = chosen.filter(function (e) { return P.folderKey(e.category) === P.folderKey(b.getAttribute('data-iptv-folder')); })[0];
+                    b.checked = !!entry;
+                    var input = b.closest('.ptl-lib').querySelector('input.ptl-lib-name');
+                    if (input) { input.value = entry ? entry.name : ''; }
+                });
+                syncIptvLive();
+            }
+            // Null when there's nothing to show: no IPTV account and nothing chosen.
+            function iptvLiveCard(status) {
+                var chosen = iptvEntries(el('IptvLiveLibraryFolders').value);
+                // A category whose name holds a separator can't be written in the setting, so it isn't offered.
+                var available = (status.IptvLiveFolders || []).filter(function (f) { return P.folderKey(f.Name) && !/[;=\r\n]/.test(f.Name); });
+                var keys = available.map(function (f) { return P.folderKey(f.Name); });
+                var missing = chosen.filter(function (e) { return keys.indexOf(P.folderKey(e.category)) < 0; });
+                if (!available.length && !chosen.length) { return null; }
+                var card = document.createElement('section'); card.className = 'ptl-libgroup';
+                var head = document.createElement('div'); head.className = 'ptl-libgroup-head';
+                var title = document.createElement('h3'); title.id = 'ptl-group-IptvLive'; title.textContent = groupInfo.IptvLive.title;
+                card.setAttribute('aria-labelledby', title.id);
+                head.appendChild(title);
+                var count = document.createElement('span'); count.className = 'ptl-muted'; count.setAttribute('data-group-count', 'IptvLive');
+                head.appendChild(count);
+                card.appendChild(head);
+                var desc = document.createElement('div'); desc.className = 'ptl-libgroup-desc ptl-muted';
+                desc.textContent = groupInfo.IptvLive.desc + (status.IptvLiveFolders ? '' : ' (The IPTV account\u2019s categories couldn\u2019t be read right now; showing the ones chosen.)');
+                card.appendChild(desc);
+                var grid = document.createElement('div'); grid.className = 'ptl-libgrid';
+                var seenKeys = [];
+                available.map(function (f) { return { name: f.Name, channels: f.Channels }; })
+                    .concat(missing.map(function (e) { return { name: e.category, channels: null }; }))
+                    .forEach(function (folder) {
+                        var key = P.folderKey(folder.name);
+                        if (seenKeys.indexOf(key) >= 0) { return; } // two categories that read the same: the server takes the first
+                        seenKeys.push(key);
+                        var item = document.createElement('div'); item.className = 'ptl-lib';
+                        var box = checkbox(folder.name);
+                        box.input.setAttribute('data-iptv-folder', folder.name);
+                        box.label.classList.add('ptl-lib-oneline'); box.label.title = folder.name; // panel names run long
+                        box.input.addEventListener('change', function () { writeIptvLive(); updateDirty(); });
+                        item.appendChild(box.container);
+                        var name = document.createElement('input'); name.type = 'text'; name.className = 'ptl-lib-name';
+                        name.placeholder = iptvPlainName(folder.name);
+                        name.setAttribute('aria-label', 'Row name for ' + folder.name);
+                        name.maxLength = 60;
+                        name.addEventListener('input', function () { writeIptvLive(); updateDirty(); });
+                        item.appendChild(name);
+                        var lib = status.Libraries.filter(function (l) { return l.Key === 'iptv-live-' + key; })[0];
+                        var meta = { text: folder.channels == null ? '' : folder.channels + ' channels', tone: '' };
+                        if (status.IptvLiveFolders && folder.channels == null) { meta = { text: '\u26A0\uFE0F Not in the IPTV account right now', tone: 'warning' }; }
+                        else if (lib && lib.Problem && lib.Enabled) { meta = metaLine(lib); }
+                        var line = document.createElement('div'); line.className = 'ptl-lib-meta ptl-muted';
+                        line.textContent = meta.text; if (meta.tone) { line.setAttribute('data-tone', meta.tone); }
+                        item.appendChild(line);
+                        grid.appendChild(item);
+                    });
+                card.appendChild(grid);
+                grid.querySelectorAll('input[data-iptv-folder]').forEach(function (b) {
+                    var entry = chosen.filter(function (e) { return P.folderKey(e.category) === P.folderKey(b.getAttribute('data-iptv-folder')); })[0];
+                    b.checked = !!entry;
+                    var input = b.closest('.ptl-lib').querySelector('input.ptl-lib-name');
+                    input.value = entry ? entry.name : '';
+                    input.hidden = !entry;
+                });
+                count.textContent = chosen.length + ' selected';
                 return card;
             }
 
@@ -1215,7 +1342,7 @@
                 return ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                     fields.forEach(function (f) { setField(f, config[f.id]); });
                     serverOwned.DeviceSn = false;
-                    applyDisabledToBoxes(); applyLiveToBoxes(); // boxes from an earlier visit, in case the status call fails
+                    applyDisabledToBoxes(); applyLiveToBoxes(); applyIptvLiveToBoxes(); // boxes from an earlier visit, in case the status call fails
                     updateIptv();
                     return refreshStatus(true);
                 }).then(function () {
@@ -1327,7 +1454,7 @@
                     // An empty serial in the paste doesn't wipe this server's provisioned one.
                     if (f.id in serverOwned && String(p[1] == null ? '' : p[1]).trim()) { serverOwned[f.id] = true; }
                 });
-                refillPickers(); applyDisabledToBoxes(); applyLiveToBoxes(); updateIptv(); updateDirty();
+                refillPickers(); applyDisabledToBoxes(); applyLiveToBoxes(); applyIptvLiveToBoxes(); updateIptv(); updateDirty();
                 status.textContent = marks.ok + ' Imported ' + known.length + ' field(s)'
                     + (ignored ? ' (' + ignored + ' unknown key(s) ignored)' : '') + '. Review the values and press Save.';
             });

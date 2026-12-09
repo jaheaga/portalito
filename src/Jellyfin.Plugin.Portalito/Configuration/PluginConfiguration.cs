@@ -482,6 +482,15 @@ public class PluginConfiguration : BasePluginConfiguration
     public string LiveLibraryFolders { get; set; } = "Colombia; Deportes";
 
     /// <summary>
+    /// Gets or sets the IPTV (Xtream) account's live categories kept as home-screen libraries, one each, after the
+    /// portal's own "En vivo" ones: category names separated by <c>;</c> or new lines, each optionally with the name to
+    /// show (<c>Category = Name</c>, the library is then "En vivo · Name"). For channels the portal doesn't carry. Needs
+    /// the IPTV source; independent of <see cref="ShowIptvLiveTab"/> and <see cref="PlaybackSource"/>. Empty by default; a
+    /// category the account doesn't list is skipped. Removing a category removes its library.
+    /// </summary>
+    public string IptvLiveLibraryFolders { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the catalog (its code or label, from <see cref="Catalogs"/>) whose best-rated recent movies fill the
     /// visible "Novedades · Películas" library, so they reach Jellyfin's "Recently added" home row (which never reads
     /// channels). The library needs one; empty (the default) leaves it out.
