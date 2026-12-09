@@ -66,6 +66,38 @@ public sealed class StreamSubtitlesFilterTests
     }
 
     [Fact]
+    public void Text_is_rewritten_only_where_it_holds_what_is_replaced()
+    {
+        var vtt = System.Text.Encoding.UTF8.GetBytes("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n00:20:29.833 --> 00:20:30.750\n¿Y papá?\n");
+
+        var fixedVtt = StreamSubtitlesFilter.Replace(vtt, "X-TIMESTAMP-MAP=MPEGTS:900000,", "X-TIMESTAMP-MAP=MPEGTS:0,");
+
+        Assert.Equal("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n00:20:29.833 --> 00:20:30.750\n¿Y papá?\n", System.Text.Encoding.UTF8.GetString(fixedVtt!));
+        Assert.Null(StreamSubtitlesFilter.Replace(fixedVtt!, "X-TIMESTAMP-MAP=MPEGTS:900000,", "X-TIMESTAMP-MAP=MPEGTS:0,"));
+    }
+
+    [Theory]
+    [InlineData("mp4", "1", true, true, true)]
+    [InlineData("MP4", "0", true, true, true)]
+    [InlineData("ts", "1", true, true, false)]
+    [InlineData(null, "1", true, true, false)]
+    [InlineData("mp4", "-1", true, true, false)]
+    [InlineData("mp4", null, true, true, false)]
+    [InlineData("mp4", "1", false, true, false)]
+    [InlineData("mp4", "1", true, false, false)]
+    public void Only_a_listed_persons_fmp4_stream_of_a_plugin_title_with_a_subtitle_is_retimed(string? container, string? subtitle, bool listed, bool ours, bool expected)
+        => Assert.Equal(expected, StreamSubtitlesFilter.MarksMaster(container, subtitle, listed, ours));
+
+    [Theory]
+    [InlineData("DynamicHls", "GetMasterHlsVideoPlaylist", StreamSubtitlesFilter.TimeMapStep.Master)]
+    [InlineData("Subtitle", "GetSubtitlePlaylist", StreamSubtitlesFilter.TimeMapStep.SubtitlePlaylist)]
+    [InlineData("Subtitle", "GetSubtitleWithTicks", StreamSubtitlesFilter.TimeMapStep.Piece)]
+    [InlineData("Subtitle", "GetSubtitle", StreamSubtitlesFilter.TimeMapStep.Piece)]
+    [InlineData("DynamicHls", "GetVariantHlsVideoPlaylist", null)]
+    public void The_steps_of_the_subtitles_way_are_known(string controller, string action, StreamSubtitlesFilter.TimeMapStep? expected)
+        => Assert.Equal(expected, StreamSubtitlesFilter.TimeMapFix(new Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor { ControllerName = controller, ActionName = action }));
+
+    [Fact]
     public void An_app_without_subtitle_profiles_gets_the_one()
         => Assert.Equal(SubtitleDeliveryMethod.Hls, Assert.Single(StreamSubtitlesFilter.InStream(null)).Method);
 }
