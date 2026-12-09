@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.13.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.13.0/Portalito_1.2.13.0.zip",
+        "checksum": "b21229a6b8cacb3a2efd8eb4f35611c2",
+        "changelog": "### Added Several different live channels at once. The portal plays one live channel per device or account: when a second person opened another channel, the first one froze and the two took the license from each other every few seconds. The plugin now registers extra free devices\u2026",
+        "timestamp": "2026-12-09T09:23:18Z"
+      },
+      {
         "version": "1.2.12.3",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.12.3/Portalito_1.2.12.3.zip",
