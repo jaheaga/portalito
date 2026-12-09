@@ -7,7 +7,7 @@ namespace Jellyfin.Plugin.Portalito.Proxy;
 /// Keeps one live channel's segment numbers steady when the CDN shifts its own numbering by a segment or two for the
 /// same files. Every playlist goes out with the CDN's <c>#EXT-X-MEDIA-SEQUENCE</c> plus a per-channel offset; the
 /// offset only moves when a file already served would otherwise change number by at most <see cref="MaxShift"/>, and
-/// never takes a list back before the first number already served.
+/// never so that the list's newest segment falls before the newest number already served.
 /// </summary>
 /// <remarks>
 /// ffmpeg's HLS demuxer follows a live playlist by sequence number alone. The portal's CDN now and then lists the same
@@ -34,7 +34,7 @@ public sealed partial class LiveSequencer
     private readonly Queue<string> _order = new();
     private readonly object _gate = new();
     private long _offset;
-    private long _lastFirst = -1;
+    private long _lastEnd = -1;
 
     /// <summary>
     /// <paramref name="playlist"/> with its <c>#EXT-X-MEDIA-SEQUENCE</c> set to the CDN's number plus this channel's
@@ -61,27 +61,29 @@ public sealed partial class LiveSequencer
         lock (_gate)
         {
             first = upstream + _offset;
+            var anchor = named ? keys.FindLastIndex(k => _numbers.ContainsKey(k!)) : -1;
 
-            // The channel's numbering fell well back (a restart, another CDN, another source under the same key):
-            // start over from it, or every later correction would be refused as "going back".
-            if (_lastFirst >= 0 && first + keys.Count + MaxShift < _lastFirst)
+            // Nothing in the list was served before and its numbers fell well back (a restart, another CDN): start over
+            // from it. A list that still names a known file is a lagging edge, not a restart, and keeps what was learned.
+            if (anchor < 0 && _lastEnd >= 0 && first + keys.Count - 1 + MaxShift < _lastEnd)
             {
                 _numbers.Clear();
                 _order.Clear();
-                _lastFirst = -1;
+                _lastEnd = -1;
             }
 
-            var anchor = named ? keys.FindLastIndex(k => _numbers.ContainsKey(k!)) : -1;
-            // Pinned only when it doesn't take the list back before one already served: names that come round again
-            // within MaxShift (a window of one or two alternating names) must not hold the number in place.
-            if (anchor >= 0 && _numbers[keys[anchor]!] - anchor is var pinned && pinned >= Math.Max(0, _lastFirst) && Math.Abs(pinned - first) <= MaxShift)
+            // Pinned only when the list's newest segment doesn't end up before the newest number already served: names
+            // that come round again within MaxShift, or a lagging edge that is also shifted, must not hold the numbers
+            // back or hand a played number to a new file.
+            if (anchor >= 0 && _numbers[keys[anchor]!] - anchor is var pinned && pinned >= 0
+                && Math.Abs(pinned - first) <= MaxShift && pinned + keys.Count - 1 >= _lastEnd)
             {
                 first = pinned;
             }
 
             first = Math.Max(0, first);
             _offset = first - upstream;
-            _lastFirst = Math.Max(_lastFirst, first);
+            _lastEnd = Math.Max(_lastEnd, first + keys.Count - 1);
             if (named)
             {
                 // Only names not seen before get a number: a file keeps the one it was first served with, so a list

@@ -124,7 +124,6 @@ public class PortalitoProxyController : ControllerBase
                     var upstream = xtream.Client.LiveUrl(streamId, ext);
                     var playlist = await services.Proxy.GetXtreamPlaylistAsync(
                         upstream,
-                        id,
                         // Mask the account credentials the panel embeds in each segment URL before signing it into the
                         // served playlist; xseg.ts restores them server-side. Keeps credentials out of the m3u8 body.
                         url => services.Signer.XtreamSegmentUrl(xtream.Client.MaskCredentials(url), Proxy.PortalitoProxyService.SegmentUrlValidity),
@@ -162,9 +161,8 @@ public class PortalitoProxyController : ControllerBase
                     return BadRequest();
                 }
 
-                // OpenDirectAsync has no retries of its own: a first open that fails is retried like a broken-off fetch.
-                var segment = await services.Proxy.FetchWholeSegmentAsync(ct => services.Proxy.OpenDirectAsync(upstreamUri, HttpMethod.Get, null, null, ct), cancellationToken, retryFirstOpen: true).ConfigureAwait(false);
-                return await SendWholeSegmentAsync(segment, "iptv " + Uri.UnescapeDataString(upstreamUri.Segments[^1]), cancellationToken).ConfigureAwait(false);
+                var upstream = await services.Proxy.OpenDirectAsync(upstreamUri, HttpMethod.Get, null, null, cancellationToken).ConfigureAwait(false);
+                return await RelayAsync(upstream, MpegTs, forwardRangeHeaders: false, cancellationToken).ConfigureAwait(false);
             },
             cancellationToken);
 
@@ -429,7 +427,17 @@ public class PortalitoProxyController : ControllerBase
         Response.StatusCode = (int)segment.Status;
         Response.ContentType = MpegTs;
         Response.ContentLength = body.Length;
-        await Response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
+        HttpContext.Items[StreamingKey] = true;
+        try
+        {
+            await Response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException)
+        {
+            // The player hung up mid-write (a seek or a stop): the segment itself was fetched whole, nothing to report.
+            _logger.LogDebug("Live {Channel}: the player went away while a segment was being sent", channel);
+        }
+
         return new EmptyResult();
     }
 

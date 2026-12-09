@@ -169,6 +169,28 @@ public class LiveSequencerTests
     }
 
     [Fact]
+    public void A_stale_list_that_still_names_known_files_doesnt_wipe_what_was_learned()
+    {
+        string[] F(int from, int to) => Enumerable.Range(from, to - from + 1).Select(i => $"f{i}.ts").ToArray();
+        var sequencer = new LiveSequencer();
+        sequencer.Renumber(Playlist(100, F(100, 105)), Base);
+
+        sequencer.Renumber(Playlist(90, F(90, 100)), Base); // an edge cache ten segments behind, still listing f100
+        Assert.Equal(101, Sequence(sequencer.Renumber(Playlist(100, F(101, 106)), Base))); // one number low: pinned
+    }
+
+    [Fact]
+    public void A_shift_on_a_longer_window_is_still_corrected()
+    {
+        string[] F(int from, int to) => Enumerable.Range(from, to - from + 1).Select(i => $"f{i}.ts").ToArray();
+        var sequencer = new LiveSequencer();
+        sequencer.Renumber(Playlist(100, F(100, 105)), Base);
+
+        // An edge with a longer window that also numbers one low: f106 must get 106, not the 105 f105 had.
+        Assert.Equal(99, Sequence(sequencer.Renumber(Playlist(98, F(99, 106)), Base)));
+    }
+
+    [Fact]
     public void A_channel_keeps_its_numbers_while_watched_and_is_forgotten_once_idle()
     {
         var registry = new LiveSequencers();

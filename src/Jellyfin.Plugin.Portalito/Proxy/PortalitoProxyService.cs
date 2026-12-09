@@ -168,11 +168,7 @@ public sealed partial class PortalitoProxyService
     /// resolution, license or Content-Auth -- the account URL carries its own credentials and the segments are plain
     /// fetches. A non-playlist response (a raw-TS-only panel) is reported as BadGateway rather than served.
     /// </summary>
-    /// <remarks>
-    /// Segments are numbered under <paramref name="channel"/> (<see cref="LiveSequencers"/>), the stream id: one key
-    /// whichever of its URLs (.m3u8 or .ts) answered, so the numbers carry on.
-    /// </remarks>
-    public async Task<PlaylistResult> GetXtreamPlaylistAsync(Uri upstream, string channel, Func<string, string> mapSegment, CancellationToken cancellationToken)
+    public async Task<PlaylistResult> GetXtreamPlaylistAsync(Uri upstream, Func<string, string> mapSegment, CancellationToken cancellationToken)
     {
         if (upstream.Scheme is not ("http" or "https"))
         {
@@ -207,8 +203,7 @@ public sealed partial class PortalitoProxyService
                 var variant = HlsRewriter.BestVariant(text, uri);
                 if (variant is null)
                 {
-                    var numbered = _sequencers.For("iptv:" + channel, _clock.GetUtcNow()).Renumber(text, uri);
-                    return new PlaylistResult(HttpStatusCode.OK, HlsRewriter.Rewrite(numbered, uri, mapSegment));
+                    return new PlaylistResult(HttpStatusCode.OK, HlsRewriter.Rewrite(text, uri, mapSegment));
                 }
 
                 if (hop > 0)
@@ -393,11 +388,11 @@ public sealed partial class PortalitoProxyService
     /// that segment again from its first byte and feeds the already-read audio a second time, so the copied audio track
     /// goes several seconds back in time ("Non-monotonic DTS"; measured 2026-12-08: 3 re-reads in 4 minutes of one live
     /// channel). An Android TV player then stutters and restarts the channel ("Unexpected audio track timestamp
-    /// discontinuity"). A whole segment, or none, never repeats data. <paramref name="open"/> sends the request; when it has
-    /// its own retries (<see cref="OpenSegmentAsync"/>) a failure to open at all propagates, otherwise
-    /// (<paramref name="retryFirstOpen"/>) it is retried here too. A non-success answer is returned as is, with no body.
+    /// discontinuity"). A whole segment, or none, never repeats data. <paramref name="open"/> sends the request and has its
+    /// own retries (<see cref="OpenSegmentAsync"/>), so a failure to open at all propagates. A non-success answer is
+    /// returned as is, with no body. Portal live channels only: an IPTV panel may list an endless stream as a "segment".
     /// </remarks>
-    public async Task<WholeSegment> FetchWholeSegmentAsync(Func<CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken, bool retryFirstOpen = false)
+    public async Task<WholeSegment> FetchWholeSegmentAsync(Func<CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(SegmentDeadline);
@@ -410,7 +405,7 @@ public sealed partial class PortalitoProxyService
                 response = await open(deadline.Token).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
                 {
-                    return new WholeSegment(response.StatusCode, null, attempt, lastBreak);
+                    return new WholeSegment(response.StatusCode, null, attempt, lastBreak is null ? null : $"upstream answered {(int)response.StatusCode} after {attempt} break(s) (last: {lastBreak})");
                 }
 
                 if (response.Content.Headers.ContentLength is > MaxWholeSegment)
@@ -427,7 +422,7 @@ public sealed partial class PortalitoProxyService
             {
                 return new WholeSegment(HttpStatusCode.GatewayTimeout, null, attempt, $"no whole segment within {SegmentDeadline.TotalSeconds:0} s" + (lastBreak is null ? string.Empty : $" (last break: {lastBreak})"));
             }
-            catch (Exception ex) when (IsSegmentBreak(ex, cancellationToken) && (response is not null || attempt > 0 || retryFirstOpen))
+            catch (Exception ex) when (IsSegmentBreak(ex, cancellationToken) && (response is not null || attempt > 0))
             {
                 // The body broke off or stalled, or reopening after that failed (the first open's own failures are the
                 // opener's to retry -- OpenSegmentAsync does -- and propagate). Fetched again from the start.
