@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.12.3",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.12.3/Portalito_1.2.12.3.zip",
+        "checksum": "4374bbf740172e0c98f9efd79e76827f",
+        "changelog": "### Fixed A portal live channel froze and restarted on Android TV boxes. Wholphin reported \"Unexpected audio track timestamp discontinuity\" and Jellyfin's ffmpeg thousands of \"Non-monotonic DTS\". The portal's CDN now and then lists the same segments one sequence number off; ffmpeg follows a live\u2026",
+        "timestamp": "2026-12-09T02:24:11Z"
+      },
+      {
         "version": "1.2.12.2",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.12.2/Portalito_1.2.12.2.zip",
