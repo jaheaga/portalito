@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.14.4",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.14.4/Portalito_1.2.14.4.zip",
+        "checksum": "c8b784a07cb43fb1fc27ccd51dd676fa",
+        "changelog": "### Changed Subtitles inside the stream also for titles found through search or the channel. A title in no home-screen library plays as the channel's own item, which kept its subtitles as a separate file, so they could still end up off after a pause or a jump. They now go inside the stream too,\u2026",
+        "timestamp": "2026-12-09T17:10:59Z"
+      },
+      {
         "version": "1.2.14.3",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.14.3/Portalito_1.2.14.3.zip",
