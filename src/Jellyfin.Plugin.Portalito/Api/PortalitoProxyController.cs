@@ -162,8 +162,9 @@ public class PortalitoProxyController : ControllerBase
                     return BadRequest();
                 }
 
-                var segment = await services.Proxy.FetchWholeSegmentAsync(ct => services.Proxy.OpenDirectAsync(upstreamUri, HttpMethod.Get, null, null, ct), cancellationToken).ConfigureAwait(false);
-                return await SendWholeSegmentAsync(segment, "iptv", cancellationToken).ConfigureAwait(false);
+                // OpenDirectAsync has no retries of its own: a first open that fails is retried like a broken-off fetch.
+                var segment = await services.Proxy.FetchWholeSegmentAsync(ct => services.Proxy.OpenDirectAsync(upstreamUri, HttpMethod.Get, null, null, ct), cancellationToken, retryFirstOpen: true).ConfigureAwait(false);
+                return await SendWholeSegmentAsync(segment, "iptv " + Uri.UnescapeDataString(upstreamUri.Segments[^1]), cancellationToken).ConfigureAwait(false);
             },
             cancellationToken);
 

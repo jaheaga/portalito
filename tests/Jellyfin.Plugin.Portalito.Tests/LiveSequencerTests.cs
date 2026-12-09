@@ -144,6 +144,31 @@ public class LiveSequencerTests
     }
 
     [Fact]
+    public void A_lagging_shifted_edge_cannot_renumber_files_already_served()
+    {
+        // Edge X serves F100..F105 as 100..105; edge Y, a segment behind AND shifted by one, lists F99..F104 at 100. Its
+        // pin (99) is refused; it must not rewrite F100..F104, or X's next list would pin wrongly and repeat F105.
+        string[] F(int from, int to) => Enumerable.Range(from, to - from + 1).Select(i => $"F{i}.ts").ToArray();
+        var sequencer = new LiveSequencer();
+
+        Assert.Equal(100, Sequence(sequencer.Renumber(Playlist(100, F(100, 105)), Base)));
+        sequencer.Renumber(Playlist(100, F(99, 104)), Base);
+
+        Assert.Equal(101, Sequence(sequencer.Renumber(Playlist(101, F(101, 106)), Base)));
+    }
+
+    [Fact]
+    public void After_the_numbering_falls_back_corrections_work_again()
+    {
+        var sequencer = new LiveSequencer();
+        sequencer.Renumber(Playlist(50000, "a.ts", "b.ts"), Base);
+
+        // The stream restarted from 0 with new names; then the usual one-number shift for the same files.
+        Assert.Equal(0, Sequence(sequencer.Renumber(Playlist(0, "x.ts", "y.ts"), Base)));
+        Assert.Equal(0, Sequence(sequencer.Renumber(Playlist(1, "x.ts", "y.ts"), Base)));
+    }
+
+    [Fact]
     public void A_channel_keeps_its_numbers_while_watched_and_is_forgotten_once_idle()
     {
         var registry = new LiveSequencers();

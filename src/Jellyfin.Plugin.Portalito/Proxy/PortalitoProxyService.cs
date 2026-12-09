@@ -36,7 +36,7 @@ public sealed partial class PortalitoProxyService
     private static readonly TimeSpan SegmentRetryDelay = TimeSpan.FromMilliseconds(800);
 
     /// <summary>The most a live segment may weigh to be read whole (an HD one is a few MB); a bigger body is refused (502).</summary>
-    public const int MaxWholeSegment = 16 * 1024 * 1024;
+    public const int MaxWholeSegment = 64 * 1024 * 1024;
 
     /// <summary>
     /// How long one live segment may take in all -- opening, refetches and stalls together -- before it is given up
@@ -393,10 +393,11 @@ public sealed partial class PortalitoProxyService
     /// that segment again from its first byte and feeds the already-read audio a second time, so the copied audio track
     /// goes several seconds back in time ("Non-monotonic DTS"; measured 2026-12-08: 3 re-reads in 4 minutes of one live
     /// channel). An Android TV player then stutters and restarts the channel ("Unexpected audio track timestamp
-    /// discontinuity"). A whole segment, or none, never repeats data. <paramref name="open"/> sends the request and has
-    /// its own status retries (<see cref="OpenSegmentAsync"/>); a non-success answer is returned as is, with no body.
+    /// discontinuity"). A whole segment, or none, never repeats data. <paramref name="open"/> sends the request; when it has
+    /// its own retries (<see cref="OpenSegmentAsync"/>) a failure to open at all propagates, otherwise
+    /// (<paramref name="retryFirstOpen"/>) it is retried here too. A non-success answer is returned as is, with no body.
     /// </remarks>
-    public async Task<WholeSegment> FetchWholeSegmentAsync(Func<CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
+    public async Task<WholeSegment> FetchWholeSegmentAsync(Func<CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken, bool retryFirstOpen = false)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(SegmentDeadline);
@@ -426,7 +427,7 @@ public sealed partial class PortalitoProxyService
             {
                 return new WholeSegment(HttpStatusCode.GatewayTimeout, null, attempt, $"no whole segment within {SegmentDeadline.TotalSeconds:0} s" + (lastBreak is null ? string.Empty : $" (last break: {lastBreak})"));
             }
-            catch (Exception ex) when (IsSegmentBreak(ex, cancellationToken) && (response is not null || attempt > 0))
+            catch (Exception ex) when (IsSegmentBreak(ex, cancellationToken) && (response is not null || attempt > 0 || retryFirstOpen))
             {
                 // The body broke off or stalled, or reopening after that failed (the first open's own failures are the
                 // opener's to retry -- OpenSegmentAsync does -- and propagate). Fetched again from the start.
@@ -441,7 +442,14 @@ public sealed partial class PortalitoProxyService
                 response?.Dispose();
             }
 
-            await Task.Delay(SegmentRetryDelay, deadline.Token).ConfigureAwait(false);
+            try
+            {
+                await Task.Delay(SegmentRetryDelay, deadline.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                return new WholeSegment(HttpStatusCode.GatewayTimeout, null, attempt + 1, $"no whole segment within {SegmentDeadline.TotalSeconds:0} s (last break: {lastBreak})");
+            }
         }
     }
 

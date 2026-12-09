@@ -539,6 +539,23 @@ public class PortalitoProxyServiceTests
     }
 
     [Fact]
+    public async Task An_opener_without_retries_of_its_own_gets_its_first_open_retried()
+    {
+        var full = new byte[] { 0x47, 7 };
+        var opens = 0;
+
+        var whole = await _service.FetchWholeSegmentAsync(
+            _ => ++opens == 1
+                ? Task.FromException<HttpResponseMessage>(new HttpRequestException("reset"))
+                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(full) }),
+            default,
+            retryFirstOpen: true);
+
+        Assert.Equal(full, whole.Body);
+        Assert.Equal(2, opens);
+    }
+
+    [Fact]
     public async Task A_segment_error_status_comes_back_as_is_without_a_body()
     {
         _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new ByteArrayContent(new byte[] { 1 }) };

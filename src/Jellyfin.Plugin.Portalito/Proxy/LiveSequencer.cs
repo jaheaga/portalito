@@ -61,6 +61,16 @@ public sealed partial class LiveSequencer
         lock (_gate)
         {
             first = upstream + _offset;
+
+            // The channel's numbering fell well back (a restart, another CDN, another source under the same key):
+            // start over from it, or every later correction would be refused as "going back".
+            if (_lastFirst >= 0 && first + keys.Count + MaxShift < _lastFirst)
+            {
+                _numbers.Clear();
+                _order.Clear();
+                _lastFirst = -1;
+            }
+
             var anchor = named ? keys.FindLastIndex(k => _numbers.ContainsKey(k!)) : -1;
             // Pinned only when it doesn't take the list back before one already served: names that come round again
             // within MaxShift (a window of one or two alternating names) must not hold the number in place.
@@ -74,14 +84,14 @@ public sealed partial class LiveSequencer
             _lastFirst = Math.Max(_lastFirst, first);
             if (named)
             {
+                // Only names not seen before get a number: a file keeps the one it was first served with, so a list
+                // from a lagging, shifted edge (whose pin was refused) can't rewrite the numbers of files already played.
                 for (var i = 0; i < keys.Count; i++)
                 {
-                    if (!_numbers.ContainsKey(keys[i]!))
+                    if (_numbers.TryAdd(keys[i]!, first + i))
                     {
                         _order.Enqueue(keys[i]!);
                     }
-
-                    _numbers[keys[i]!] = first + i;
                 }
 
                 while (_order.Count > Remembered)
