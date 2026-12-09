@@ -76,6 +76,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.TvPlaybackFilter>());
         // Subtitles inside the stream for the people chosen, so they keep step with the picture after a jump.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.StreamSubtitlesFilter>());
+        // Each Portalito title once in search (the channel's item and its copies in the home-screen libraries are one title).
+        serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.SearchDedupFilter>());
         // Destacado rows listed best-rated first: Jellyfin sorts channel folders with the client's (A-Z) sort.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Channels.FeaturedSortFilter>());
         // Name-keyed show ids for the channel's show folders (see Catalog/ShowIndex).

@@ -516,6 +516,17 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   `ptlHome.newIds`). It watches the DOM, so it survives the web client's page changes; a failure leaves the home as it
   was. What it shows and keeps is per signed-in user (dropped when another signs in); an empty or failed answer isn't
   asked again for 10 min. The page is always rewritten and sent `no-cache`, even with both off.
+- **Search** (`Following/SearchDedupFilter`, an MVC action filter on `/Items` with a `searchTerm`, which the family's
+  apps use to search; `/Search/Hints` is left alone): only movies and series, and only an answer that fits in its
+  first page (a page cut by the limit is left whole, so no app takes a short page for the last one). a portal title is an item of the channel and a copy in each library that holds it, so search listed it
+  several times. Copies are joined by portal id (`ProviderIds.portalito`, the folder tag, a channel item's
+  `VodItemId`) or by kind + plain name + year (the item's name, and for a library copy the portal name its folder
+  keeps: a channel show has its own id). One per title is kept where its first copy was: the one with the caller's
+  progress, else a library copy, else the first; `TotalRecordCount` drops by as many. Anything not Portalito's is left.
+- **Copies in progress** (`RecentFiles.PreferWatchedCopies`): when the portal has two copies of a movie and the TMDB
+  match lands on the other one, a movie someone is watching in a library stays as that copy (matched by the TMDB id
+  in its `movie.nfo`), rather than being kept beside the new copy -- only when it would keep its folder (same title
+  and year, so Jellyfin keeps the item) and the new copy isn't being watched itself.
 - **Users** (`Users/UserSetup`, an `IHostedService`; `NewUserConsumer` for Jellyfin's `UserCreatedEventArgs`): each
   step once per user, remembered in `portalito/users.json` so later admin changes stay.
   - **New user** (`NewUserSetup`): 20 s after creation (the dashboard saves its access choices right after creating),

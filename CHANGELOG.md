@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.14.2 — 2026-12-09
+
+### Fixed
+
+- **"Porque viste X" rows have arrows on the web.** The row could only be moved with a trackpad, a touch screen or the
+  keyboard; it now has the same previous/next arrows as the web client's own rows (hidden on touch screens and when
+  everything fits).
+- **The same movie no longer shows twice in "Top 10 de hoy" (or "Para ti").** The portal often has two copies of a
+  movie, and the match could land on the other copy from one day to the next; the copy someone was watching was kept
+  for them next to the new one. A movie someone is watching now stays as that copy.
+- **Search shows each title once.** A portal title is an item of the channel and a copy in every home-screen library
+  that holds it, and search listed them all ("El aro" twice, "Vikingos" three times). Copies of a title are now shown
+  once: the one you have progress on, else the library copy (it has the art and feeds "Continue watching").
+
 ## 1.2.14.1 — 2026-12-09
 
 ### Added

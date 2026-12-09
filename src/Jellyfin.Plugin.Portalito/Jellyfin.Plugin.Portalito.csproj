@@ -4,8 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Jellyfin.Plugin.Portalito</RootNamespace>
     <AssemblyName>Jellyfin.Plugin.Portalito</AssemblyName>
-    <AssemblyVersion>1.2.14.1</AssemblyVersion>
-    <FileVersion>1.2.14.1</FileVersion>
+    <AssemblyVersion>1.2.14.2</AssemblyVersion>
+    <FileVersion>1.2.14.2</FileVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>

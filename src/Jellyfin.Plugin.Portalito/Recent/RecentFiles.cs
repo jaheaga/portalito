@@ -36,6 +36,63 @@ public sealed record RecentMovie(
 /// </summary>
 public static class RecentFiles
 {
+    /// <summary>
+    /// The TMDB id a movie folder's <c>movie.nfo</c> carries (<c>&lt;uniqueid type="tmdb"&gt;</c>); null when it has none or
+    /// can't be read.
+    /// </summary>
+    public static int? TmdbOfMovieFolder(string folder)
+    {
+        try
+        {
+            var nfo = Path.Combine(folder, MovieStem + ".nfo");
+            if (!File.Exists(nfo))
+            {
+                return null;
+            }
+
+            var id = System.Xml.Linq.XDocument.Load(nfo).Root?.Elements("uniqueid")
+                .FirstOrDefault(e => string.Equals((string?)e.Attribute("type"), "tmdb", StringComparison.OrdinalIgnoreCase))?.Value;
+            return int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var tmdb) ? tmdb : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// <paramref name="newest"/> with each movie that is the same TMDB title as one someone is watching here
+    /// (<paramref name="watched"/>: content id -> TMDB id) taken as that copy instead. The portal often has two copies of a
+    /// movie, and the match can land on the other one from one day to the next: the library then held the copy in
+    /// progress (kept for its viewer) and the new one, the same movie twice. Only when the copy keeps its folder (same
+    /// title and year: Jellyfin then keeps the item, its art and its subtitles) and the new copy isn't itself watched.
+    /// <paramref name="watched"/> maps a content id to its TMDB id and folder name.
+    /// </summary>
+    public static IReadOnlyList<RecentMovie> PreferWatchedCopies(IReadOnlyList<RecentMovie> newest, IReadOnlyDictionary<string, (int Tmdb, string Folder)> watched)
+    {
+        var listed = newest.Select(m => m.ContentId).ToHashSet(StringComparer.Ordinal);
+        var result = new List<RecentMovie>(newest.Count);
+        foreach (var movie in newest)
+        {
+            var copy = movie.TmdbId is { } tmdb && !watched.ContainsKey(movie.ContentId)
+                ? watched.Where(w => w.Value.Tmdb == tmdb && w.Key != movie.ContentId && !listed.Contains(w.Key)
+                                     && MovieFolder(movie with { ContentId = w.Key }) == w.Value.Folder)
+                    .Select(w => w.Key).OrderBy(k => k, StringComparer.Ordinal).FirstOrDefault()
+                : null;
+            if (copy is not null)
+            {
+                listed.Add(copy);
+                result.Add(movie with { ContentId = copy });
+            }
+            else
+            {
+                result.Add(movie);
+            }
+        }
+
+        return result;
+    }
+
     /// <summary>The movie file's name without extension; its subtitles become <c>movie.&lt;lang&gt;.srt</c>.</summary>
     public const string MovieStem = "movie";
 
