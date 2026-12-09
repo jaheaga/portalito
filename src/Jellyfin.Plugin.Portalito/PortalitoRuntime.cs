@@ -61,6 +61,9 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
     private readonly HttpClient _upstream = new(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(4), PooledConnectionLifetime = TimeSpan.FromMinutes(5) }) { Timeout = Timeout.InfiniteTimeSpan };
     private readonly HttpClient _tmdbHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
 
+    // Live segment numbers outlive a proxy rebuild (a settings change): players keep following the same numbers.
+    private readonly Proxy.LiveSequencers _liveSequencers = new();
+
     // The Xtream player_api.php calls (not the streams themselves -- those go through the proxy's _upstream). The full
     // VOD list is large, so the timeout is generous.
     private readonly HttpClient _xtreamHttp = new() { Timeout = TimeSpan.FromSeconds(45) };
@@ -231,7 +234,7 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
         slbDiscovery);
         var signer = new ProxyUrlSigner(config.ProxySigningSecret, ProxyBaseUrl(config), _clock);
         var contentAuth = BuildContentAuthSigner(config);
-        var proxy = new PortalitoProxyService(_upstream, portal, signer, contentAuth, new ProxyIdentity(options.AppId, options.ApkVersion, options.CdnUserAgent), _clock);
+        var proxy = new PortalitoProxyService(_upstream, portal, signer, contentAuth, new ProxyIdentity(options.AppId, options.ApkVersion, options.CdnUserAgent), _clock, _liveSequencers);
         return (portal, signer, proxy);
     }
 

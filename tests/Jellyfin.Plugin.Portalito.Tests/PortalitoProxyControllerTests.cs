@@ -170,6 +170,25 @@ public class PortalitoProxyControllerTests
     }
 
     [Fact]
+    public async Task A_segment_the_cdn_breaks_off_reaches_the_player_whole_and_once()
+    {
+        var full = Enumerable.Range(0, 500).Select(i => (byte)i).ToArray();
+        _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = _upstream.Requests.Count == 1 ? new BreakingContent(full, breakAfter: 200) : new ByteArrayContent(full),
+        };
+        const string seg = "http://seg.test/live/chan1/a.ts";
+        var (e, s) = Params(_signer.SegmentUrl("chan1", seg, TimeSpan.FromMinutes(10)));
+
+        await _controller.Segment("chan1", seg, e, s, default);
+
+        Assert.Equal(200, _controller.Response.StatusCode);
+        Assert.Equal(full.Length, _controller.Response.ContentLength);
+        Assert.Equal(full, _body.ToArray()); // not the 200 bytes of the broken fetch first
+        Assert.Equal(2, _upstream.Requests.Count);
+    }
+
+    [Fact]
     public async Task Segment_url_that_was_not_signed_is_forbidden()
     {
         var (e, s) = Params(_signer.SegmentUrl("chan1", "http://seg.test/a.ts", TimeSpan.FromMinutes(10)));
@@ -196,9 +215,10 @@ public class PortalitoProxyControllerTests
         const string seg = "http://seg.test/a.ts";
         var (e, s) = Params(_signer.SegmentUrl("chan1", seg, TimeSpan.FromMinutes(10)));
 
-        await _controller.Segment("chan1", seg, e, s, default);
+        var result = await _controller.Segment("chan1", seg, e, s, default);
 
-        Assert.Equal(404, _controller.Response.StatusCode);
+        Assert.Equal(404, Status(result));
+        Assert.Empty(_body.ToArray());
     }
 
     // ---- VOD ----

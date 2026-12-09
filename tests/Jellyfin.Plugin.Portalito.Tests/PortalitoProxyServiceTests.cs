@@ -27,6 +27,47 @@ internal sealed class FakeUpstream : HttpMessageHandler
     }
 }
 
+/// <summary>A response body that delivers its first <c>breakAfter</c> bytes and then fails (or, <c>quietly</c>, just ends), announcing the full length.</summary>
+internal sealed class BreakingContent : HttpContent
+{
+    private readonly byte[] _bytes;
+    private readonly int _breakAfter;
+    private readonly bool _quietly;
+
+    public BreakingContent(byte[] bytes, int breakAfter, bool quietly = false)
+    {
+        _bytes = bytes;
+        _breakAfter = breakAfter;
+        _quietly = quietly;
+        Headers.ContentLength = bytes.Length;
+    }
+
+    protected override Task<Stream> CreateContentReadStreamAsync() => Task.FromResult<Stream>(new BreakingStream(_bytes, _breakAfter, _quietly));
+
+    protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) => throw new NotSupportedException();
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = _bytes.Length;
+        return true;
+    }
+
+    private sealed class BreakingStream(byte[] bytes, int breakAfter, bool quietly) : MemoryStream(bytes, 0, breakAfter)
+    {
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            var read = base.Read(buffer, offset, count);
+            return read > 0 || quietly ? read : throw new IOException("connection reset by peer");
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = base.Read(buffer.Span);
+            return read > 0 || quietly ? ValueTask.FromResult(read) : ValueTask.FromException<int>(new IOException("connection reset by peer"));
+        }
+    }
+}
+
 internal sealed class FakeResolver : IStreamResolver
 {
     public int LiveCalls { get; private set; }
@@ -413,6 +454,99 @@ public class PortalitoProxyServiceTests
             _upstream.Requests[1].Header("Content-Auth"));
         Assert.NotEqual(_upstream.Requests[0].Header("Content-Auth"), _upstream.Requests[1].Header("Content-Auth"));
         Assert.Equal(1, _resolver.LiveCalls);
+    }
+
+    [Fact]
+    public async Task A_segment_the_cdn_breaks_off_is_fetched_again_and_returned_whole()
+    {
+        var full = Enumerable.Range(0, 1000).Select(i => (byte)i).ToArray();
+        _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = _upstream.Requests.Count == 1 ? new BreakingContent(full, breakAfter: 400) : new ByteArrayContent(full),
+        };
+        var seg = new Uri("http://h.test/a.ts");
+
+        var whole = await _service.FetchWholeSegmentAsync(ct => _service.OpenSegmentAsync("chan1", seg, ct), default);
+
+        Assert.Equal(HttpStatusCode.OK, whole.Status);
+        Assert.Equal(full, whole.Body);
+        Assert.Equal(1, whole.Refetches);
+        Assert.Equal(2, _upstream.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_segment_that_ends_short_of_its_length_without_an_error_is_fetched_again()
+    {
+        var full = new byte[] { 0x47, 1, 2, 3, 4, 5, 6, 7 };
+        _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = _upstream.Requests.Count == 1 ? new BreakingContent(full, breakAfter: 3, quietly: true) : new ByteArrayContent(full),
+        };
+
+        var whole = await _service.FetchWholeSegmentAsync(ct => _service.OpenSegmentAsync("chan1", new Uri("http://h.test/a.ts"), ct), default);
+
+        Assert.Equal(full, whole.Body);
+        Assert.Equal(1, whole.Refetches);
+    }
+
+    [Fact]
+    public async Task A_segment_that_keeps_breaking_is_a_502_with_nothing_sent()
+    {
+        _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new BreakingContent(new byte[100], breakAfter: 10) };
+
+        var whole = await _service.FetchWholeSegmentAsync(ct => _service.OpenSegmentAsync("chan1", new Uri("http://h.test/a.ts"), ct), default);
+
+        Assert.Equal(HttpStatusCode.BadGateway, whole.Status);
+        Assert.Null(whole.Body);
+        Assert.Equal(3, _upstream.Requests.Count);
+        Assert.Contains("connection reset", whole.Problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_refetch_whose_connection_fails_is_tried_again_while_attempts_remain()
+    {
+        var full = new byte[] { 0x47, 1, 2, 3 };
+        var opens = 0;
+
+        var whole = await _service.FetchWholeSegmentAsync(
+            _ => ++opens switch
+            {
+                1 => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new BreakingContent(full, breakAfter: 2) }),
+                2 => Task.FromException<HttpResponseMessage>(new HttpRequestException("connection refused")),
+                _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(full) }),
+            },
+            default);
+
+        Assert.Equal(full, whole.Body);
+        Assert.Equal(2, whole.Refetches);
+        Assert.Equal(3, opens);
+    }
+
+    [Fact]
+    public async Task A_first_open_that_fails_is_left_to_the_opener_and_not_retried_again()
+    {
+        var opens = 0;
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => _service.FetchWholeSegmentAsync(
+            _ =>
+            {
+                opens++;
+                return Task.FromException<HttpResponseMessage>(new HttpRequestException("refused"));
+            },
+            default));
+
+        Assert.Equal(1, opens);
+    }
+
+    [Fact]
+    public async Task A_segment_error_status_comes_back_as_is_without_a_body()
+    {
+        _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new ByteArrayContent(new byte[] { 1 }) };
+
+        var whole = await _service.FetchWholeSegmentAsync(ct => _service.OpenSegmentAsync("chan1", new Uri("http://h.test/a.ts"), ct), default);
+
+        Assert.Equal(HttpStatusCode.Forbidden, whole.Status);
+        Assert.Null(whole.Body);
     }
 
     [Fact]

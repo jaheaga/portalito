@@ -1,5 +1,6 @@
 using System.Globalization;
 using Jellyfin.Plugin.Portalito.Portal;
+using Jellyfin.Plugin.Portalito.Proxy;
 using Jellyfin.Plugin.Portalito.Xtream;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -93,8 +94,8 @@ public class PortalitoProxyController : ControllerBase
                     return BadRequest();
                 }
 
-                var upstream = await services.Proxy.OpenSegmentAsync(c, upstreamUri, cancellationToken).ConfigureAwait(false);
-                return await RelayAsync(upstream, MpegTs, forwardRangeHeaders: false, cancellationToken).ConfigureAwait(false);
+                var segment = await services.Proxy.FetchWholeSegmentAsync(ct => services.Proxy.OpenSegmentAsync(c, upstreamUri, ct), cancellationToken).ConfigureAwait(false);
+                return await SendWholeSegmentAsync(segment, c, cancellationToken).ConfigureAwait(false);
             },
             cancellationToken);
 
@@ -395,10 +396,55 @@ public class PortalitoProxyController : ControllerBase
     /// <summary>How many times a video's upstream connection is reopened when it breaks mid-stream.</summary>
     internal const int MaxResumes = 3;
 
+    /// <summary>
+    /// Sends a live segment read whole (<see cref="PortalitoProxyService.FetchWholeSegmentAsync"/>) with its exact length,
+    /// or its upstream status with no body. Says so in the log when the CDN broke off and the segment had to be fetched
+    /// again, since that used to reach the player as a stutter.
+    /// </summary>
+    private async Task<IActionResult> SendWholeSegmentAsync(WholeSegment segment, string channel, CancellationToken cancellationToken)
+    {
+        if (segment.Body is null && segment.Problem is not null)
+        {
+            _logger.LogWarning("Live {Channel}: answering {Status} for a segment: {Problem}", channel, (int)segment.Status, segment.Problem);
+        }
+        else if (segment.Refetches > 0)
+        {
+            _logger.LogInformation("Live {Channel}: the CDN broke off a segment {Count} time(s) ({Problem}); sent whole after fetching it again", channel, segment.Refetches, segment.Problem);
+        }
+
+        if (segment.Body is not { } body)
+        {
+            return StatusCode((int)segment.Status);
+        }
+
+        // ffmpeg reads a segment at its own pace; Kestrel's minimum data rate would cut a slow read short, which is the
+        // short segment this whole fetch exists to avoid (see RelayAsync).
+        if (HttpContext.Features.Get<IHttpMinResponseDataRateFeature>() is { } minRate)
+        {
+            minRate.MinDataRate = null;
+        }
+
+        Response.StatusCode = (int)segment.Status;
+        Response.ContentType = MpegTs;
+        Response.ContentLength = body.Length;
+        HttpContext.Items[StreamingKey] = true;
+        try
+        {
+            await Response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException)
+        {
+            // The player hung up mid-write (a seek or a stop): the segment itself was fetched whole, nothing to report.
+            _logger.LogDebug("Live {Channel}: the player went away while a segment was being sent", channel);
+        }
+
+        return new EmptyResult();
+    }
+
     /// <param name="reopen">
     /// For a file (VOD): opens the same file again from a byte range (<c>bytes=N-M</c>), so a CDN connection that breaks
     /// mid-stream is picked up where it stopped instead of ending the player's stream early (ffmpeg takes a short read
-    /// for the end of the file and playback just stops). Null for live segments (short, and retried by the player).
+    /// for the end of the file and playback just stops). Null for anything else.
     /// </param>
     private async Task<IActionResult> RelayAsync(HttpResponseMessage upstream, string contentType, bool forwardRangeHeaders, CancellationToken cancellationToken, Func<string, CancellationToken, Task<HttpResponseMessage>>? reopen = null)
     {

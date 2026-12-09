@@ -495,6 +495,13 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
 - Upstream segment/VOD/image requests must answer with headers within 20 s (`HeadersTimeout`; scoped to the wait
   for headers, never the body), so a stalled CDN fails over instead of hanging.
 - A live playlist answering 409 (license in use elsewhere) re-resolves at most once per 30 s (`ConflictBackoff`).
+- Portal live playlists keep steady sequence numbers (`LiveSequencer`, one per channel in `LiveSequencers`, owned by the
+  runtime so a proxy rebuild keeps them): the CDN's MEDIA-SEQUENCE plus an offset that moves only when files already
+  served (told apart by file name) confirm a shift of at most 2. The CDN sometimes lists the same files one number off,
+  and ffmpeg, which follows a live playlist by number, then re-read a played segment (copied audio back in time) or
+  skipped one.
+- Portal live segments are read whole before relaying (`FetchWholeSegmentAsync`) and fetched again when the CDN breaks
+  off or stalls, so ffmpeg never gets a short segment. Not for IPTV, where a "segment" may be an endless stream.
 - Posters on loopback/private/link-local hosts are refused; buffered posters are capped at 10 MB.
 - `PortalitoRuntime` rebuilds the portal client, signer and proxy only when portal settings change (`CoreFingerprint`);
   TMDB, rows, image URL and Siguiendo settings don't sign the account in again or drop playing sessions.

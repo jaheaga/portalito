@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.12.3 — 2026-12-08
+
+### Fixed
+
+- **A portal live channel froze and restarted on Android TV boxes.** Wholphin reported "Unexpected audio track
+  timestamp discontinuity" and Jellyfin's ffmpeg thousands of "Non-monotonic DTS". The portal's CDN now and then lists
+  the same segments one sequence number off; ffmpeg follows a live playlist by number, so it read a segment it had
+  already played (its copied audio went seconds back in time) or skipped one. The proxy now keeps each portal channel's
+  numbers steady: it follows the CDN's numbering, and corrects a shift of up to two only when files already served
+  confirm it. Reproduced with real segments and ffmpeg's own command: a one-number shift gave 935 "Non-monotonic DTS"
+  and 4 re-reads; through the proxy, none.
+- **A portal live segment the CDN broke off part-way is no longer passed on short.** Each segment is read whole before
+  it is relayed and fetched again when the CDN breaks off or stalls (10 s without a byte), within 20 s once it has
+  started; the log says when and why. IPTV channels are unchanged.
+
 ## 1.2.12.2 — 2026-12-08
 
 ### Fixed

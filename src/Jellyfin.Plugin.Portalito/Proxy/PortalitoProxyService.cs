@@ -35,6 +35,19 @@ public sealed partial class PortalitoProxyService
     private const int SegmentAttempts = 3;
     private static readonly TimeSpan SegmentRetryDelay = TimeSpan.FromMilliseconds(800);
 
+    /// <summary>The most a live segment may weigh to be read whole (an HD one is a few MB); a bigger body is refused (502).</summary>
+    public const int MaxWholeSegment = 32 * 1024 * 1024;
+
+    /// <summary>
+    /// How long a live segment may take once its first fetch has answered -- reading it, and any refetches and stalls
+    /// after a break -- before it is given up (504): past that it has likely left the live window, and the player is
+    /// better off moving on. The first open keeps its own budget (<see cref="OpenSegmentAsync"/>'s retries).
+    /// </summary>
+    public static readonly TimeSpan SegmentDeadline = TimeSpan.FromSeconds(20);
+
+    /// <summary>How long a live segment's body may go without a single byte before the fetch counts as stalled and is retried.</summary>
+    public static readonly TimeSpan SegmentBodyTimeout = TimeSpan.FromSeconds(10);
+
     /// <summary>
     /// How long an upstream request may take to answer with headers before it counts as failed (and its retry, if any,
     /// runs). The shared client has no overall timeout -- it streams whole VOD files -- so a CDN that accepted the
@@ -54,6 +67,9 @@ public sealed partial class PortalitoProxyService
     // Remembers, per channel, which CDN last served a good playlist, so failover starts from it next time.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _lastGoodCdn = new(StringComparer.Ordinal);
 
+    // Stable segment numbers per live channel; owned by the runtime so a rebuilt proxy keeps them (LiveSequencers).
+    private readonly LiveSequencers _sequencers;
+
     private readonly HttpClient _http;
     private readonly IStreamResolver _resolver;
     private readonly ProxyUrlSigner _signer;
@@ -69,8 +85,10 @@ public sealed partial class PortalitoProxyService
         ProxyUrlSigner signer,
         IContentAuthSigner contentAuth,
         ProxyIdentity identity,
-        TimeProvider clock)
+        TimeProvider clock,
+        LiveSequencers? sequencers = null)
     {
+        _sequencers = sequencers ?? new LiveSequencers();
         _http = http;
         _resolver = resolver;
         _signer = signer;
@@ -109,7 +127,8 @@ public sealed partial class PortalitoProxyService
                 if (text is not null)
                 {
                     _lastGoodCdn[channel] = cdn.Host;
-                    var body = HlsRewriter.Rewrite(text, finalUri, url => _signer.SegmentUrl(channel, url, SegmentUrlValidity));
+                    var numbered = _sequencers.For("portal:" + channel, _clock.GetUtcNow()).Renumber(text, finalUri);
+                    var body = HlsRewriter.Rewrite(numbered, finalUri, url => _signer.SegmentUrl(channel, url, SegmentUrlValidity));
                     return new PlaylistResult(HttpStatusCode.OK, body);
                 }
 
@@ -362,6 +381,130 @@ public sealed partial class PortalitoProxyService
     }
 
     /// <summary>
+    /// A live segment read whole before any of it is relayed, fetched again from the start when the CDN breaks off or
+    /// stalls part-way (up to <see cref="SegmentAttempts"/> fetches; a stall is <see cref="SegmentBodyTimeout"/> without a byte).
+    /// </summary>
+    /// <remarks>
+    /// Relaying a segment as it arrived let a break reach ffmpeg as a short segment; ffmpeg's HLS demuxer then fetches
+    /// that segment again from its first byte and feeds the already-read audio a second time, so the copied audio track
+    /// goes several seconds back in time ("Non-monotonic DTS"; measured 2026-12-08: 3 re-reads in 4 minutes of one live
+    /// channel). An Android TV player then stutters and restarts the channel ("Unexpected audio track timestamp
+    /// discontinuity"). A whole segment, or none, never repeats data. <paramref name="open"/> sends the request and has its
+    /// own retries (<see cref="OpenSegmentAsync"/>), so a failure to open at all propagates. A non-success answer is
+    /// returned as is, with no body. Portal live channels only: an IPTV panel may list an endless stream as a "segment".
+    /// </remarks>
+    public async Task<WholeSegment> FetchWholeSegmentAsync(Func<CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
+    {
+        // Armed once the first fetch has answered (below): the first open has OpenSegmentAsync's own retries and budget.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        string? lastBreak = null;
+        for (var attempt = 0; ; attempt++)
+        {
+            HttpResponseMessage? response = null;
+            try
+            {
+                response = await open(attempt == 0 ? cancellationToken : deadline.Token).ConfigureAwait(false);
+                if (attempt == 0)
+                {
+                    deadline.CancelAfter(SegmentDeadline);
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    return new WholeSegment(response.StatusCode, null, attempt, lastBreak is null ? null : $"upstream answered {(int)response.StatusCode} after {attempt} break(s) (last: {lastBreak})");
+                }
+
+                if (response.Content.Headers.ContentLength is > MaxWholeSegment)
+                {
+                    return new WholeSegment(HttpStatusCode.BadGateway, null, attempt, $"segment of {response.Content.Headers.ContentLength} bytes is over the {MaxWholeSegment}-byte limit");
+                }
+
+                var body = await ReadWholeAsync(response, deadline.Token).ConfigureAwait(false);
+                return body is null
+                    ? new WholeSegment(HttpStatusCode.BadGateway, null, attempt, $"segment is over the {MaxWholeSegment}-byte limit")
+                    : new WholeSegment(response.StatusCode, body, attempt, lastBreak);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                return new WholeSegment(HttpStatusCode.GatewayTimeout, null, attempt, $"no whole segment within {SegmentDeadline.TotalSeconds:0} s" + (lastBreak is null ? string.Empty : $" (last break: {lastBreak})"));
+            }
+            catch (Exception ex) when (IsSegmentBreak(ex, cancellationToken) && (response is not null || attempt > 0))
+            {
+                // The body broke off or stalled, or reopening after that failed (the first open's own failures are the
+                // opener's to retry -- OpenSegmentAsync does -- and propagate). Fetched again from the start.
+                lastBreak = ex.Message;
+                if (attempt + 1 >= SegmentAttempts)
+                {
+                    return new WholeSegment(HttpStatusCode.BadGateway, null, attempt + 1, lastBreak);
+                }
+            }
+            finally
+            {
+                response?.Dispose();
+            }
+
+            try
+            {
+                await Task.Delay(SegmentRetryDelay, deadline.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                return new WholeSegment(HttpStatusCode.GatewayTimeout, null, attempt + 1, $"no whole segment within {SegmentDeadline.TotalSeconds:0} s (last break: {lastBreak})");
+            }
+        }
+    }
+
+    private static bool IsSegmentBreak(Exception ex, CancellationToken cancellationToken)
+        => ex is HttpRequestException or IOException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested);
+
+    /// <summary>
+    /// A response's whole body; null when it is bigger than <see cref="MaxWholeSegment"/>. Throws
+    /// <see cref="IOException"/> when the body ends short of its announced length (a connection closed early can end
+    /// without an error), and <see cref="OperationCanceledException"/> when no byte arrives for
+    /// <see cref="SegmentBodyTimeout"/> -- a stall, not a slow transfer: every chunk read restarts the clock. Without an
+    /// announced length (chunked, or a body delimited by closing the connection) a clean early close can't be told from
+    /// the end; the portal's CDN announces one.
+    /// </summary>
+    private static async Task<byte[]?> ReadWholeAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        var announced = response.Content.Headers.ContentLength;
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        stall.CancelAfter(SegmentBodyTimeout);
+        await using var stream = await response.Content.ReadAsStreamAsync(stall.Token).ConfigureAwait(false);
+
+        if (announced is { } exact and > 0)
+        {
+            // The announced size: read straight into it, no growing buffer and no copy.
+            var body = new byte[exact];
+            var filled = 0;
+            int read;
+            while (filled < body.Length && (read = await stream.ReadAsync(body.AsMemory(filled), stall.Token).ConfigureAwait(false)) > 0)
+            {
+                filled += read;
+                stall.CancelAfter(SegmentBodyTimeout);
+            }
+
+            return filled == body.Length ? body : throw new IOException($"segment ended at {filled} of {exact} bytes");
+        }
+
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int n;
+        while ((n = await stream.ReadAsync(chunk, stall.Token).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + n > MaxWholeSegment)
+            {
+                return null;
+            }
+
+            buffer.Write(chunk, 0, n);
+            stall.CancelAfter(SegmentBodyTimeout);
+        }
+
+        return buffer.ToArray();
+    }
+
+    /// <summary>
     /// Hands the proxy a VOD session the channel just resolved for PlaybackInfo, so the probe and ffmpeg that follow
     /// reuse it instead of asking the portal again. A session the CDN rejects is still re-resolved (see <see cref="OpenVodAsync"/>).
     /// </summary>
@@ -587,3 +730,10 @@ public sealed partial class PortalitoProxyService
     [GeneratedRegex(@"^[A-Za-z0-9_\-]+$")]
     private static partial Regex SafeIdRegex();
 }
+
+/// <summary>
+/// A live segment read whole (<see cref="PortalitoProxyService.FetchWholeSegmentAsync"/>): the status to relay, the body
+/// when it is a success, how many earlier fetches broke off before this one, and why the last one broke (or why there
+/// is no body).
+/// </summary>
+public sealed record WholeSegment(System.Net.HttpStatusCode Status, byte[]? Body, int Refetches, string? Problem = null);
