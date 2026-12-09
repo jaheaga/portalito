@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.14.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.14.0/Portalito_1.2.14.0.zip",
+        "checksum": "e49829101a14524ca1fdab8b38247e6a",
+        "changelog": "### Added Home rows of live channels from the IPTV account. Under Home & libraries, a new \"TV en vivo \u00b7 IPTV\" card lists the account's live categories with their channel counts; each one ticked becomes an \"En vivo \u00b7 Name\" row after the portal's own live rows, and a ticked category can be given a\u2026",
+        "timestamp": "2026-12-09T14:01:18Z"
+      },
+      {
         "version": "1.2.13.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.13.0/Portalito_1.2.13.0.zip",
