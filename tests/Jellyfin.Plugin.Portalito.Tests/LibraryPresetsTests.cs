@@ -181,6 +181,62 @@ public class LibraryPresetsTests
         => Assert.Equal(new[] { "México", "Deportes" }, RecentLibraries.ParseLiveFolders("México;\n Deportes ; deportes; MEXICO; ;"));
 
     [Fact]
+    public void Iptv_live_folders_parse_with_their_row_names()
+    {
+        Assert.Equal("Kids Niños", RecentLibraries.ParseIptvLiveFolders("Infantiles = Kids/Niños")[0].Name);
+        var folders = RecentLibraries.ParseIptvLiveFolders("⚽ ZONA \"UNO\" / DOS ⚽ = Uno ;\n Deportes+ ; deportes ; = Nada ; ⚽⚽ ; Cine = ");
+
+        Assert.Equal(
+            new[] { ("⚽ ZONA \"UNO\" / DOS ⚽", "Uno"), ("Deportes+", "Deportes+"), ("Cine", "Cine") },
+            folders.Select(f => (f.Category, f.Name)));
+        Assert.Equal("ZONA UNO DOS", RecentLibraries.PlainName("⚽ ZONA \"UNO\" / DOS ⚽"));
+    }
+
+    [Fact]
+    public void Iptv_live_libraries_follow_the_portal_ones_in_their_own_folders()
+    {
+        var config = Config();
+        config.XtreamBaseUrl = "http://iptv.test";
+        config.XtreamUsername = "u";
+        config.XtreamPassword = "p";
+        config.IptvLiveLibraryFolders = "ZONA UNO = Uno; Deportes; Otra = Colombia";
+
+        var plan = RecentLibraries.Plan(config, Data);
+        Assert.Equal(
+            new[] { "En vivo · Colombia", "En vivo · Deportes", "En vivo · Uno", "En vivo · Deportes", "En vivo · Colombia" },
+            plan.TakeLast(5).Select(p => p.Name));
+
+        var uno = plan.Single(p => p.Key == "iptv-live-zona-uno");
+        Assert.True(uno.Iptv);
+        Assert.True(uno.Active);
+        Assert.Equal(LibraryGroup.Live, uno.Group);
+        Assert.Equal("ZONA UNO", uno.LiveFolder);
+        Assert.Equal(Path.Combine(Data, "portalito", "novedades", "envivo", "iptv_zona-uno"), uno.Root);
+        Assert.Equal("portalito-envivo-iptv_zona-uno.txt", uno.Spec!.MarkerFile);
+        Assert.True(RecentLibraries.IsMarker(uno.Spec.MarkerFile));
+
+        // A category named like a portal folder can't be a second library of the same name, and isn't kept as one.
+        var deportes = plan.Single(p => p.Key == "iptv-live-deportes");
+        Assert.Equal("Same name as another library", deportes.Problem);
+        Assert.False(deportes.Active);
+        Assert.False(deportes.Wanted);
+        Assert.NotEqual(plan.Single(p => p.Key == "live-deportes").Root, Path.Combine(Data, "portalito", "novedades", "envivo", RecentLibraries.IptvLiveFolderName("Deportes")));
+        Assert.Equal("Same name as another library", plan.Single(p => p.Key == "iptv-live-otra").Problem);
+    }
+
+    [Fact]
+    public void Iptv_live_libraries_need_the_iptv_source()
+    {
+        var config = Config();
+        config.IptvLiveLibraryFolders = "ZONA UNO";
+
+        var uno = RecentLibraries.Plan(config, Data).Single(p => p.Key == "iptv-live-zona-uno");
+        Assert.Equal("Needs the IPTV source", uno.Problem);
+        Assert.False(uno.Active);
+        Assert.DoesNotContain(RecentLibraries.Plan(Config(), Data), p => p.Iptv);
+    }
+
+    [Fact]
     public void A_live_folder_dropped_from_the_list_is_stale()
     {
         var before = RecentLibraries.Plan(Config(), Data).Where(p => p.Group == LibraryGroup.Live)

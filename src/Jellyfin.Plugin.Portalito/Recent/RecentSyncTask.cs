@@ -58,6 +58,10 @@ public sealed class RecentSyncTask : IScheduledTask
 
     private readonly ITaskManager _tasks;
 
+    // Logos for IPTV channels (the same durable map and community set the "TV IPTV" tab fills); none when not given.
+    private readonly ChannelLogoStore? _channelLogos;
+    private readonly Metadata.CommunityLogoResolver? _logoResolver;
+
     public RecentSyncTask(
         IChannelManager channels,
         ILibraryManager library,
@@ -70,8 +74,12 @@ public sealed class RecentSyncTask : IScheduledTask
         RuntimeStore runtimes,
         LibraryCleaner cleaner,
         ILogger<RecentSyncTask> logger,
-        ITaskManager tasks)
+        ITaskManager tasks,
+        ChannelLogoStore? channelLogos = null,
+        Metadata.CommunityLogoResolver? logoResolver = null)
     {
+        _channelLogos = channelLogos;
+        _logoResolver = logoResolver;
         _tasks = tasks;
         _channels = channels;
         _library = library;
@@ -153,7 +161,8 @@ public sealed class RecentSyncTask : IScheduledTask
         string? LiveFolder = null,
         ForYouUser? ForUser = null,
         bool Rotates = false,
-        bool Ranked = false)
+        bool Ranked = false,
+        bool Iptv = false)
     {
         /// <summary>A library of movies and series side by side ("Para ti", "Top 10 de hoy"), with art in high resolution.</summary>
         public bool Mixed => ForUser is not null || Ranked;
@@ -222,6 +231,7 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         var targets = Targets(services, planned.Where(p => p.Active).ToList(), forYouUsers, channel.Id);
+
         if (forYouOnly && onlyUsers is { Count: > 0 })
         {
             targets = targets.Where(t => t.ForUser is { } user && onlyUsers.Contains(user.Id)).ToList();
@@ -239,9 +249,12 @@ public sealed class RecentSyncTask : IScheduledTask
             await ArrangeLibrariesAsync(arrangeNow, onlyUnordered: true).ConfigureAwait(false);
         }
 
-        for (var i = 0; i < targets.Count; i++)
+        // Live TV first: a folder is one listing call, so a row just ticked shows up in seconds instead of after every
+        // other library's titles. Only the order of the work: where each row sits on the home screen follows the plan's.
+        var liveFirst = targets.OrderBy(t => t.LiveFolder is null).ToList();
+        for (var i = 0; i < liveFirst.Count; i++)
         {
-            var target = targets[i];
+            var target = liveFirst[i];
             var done = i; // Progress<T> may report after the loop moved on
 
             var share = new Progress<double>(p => progress.Report((100.0 * done + p) / targets.Count));
@@ -555,7 +568,7 @@ public sealed class RecentSyncTask : IScheduledTask
 
             if (library.LiveFolder is { } liveFolder)
             {
-                targets.Add(new Target(library.Key, spec, root, store, false, liveFolder, 0, DatedByEpisodes: false, GuardPartial: false, (_, _) => Task.FromResult<Titles?>(null), liveFolder));
+                targets.Add(new Target(library.Key, spec, root, store, false, liveFolder, 0, DatedByEpisodes: false, GuardPartial: false, (_, _) => Task.FromResult<Titles?>(null), liveFolder, Iptv: library.Iptv));
                 continue;
             }
 
@@ -1515,7 +1528,8 @@ public sealed class RecentSyncTask : IScheduledTask
     /// An "En vivo" library: the channels of the channel's "TV en vivo" folder <paramref name="folder"/>, one .strm each
     /// (<see cref="LiveFiles"/>), one copy of each channel first with the most watched leading (<see cref="LiveChannelOrder"/>),
     /// with a wide card drawn from the channel's logo. A folder the portal doesn't list right now (or an empty answer) leaves
-    /// the library as it was.
+    /// the library as it was. An IPTV target reads the account's live category of that name instead, and its channels
+    /// play from the account.
     /// </summary>
     private async Task SyncLiveAsync(PortalitoServices services, Guid channelId, Target target, string folder, CancellationToken cancellationToken)
     {
@@ -1536,15 +1550,53 @@ public sealed class RecentSyncTask : IScheduledTask
 
         var library = await host.FindNamedAsync(root).ConfigureAwait(false);
         var usersChanged = library is null ? 0 : await host.HideAndShareAsync(library.Id, channelId).ConfigureAwait(false);
-        if (await LiveChannelsAsync(services, folder, cancellationToken).ConfigureAwait(false) is not { Count: > 0 } channels)
+        Func<string, string> playUrl = services.Signer.LivePlayUrl;
+        IReadOnlyDictionary<string, Xtream.XtreamLiveItem>? iptv = null;
+        IReadOnlyList<LiveChannelEntry>? channels;
+        if (target.Iptv)
+        {
+            (channels, iptv) = await IptvLiveChannelsAsync(services, folder, cancellationToken).ConfigureAwait(false);
+            playUrl = code => services.Signer.XtreamLivePlayUrl(IptvLive.StreamId(code));
+        }
+        else
+        {
+            channels = await LiveChannelsAsync(services, folder, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (channels is not { Count: > 0 })
         {
             return;
         }
 
+        // What a channel's page says it belongs to: the row's name (an IPTV category's own name is the panel's, decorated).
+        var shown = target.Iptv && target.Spec.Name.StartsWith(RecentLibraries.LiveName(string.Empty), StringComparison.Ordinal)
+            ? target.Spec.Name[RecentLibraries.LiveName(string.Empty).Length..]
+            : folder;
         var today = DateTime.Now;
         var wanted = new HashSet<string>(StringComparer.Ordinal);
         var changed = false;
-        foreach (var channel in LiveChannelOrder.Arrange(channels.Where(c => VodItemId.IsSafePart(c.Code)).ToList()))
+        var listed = channels.Where(c => VodItemId.IsSafePart(c.Code)).ToList();
+        IReadOnlyList<LiveChannelEntry> arranged;
+        if (iptv is null)
+        {
+            arranged = LiveChannelOrder.Arrange(listed);
+        }
+        else
+        {
+            // Ordered by the names without their country and feed number, which would make every copy its own channel;
+            // a number in the name is another channel here ("ESPN 2"), not one more feed of the same.
+            var byCode = listed.ToDictionary(c => c.Code, StringComparer.Ordinal);
+            arranged = LiveChannelOrder.Arrange(listed.Select(c => c with { Name = IptvLive.OrderName(c.Name) }).ToList(), numberedFeedsAreCopies: false).Select(c => byCode[c.Code]).ToList();
+        }
+
+        // IPTV logos are looked for ahead, several at once and within a total time: panels list icons on hosts that never answer.
+        // A channel whose logo couldn't be looked up (an outage, the time ran out) has a card with its name and a marker
+        // next to it, so a later run looks again; one looked up and without a logo is settled.
+        bool WantsLogo(LiveChannelEntry c) => !File.Exists(Path.Combine(root, LiveFiles.Stem(c) + ".jpg")) || File.Exists(Path.Combine(root, LiveFiles.Stem(c) + LiveFiles.RetryLogoExtension));
+        var iptvLogos = iptv is null
+            ? null
+            : await IptvLogosAsync(services, arranged.Where(WantsLogo).Select(c => iptv[c.Code]).ToList(), cancellationToken).ConfigureAwait(false);
+        foreach (var channel in arranged)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var stem = LiveFiles.Stem(channel);
@@ -1553,12 +1605,25 @@ public sealed class RecentSyncTask : IScheduledTask
                 continue;
             }
 
-            changed |= WriteIfChanged(Path.Combine(root, stem + ".strm"), LiveFiles.Strm(channel, services.Signer.LivePlayUrl));
-            changed |= WriteIfChanged(Path.Combine(root, stem + ".nfo"), LiveFiles.Nfo(channel, folder, RecentPlanner.RankAdded(today, wanted.Count - 1)));
+            changed |= WriteIfChanged(Path.Combine(root, stem + ".strm"), LiveFiles.Strm(channel, playUrl));
+            changed |= WriteIfChanged(Path.Combine(root, stem + ".nfo"), LiveFiles.Nfo(channel, shown, RecentPlanner.RankAdded(today, wanted.Count - 1)));
             var card = Path.Combine(root, stem + ".jpg");
-            if (!File.Exists(card))
+            var retry = Path.Combine(root, stem + LiveFiles.RetryLogoExtension);
+            var found = iptvLogos?.Logos.GetValueOrDefault(channel.Code);
+            if (File.Exists(retry) && iptvLogos is not null && !iptvLogos.Unresolved.Contains(channel.Code))
             {
-                var logo = channel.PosterUrl is { } url ? await TryDownloadAsync(services, url, cancellationToken).ConfigureAwait(false) : null;
+                File.Delete(retry); // looked up this time: its card is redrawn below if a logo came
+            }
+            else if (!File.Exists(retry) && iptvLogos is not null && iptvLogos.Unresolved.Contains(channel.Code))
+            {
+                File.WriteAllText(retry, string.Empty);
+            }
+
+            if (!File.Exists(card) || found is not null)
+            {
+                var logo = iptvLogos is not null
+                    ? found
+                    : channel.PosterUrl is { } url ? await TryDownloadAsync(services, url, cancellationToken).ConfigureAwait(false) : null;
                 var square = Collage.CollageRenderer.RenderCard(logo, channel.Name, Collage.CollageRenderer.SquareSize, Collage.CollageRenderer.SquareSize);
                 var wide = Collage.CollageRenderer.RenderCard(logo, channel.Name);
                 await File.WriteAllBytesAsync(Path.Combine(root, stem + LiveFiles.ThumbSuffix + ".jpg"), wide, cancellationToken).ConfigureAwait(false);
@@ -1628,6 +1693,162 @@ public sealed class RecentSyncTask : IScheduledTask
             _logger.LogWarning("Novedades: couldn't list the live folder {Folder} ({Reason}); trying again on the next run", folder, ex.Message);
             return null;
         }
+    }
+
+    /// <summary>
+    /// The channels of the IPTV account's live category called <paramref name="category"/> (any case, accents or
+    /// decoration), under their cleaned names, with each one's listing by channel code (for its logo); nulls when there's
+    /// no IPTV source, the account doesn't list that category or can't answer right now.
+    /// </summary>
+    private async Task<(IReadOnlyList<LiveChannelEntry>? Channels, IReadOnlyDictionary<string, Xtream.XtreamLiveItem>? Sources)> IptvLiveChannelsAsync(PortalitoServices services, string category, CancellationToken cancellationToken)
+    {
+        if (services.Xtream is not { } xtream)
+        {
+            _logger.LogWarning("Novedades: the IPTV live category \"{Category}\" needs the IPTV source; its library is left as it was", category);
+            return (null, null);
+        }
+
+        try
+        {
+            if (IptvLive.Find(await xtream.LiveCategoriesAsync(cancellationToken).ConfigureAwait(false), category) is not { } found)
+            {
+                _logger.LogWarning("Novedades: the IPTV account has no live category called \"{Category}\"; its library is left as it was", category);
+                return (null, null);
+            }
+
+            var sources = new Dictionary<string, Xtream.XtreamLiveItem>(StringComparer.Ordinal);
+            var channels = new List<LiveChannelEntry>();
+            foreach (var item in await xtream.LiveChannelsAsync(found.Id, cancellationToken).ConfigureAwait(false))
+            {
+                var entry = IptvLive.Entry(item);
+                if (sources.TryAdd(entry.Code, item))
+                {
+                    channels.Add(entry);
+                }
+            }
+
+            return (channels, sources);
+        }
+        catch (Exception ex) when (ex is Xtream.XtreamException or HttpRequestException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            _logger.LogWarning("Novedades: couldn't list the IPTV live category {Category} ({Reason}); trying again on the next run", category, ex.Message);
+            return (null, null);
+        }
+    }
+
+    // How long one IPTV channel's logo may take, lookup and download each.
+    private static readonly TimeSpan IptvLogoBudget = TimeSpan.FromSeconds(8);
+
+    // How long a library's logos may take in all; a channel not reached gets a card with its name.
+    private static readonly TimeSpan IptvLogosBudget = TimeSpan.FromSeconds(90);
+
+    private const int IptvLogosAtOnce = 8;
+
+    /// <summary>The logos found for some IPTV channels, by channel code, and the channels whose lookup couldn't be done this time.</summary>
+    private sealed record IptvLogos(IReadOnlyDictionary<string, byte[]> Logos, IReadOnlySet<string> Unresolved);
+
+    /// <summary>
+    /// The logos of <paramref name="channels"/> by channel code (none for a channel without one), <see cref="IptvLogosAtOnce"/>
+    /// at a time and within <see cref="IptvLogosBudget"/>; a host that failed once isn't asked again in this pass.
+    /// </summary>
+    private async Task<IptvLogos> IptvLogosAsync(PortalitoServices services, IReadOnlyList<Xtream.XtreamLiveItem> channels, CancellationToken cancellationToken)
+    {
+        var logos = new System.Collections.Concurrent.ConcurrentDictionary<string, byte[]>(StringComparer.Ordinal);
+        var settled = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+        if (channels.Count > 0)
+        {
+            var deadHosts = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            budget.CancelAfter(IptvLogosBudget);
+            try
+            {
+                await Parallel.ForEachAsync(channels, new ParallelOptions { MaxDegreeOfParallelism = IptvLogosAtOnce, CancellationToken = budget.Token }, async (channel, token) =>
+                {
+                    var code = IptvLive.Entry(channel).Code;
+                    var (logo, lookedUp) = await IptvLogoAsync(services, channel, deadHosts, token).ConfigureAwait(false);
+                    if (logo is not null)
+                    {
+                        logos[code] = logo;
+                    }
+
+                    if (lookedUp)
+                    {
+                        settled[code] = 0;
+                    }
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogInformation("Novedades: the logos of {Count} IPTV channels took over {Seconds:0} s; the ones not reached get a card with their name until a later run", channels.Count, IptvLogosBudget.TotalSeconds);
+            }
+        }
+
+        return new IptvLogos(logos, channels.Select(c => IptvLive.Entry(c).Code).Where(code => !settled.ContainsKey(code)).ToHashSet(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// An IPTV channel's logo: the community set's (found once and kept in the durable map the "TV IPTV" tab shares),
+    /// else the panel's own icon; null when neither can be downloaded (the card then shows the channel's name).
+    /// <c>LookedUp</c> is false when the community set couldn't be asked (an outage, out of time) or a logo it or the
+    /// panel names couldn't be downloaded: worth another try.
+    /// </summary>
+    private async Task<(byte[]? Logo, bool LookedUp)> IptvLogoAsync(PortalitoServices services, Xtream.XtreamLiveItem channel, System.Collections.Concurrent.ConcurrentDictionary<string, byte> deadHosts, CancellationToken cancellationToken)
+    {
+        string? community = null;
+        var lookedUp = true;
+        if (_channelLogos is not null && _channelLogos.TryGet(channel.Name, out var known))
+        {
+            community = known.Url;
+        }
+        else if (_logoResolver is not null)
+        {
+            using var lookup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            lookup.CancelAfter(IptvLogoBudget);
+            try
+            {
+                // Only a find is kept: the tab has one more place to look before it records "none" (a looped show's poster).
+                if ((community = await _logoResolver.FindLogoAsync(channel.Name, lookup.Token).ConfigureAwait(false)) is not null)
+                {
+                    _channelLogos?.Record(channel.Name, community, DateTime.UtcNow);
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            {
+                lookedUp = false; // an outage, a broken answer or the budget: a later run looks again
+            }
+        }
+
+        var hasAddress = false;
+        foreach (var url in new[] { community, channel.Icon })
+        {
+            if (url is not { Length: > 0 } || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+            {
+                continue;
+            }
+
+            hasAddress = true;
+            if (deadHosts.ContainsKey(uri.Authority))
+            {
+                continue;
+            }
+
+            using var download = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            download.CancelAfter(IptvLogoBudget);
+            try
+            {
+                if (await TryDownloadAsync(services, url, download.Token).ConfigureAwait(false) is { Length: > 0 } image)
+                {
+                    return (image, lookedUp);
+                }
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                deadHosts[uri.Authority] = 0; // never answered: its other icons aren't waited for
+            }
+        }
+
+        // A logo that exists but couldn't be fetched this time is worth another try too.
+        return (null, lookedUp && !hasAddress);
     }
 
     private static async Task<byte[]?> TryDownloadAsync(PortalitoServices services, string url, CancellationToken cancellationToken)

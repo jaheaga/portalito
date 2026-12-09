@@ -120,6 +120,17 @@ public sealed class ProxyUrlSigner
         => VerifyMac(signature, "tv", 0, channel);
 
     /// <summary>
+    /// An IPTV (Xtream) live channel's playlist URL that never expires, for the .strm files of the "En vivo" libraries
+    /// made from the account's categories (<see cref="LivePlayUrl"/> for the portal's). Its own signature kind, so it
+    /// can't stand in for a portal channel's URL or the expiring <see cref="XtreamLivePlaylistUrl"/>.
+    /// </summary>
+    public string XtreamLivePlayUrl(string id)
+        => $"{_baseUrl}/Portalito/xtv/{Uri.EscapeDataString(id)}.m3u8?s={Sign("xtv", 0, id)}";
+
+    public bool VerifyXtreamLivePlay(string id, string? signature)
+        => VerifyMac(signature, "xtv", 0, id);
+
+    /// <summary>
     /// A poster URL routed through the plugin's own proxy instead of hotlinked straight to Portalito's CDN: the CDN
     /// serves images as <c>Content-Type: image/jpg</c> (non-standard -- confirmed live 2026-09-23), and Jellyfin's
     /// own image cache/converter throws ("Unable to determine image file extension from mime type image/jpg") on

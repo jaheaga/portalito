@@ -25,7 +25,7 @@ public sealed record CategoryLibrary(string RowLabel, string Name, Metadata.Feat
 /// <see cref="Marker"/> and <see cref="Root"/> say which library on the server is this one (null only for an entry that
 /// can never be one of ours, e.g. a custom row named like a built-in library); <see cref="Spec"/> is null while its kind
 /// isn't known (an unknown or mixed row). A Novedades library reads <see cref="Catalog"/>, a live one the channel's
-/// "TV en vivo" folder <see cref="LiveFolder"/>, a "Para ti" one the watch history of <see cref="ForUser"/>, any other
+/// "TV en vivo" folder <see cref="LiveFolder"/> (with <see cref="Iptv"/>, the IPTV account's live category of that name), a "Para ti" one the watch history of <see cref="ForUser"/>, any other
 /// one <see cref="Row"/>.
 /// </summary>
 public sealed record PlannedLibrary(
@@ -41,7 +41,8 @@ public sealed record PlannedLibrary(
     Metadata.FeaturedRow? Row,
     string? Marker,
     string? LiveFolder = null,
-    Guid? ForUser = null)
+    Guid? ForUser = null,
+    bool Iptv = false)
 {
     /// <summary>Whether the library is synced: switched on and buildable.</summary>
     public bool Active => Enabled && Problem is null && Spec is not null && Root is not null;
@@ -187,6 +188,62 @@ public static partial class RecentLibraries
             .Split(new[] { ';', '\n', '\r' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .DistinctBy(Slug)
             .ToList();
+
+    /// <summary>An IPTV live category kept as a library: the account's category name and the name its library shows.</summary>
+    public sealed record IptvLiveFolder(string Category, string Name);
+
+    /// <summary>
+    /// Parses <c>IptvLiveLibraryFolders</c>: IPTV live category names separated by <c>;</c> or new lines, in order, each
+    /// optionally <c>Category = Name to show</c> (split at the last <c>=</c>; without one, the category's own name, trimmed
+    /// of the symbols panels decorate names with). Blanks, entries whose category has no ASCII letter or digit, and repeats (by
+    /// category slug) are skipped.
+    /// </summary>
+    public static IReadOnlyList<IptvLiveFolder> ParseIptvLiveFolders(string? configured)
+        => (configured ?? string.Empty)
+            .Split(new[] { ';', '\n', '\r' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(entry =>
+            {
+                var at = entry.LastIndexOf('=');
+                var category = (at < 0 ? entry : entry[..at]).Trim();
+                var shown = at < 0 ? string.Empty : entry[(at + 1)..].Trim();
+                // A name given goes through the same cleaning: a library can't be named with a path separator.
+                return new IptvLiveFolder(category, PlainName(shown.Length > 0 ? shown : category));
+            })
+            .Where(f => HasSlug(f.Category) && f.Name.Length > 0)
+            .DistinctBy(f => Slug(f.Category))
+            .ToList();
+
+    /// <summary>Whether a name has a slug of its own (an ASCII letter or digit); one that doesn't would read as <see cref="Slug"/>'s fallback.</summary>
+    internal static bool HasSlug(string name) => name.Normalize(System.Text.NormalizationForm.FormD).Any(char.IsAsciiLetterOrDigit);
+
+    /// <summary>A category name without the symbols and emoji around it: its letters, digits and inner punctuation, single-spaced.</summary>
+    internal static string PlainName(string name)
+    {
+        var kept = new System.Text.StringBuilder();
+        foreach (var ch in name)
+        {
+            kept.Append(char.IsLetterOrDigit(ch) || ch is '+' or '&' or '-' or '.' or '\'' ? ch : ' ');
+        }
+
+        return string.Join(' ', kept.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries)).Trim('-', '.', '\'', '&', ' ');
+    }
+
+    /// <summary>The key of the IPTV live category's library in the plan.</summary>
+    public static string IptvLiveKey(string category) => "iptv-live-" + Slug(category);
+
+    /// <summary>
+    /// The folder name and marker part of an IPTV live library. The underscore keeps it apart from every portal folder's
+    /// (<see cref="Slug"/> never yields one), so a portal folder and an IPTV category of the same name don't share files.
+    /// </summary>
+    internal static string IptvLiveFolderName(string category) => "iptv_" + Slug(category);
+
+    /// <summary>The library an IPTV live category becomes: like <see cref="Live"/>, under the name to show, with its own marker file.</summary>
+    public static MirrorLibrarySpec IptvLive(IptvLiveFolder folder) => new(
+        LiveName(folder.Name),
+        MediaBrowser.Model.Entities.CollectionTypeOptions.homevideos,
+        "portalito-envivo-" + IptvLiveFolderName(folder.Category) + ".txt",
+        Hidden: false,
+        new[] { "Video" });
 
     /// <summary>A name as a folder/file name part: lowercase ASCII letters and digits joined by dashes ("Disney+" -> "disney").</summary>
     public static string Slug(string name)
@@ -387,7 +444,7 @@ public static partial class RecentLibraries
 
     /// <summary>
     /// Every home-screen library the settings describe -- the built-in ones (<see cref="LibraryPresets.All"/>, in order),
-    /// then the custom rows of <c>CategoryLibraries</c>, then the live TV folders of <c>LiveLibraryFolders</c> -- each with whether it's switched on and, when it can't be built,
+    /// then the custom rows of <c>CategoryLibraries</c>, then the live TV folders of <c>LiveLibraryFolders</c> and the IPTV ones of <c>IptvLiveLibraryFolders</c> -- each with whether it's switched on and, when it can't be built,
     /// why. Only <see cref="PlannedLibrary.Active"/> ones are kept; a library of ours that isn't is removed
     /// (<see cref="Stale"/>). Pure: reads the settings, not the server.
     /// </summary>
@@ -438,6 +495,23 @@ public static partial class RecentLibraries
             {
                 var spec = Live(folder);
                 list.Add(new PlannedLibrary("live-" + Slug(folder), spec.Name, LibraryGroup.Live, on, null, spec, Path.Combine(LiveRoot(config, dataPath), Slug(folder)), false, null, null, spec.MarkerFile, folder));
+            }
+
+            // The IPTV account's categories after the portal's, in the order chosen.
+            var hasIptv = Xtream.XtreamOptions.FromConfiguration(config).IsConfigured;
+            foreach (var folder in ParseIptvLiveFolders(config.IptvLiveLibraryFolders))
+            {
+                var spec = IptvLive(folder);
+                var root = Path.Combine(LiveRoot(config, dataPath), IptvLiveFolderName(folder.Category));
+                if (list.Any(l => Slug(l.Name) == Slug(spec.Name)))
+                {
+                    // Not ours to keep under that name (no folder or marker): one built before the other library took
+                    // the name is removed, so the name is free for it.
+                    list.Add(new PlannedLibrary(IptvLiveKey(folder.Category), spec.Name, LibraryGroup.Live, on, "Same name as another library", null, null, false, null, null, null, folder.Category, Iptv: true));
+                    continue;
+                }
+
+                list.Add(new PlannedLibrary(IptvLiveKey(folder.Category), spec.Name, LibraryGroup.Live, on, hasIptv ? null : "Needs the IPTV source", spec, root, false, null, null, spec.MarkerFile, folder.Category, Iptv: true));
             }
         }
 

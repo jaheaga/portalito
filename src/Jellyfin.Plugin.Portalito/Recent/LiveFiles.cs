@@ -17,6 +17,9 @@ public static class LiveFiles
     /// <summary>The image suffix Jellyfin reads as a file's thumb.</summary>
     public const string ThumbSuffix = "-thumb";
 
+    /// <summary>The extension of the empty file that marks a channel whose logo is still to be looked up (its card shows its name meanwhile).</summary>
+    public const string RetryLogoExtension = ".logo-pending";
+
     /// <summary>A channel's file name without extension: its name, tagged with its code (<see cref="FollowFiles.ShowIdOfFolder"/> reads it back).</summary>
     public static string Stem(LiveChannelEntry channel) => FollowFiles.ShowFolder(channel.Name, channel.Code);
 

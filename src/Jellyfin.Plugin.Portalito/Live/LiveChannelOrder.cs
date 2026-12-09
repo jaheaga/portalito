@@ -36,7 +36,9 @@ public static class LiveChannelOrder
     /// best copy of every other channel in the portal's order, then the remaining copies (and the numbered feeds of a
     /// channel listed on its own, like "Win Sports 1-4" next to "Win Sports") in the portal's order.
     /// </summary>
-    public static IReadOnlyList<LiveChannelEntry> Arrange(IReadOnlyList<LiveChannelEntry> channels)
+    /// <param name="channels">The channels, in the order they were listed.</param>
+    /// <param name="numberedFeedsAreCopies">False when a number names another channel ("ESPN 2" next to "ESPN"), as in an IPTV category of one brand.</param>
+    public static IReadOnlyList<LiveChannelEntry> Arrange(IReadOnlyList<LiveChannelEntry> channels, bool numberedFeedsAreCopies = true)
     {
         var brands = channels.Select(c => Brand(c.Name)).ToList();
         var present = brands.Select(Compact).ToHashSet(StringComparer.Ordinal);
@@ -45,7 +47,7 @@ public static class LiveChannelOrder
         for (var i = 0; i < channels.Count; i++)
         {
             // A numbered feed of a channel the portal also lists plainly is one more copy of it.
-            var key = Family(brands[i]) is { } family && present.Contains(Compact(family)) ? null : Compact(brands[i]);
+            var key = numberedFeedsAreCopies && Family(brands[i]) is { } family && present.Contains(Compact(family)) ? null : Compact(brands[i]);
             if (key is null)
             {
                 rest.Add(i);

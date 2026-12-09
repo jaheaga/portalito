@@ -41,6 +41,12 @@ public class PortalitoAdminController : ControllerBase
 
     private static readonly TimeSpan LiveFoldersFor = TimeSpan.FromHours(1);
 
+    private static volatile IptvLiveFolderList? _iptvLiveFolders;
+
+    private sealed record IptvLiveFolderList(DateTime At, string Account, IReadOnlyList<IptvLiveFolderStatus>? Folders, bool Failed);
+
+    private static readonly TimeSpan IptvLiveFoldersFor = TimeSpan.FromMinutes(10);
+
     public PortalitoAdminController(ConnectionTester tester, ITaskManager tasks, ILibraryManager library, IApplicationPaths paths, LibraryCleaner cleaner, IPortalitoServicesProvider services, IUserManager users)
     {
         _users = users;
@@ -109,7 +115,7 @@ public class PortalitoAdminController : ControllerBase
                 worker.LastExecutionResult?.EndTimeUtc,
                 worker.LastExecutionResult?.Status.ToString(),
                 NextDaily(worker.Triggers, DateTime.Now));
-        return Ok(new PortalitoStatus(_lastTest, libraries, sync, await LiveFolderNamesAsync(cancellationToken).ConfigureAwait(false), WithoutAccess().Select(u => u.Username).ToList()));
+        return Ok(new PortalitoStatus(_lastTest, libraries, sync, await LiveFolderNamesAsync(cancellationToken).ConfigureAwait(false), WithoutAccess().Select(u => u.Username).ToList(), await IptvLiveFoldersAsync(cancellationToken).ConfigureAwait(false)));
     }
 
     /// <summary>
@@ -169,6 +175,56 @@ public class PortalitoAdminController : ControllerBase
         catch (Exception ex) when (ex is Portal.PortalException or HttpRequestException or OperationCanceledException)
         {
             return _liveFolders?.Names;
+        }
+    }
+
+    /// <summary>
+    /// The IPTV account's live categories with how many channels each holds (the catalog caches the listing); null when
+    /// there's no IPTV source or it can't say right now.
+    /// </summary>
+    private async Task<IReadOnlyList<IptvLiveFolderStatus>?> IptvLiveFoldersAsync(CancellationToken cancellationToken)
+    {
+        Xtream.XtreamCatalog? xtream;
+        try
+        {
+            xtream = _services.Get().Xtream;
+        }
+        catch (Portal.PortalException)
+        {
+            return null; // the plugin isn't configured yet
+        }
+
+        if (xtream is null)
+        {
+            return null;
+        }
+
+        // Kept per account, and a failed read isn't repeated for a minute: the page asks every few seconds while a sync runs.
+        var account = xtream.Client.LiveUrl(0).AbsoluteUri; // the panel and the account on it
+        var held = _iptvLiveFolders;
+        if (held is not null && held.Account == account && DateTime.UtcNow - held.At < (held.Failed ? TimeSpan.FromMinutes(1) : IptvLiveFoldersFor))
+        {
+            return held.Folders;
+        }
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            var folders = new List<IptvLiveFolderStatus>();
+            foreach (var category in await xtream.LiveCategoriesAsync(timeout.Token).ConfigureAwait(false))
+            {
+                folders.Add(new IptvLiveFolderStatus(category.Name.Trim(), (await xtream.LiveChannelsAsync(category.Id, timeout.Token).ConfigureAwait(false)).Count));
+            }
+
+            _iptvLiveFolders = new IptvLiveFolderList(DateTime.UtcNow, account, folders, false);
+            return folders;
+        }
+        catch (Exception ex) when (ex is Xtream.XtreamException or HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            var last = held is not null && held.Account == account ? held.Folders : null;
+            _iptvLiveFolders = new IptvLiveFolderList(DateTime.UtcNow, account, last, true);
+            return last;
         }
     }
 
@@ -293,5 +349,11 @@ public sealed record LibraryStatus(string Key, string Name, string Group, bool E
 /// <summary>The library sync task: its state, progress while running, last run (UTC) and outcome, and next scheduled run (UTC).</summary>
 public sealed record SyncStatus(string State, double? Progress, DateTime? LastEnd, string? LastResult, DateTime? NextRun);
 
-/// <summary>Everything the config page's status strip and library cards show, with the channel's "TV en vivo" folders (null if unknown).</summary>
-public sealed record PortalitoStatus(TestSummary? LastTest, IReadOnlyList<LibraryStatus> Libraries, SyncStatus? Sync, IReadOnlyList<string>? LiveFolders, IReadOnlyList<string>? UsersWithoutAccess = null);
+/// <summary>
+/// Everything the config page's status strip and library cards show, with the channel's "TV en vivo" folders (null if
+/// unknown) and the IPTV account's live categories (null without an IPTV source, or if unknown).
+/// </summary>
+public sealed record PortalitoStatus(TestSummary? LastTest, IReadOnlyList<LibraryStatus> Libraries, SyncStatus? Sync, IReadOnlyList<string>? LiveFolders, IReadOnlyList<string>? UsersWithoutAccess = null, IReadOnlyList<IptvLiveFolderStatus>? IptvLiveFolders = null);
+
+/// <summary>One live category of the IPTV account for the config page: its name and how many channels it holds.</summary>
+public sealed record IptvLiveFolderStatus(string Name, int Channels);

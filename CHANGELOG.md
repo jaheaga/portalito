@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.2.14.0 — 2026-12-09
+
+### Added
+
+- **Home rows of live channels from the IPTV account.** Under **Home & libraries**, a new "TV en vivo · IPTV" card
+  lists the account's live categories with their channel counts; each one ticked becomes an "En vivo · Name" row
+  after the portal's own live rows, and a ticked category can be given a shorter name for its row
+  (`IptvLiveLibraryFolders`). For channels the portal doesn't carry. Channel names are cleaned of country, quality and
+  operator tags, each channel shows once first (its best copy), and logos come from the community set or the account.
+
+### Changed
+
+- **Everyone watching the same IPTV live channel now shares one of the account's connections.** Before, each viewer
+  held up to two, so three viewers could use up an account of eight. Applies to the "TV IPTV" tab too.
+- **An IPTV live channel no longer ends when the IPTV server restarts it or runs late.** The server restarts a
+  channel now and then; the player then waited on a list that had stopped moving and closed the stream after about 20
+  seconds, with no error. The plugin now holds a list that has nothing new instead of handing it out, asks for the
+  channel again when it stays stuck, and keeps the segment numbers going across the restart.
+- An IPTV channel nobody was watching may take up to 30 s to start (the server starts it on request; it used to be
+  given up at 10 s).
+- Live rows are filled first when libraries sync, so a folder just ticked shows up in seconds.
+
 ## 1.2.13.0 — 2026-12-09
 
 ### Added

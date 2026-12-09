@@ -366,6 +366,19 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   subtitles for them); with no length, Jellyfin would keep a resume point and mark the channel played (hiding it from
   the row), so `RecentTrigger` clears both when its playback stops. Works without a portal account (measured
   2026-12-02 on the anonymous test device: 53 and 84 channels, playback through the library).
+- **IPTV live libraries** (`IptvLiveLibraryFolders`, none by default): the same kind of library for a live category
+  of the IPTV (Xtream) account, after the portal's (`RecentLibraries.ParseIptvLiveFolders`: `Category = Name to show`).
+  The category is found by slug among the account's (`IptvLive.Find`), its channels become entries under their cleaned
+  names (`ChannelDisplayName`) with the code `x<stream id>`, and their `.strm` holds a never-expiring
+  `/Portalito/xtv/<stream id>.m3u8` (its own signature kind, served like the "TV IPTV" tab's expiring `xlive/`). Folder
+  and marker carry `iptv_` + the category's slug -- an underscore no portal folder's slug has -- so they sit under the
+  same live root (`IsLive` covers them) without ever sharing files with a portal folder of the same name; a library
+  that would be named like another one isn't built (`Problem`). Channels are ordered by name and quality alone
+  (`IptvLive.OrderName`), a number in the name being another channel ("ESPN 2"). Logos: the community set's (the
+  durable map the tab fills; only finds are recorded there), else the panel's icon -- 8 at a time, 8 s each, 90 s per
+  library, a host that timed out skipped -- else a name card; a channel whose lookup couldn't be done keeps a
+  `.logo-pending` marker and is looked up again on a later run. The sync works on live libraries first: one listing
+  call each, so a category just ticked has its row in seconds (their place on the home screen follows the plan).
 - **Category libraries** (the genre, series, platform and custom ones): a row as its own library.
   A TV library for a row of series, a movie library for a row of movies (a mixed one, trending, can't). Its titles are
   the row's portal matches (`DiscoveryBrowser.RowAsync` with a row definition), up to 150 from up to 8 TMDB pages (10 for
@@ -538,7 +551,29 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   and ffmpeg, which follows a live playlist by number, then re-read a played segment (copied audio back in time) or
   skipped one.
 - Portal live segments are read whole before relaying (`FetchWholeSegmentAsync`) and fetched again when the CDN breaks
-  off or stalls, so ffmpeg never gets a short segment. Not for IPTV, where a "segment" may be an endless stream.
+  off or stalls, so ffmpeg never gets a short segment. (IPTV segments: see the next point.)
+- IPTV live channels hold one panel connection per channel, whoever watches (measured 2026-12-09 on an account of 8;
+  `GetXtreamLivePlaylistAsync`). The account's playlist address redirects to a session address and opens a new session
+  every time it is asked: a player reloading it held two connections, three players used up the eight. So the proxy
+  keeps the session address per channel (keyed by the account's address for it) and asks that one again for every
+  viewer, shares each answer for 2 s, and fetches each segment once for all of them (`GetXtreamSegmentAsync`, kept 45 s;
+  a session whose segments were each asked several times stopped being fed after a minute or two). The panel is asked
+  whether or not the viewer who triggered it is still there, so a session it opened is never left unused.
+  - A first playlist may take 30 s (the panel starts a channel when it is asked for: 15-21 s measured); a failure to
+    open one answers the requests queued behind it for 5 s.
+  - ffmpeg ends a stream whose playlist it reloaded three times for nothing (about 20 s, no error). So a list with
+    nothing new, once a segment is overdue (target duration + 2 s), is not handed out: the request is held and the list
+    asked again every 2 s, up to 25 s.
+  - A session that stops answering, or lists nothing new for 16 s (`StallAfter`: 1.5 target durations at least -- the
+    panel restarted the channel and the old session repeats its last list), is replaced within the same request. A
+    replacement that didn't get the channel moving isn't repeated for 30 s, doubling to 5 minutes (`StallRetryAfter`):
+    a channel off the air would otherwise open a session every 16 s.
+  - `RestartNumbers` keeps the sequence numbers going up when the restarted channel numbers from 0 again (ffmpeg would
+    otherwise wait for numbers it already passed). A segment is its file name, length and number; a list that went
+    back is a restart unless it still holds one in place and ends at most 2 before the last one (a new session of the
+    same run). On a restart the segments kept under the list's names are dropped: the names are reused.
+  - A segment over 32 MB, or one without a length that doesn't end (a stream), is relayed as it comes, unshared; a host
+    that sent such a stream is remembered for 10 minutes. Playlists are capped at 1 MB.
 - Posters on loopback/private/link-local hosts are refused; buffered posters are capped at 10 MB.
 - `PortalitoRuntime` rebuilds the portal client, signer and proxy only when portal settings change (`CoreFingerprint`);
   TMDB, rows, image URL and Siguiendo settings don't sign the account in again or drop playing sessions.

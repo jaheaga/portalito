@@ -228,6 +228,361 @@ public sealed partial class PortalitoProxyService
     /// fetches. A non-playlist response (a raw-TS-only panel) is reported as BadGateway rather than served.
     /// </summary>
     public async Task<PlaylistResult> GetXtreamPlaylistAsync(Uri upstream, Func<string, string> mapSegment, CancellationToken cancellationToken)
+        => (await FetchXtreamPlaylistAsync(upstream, mapSegment, PlaylistTimeout, null, cancellationToken).ConfigureAwait(false)).Result;
+
+    /// <summary>
+    /// How long an IPTV channel's first playlist may take: a panel starts a channel nobody is watching when it is asked
+    /// for, and answers only once its first segment exists (measured 2026-12-09: 15-21 s, against 1-2 s for one running).
+    /// </summary>
+    public static readonly TimeSpan XtreamColdPlaylistTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>The most an IPTV playlist may weigh; a live one is a few KB.</summary>
+    public const int MaxPlaylistBytes = 1024 * 1024;
+
+    /// <summary>How long one IPTV playlist answer serves every viewer of the channel; well under a segment's length.</summary>
+    public static readonly TimeSpan XtreamPlaylistShare = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// How long an IPTV channel's playlist may list nothing new before its panel session is given up for a new one. A
+    /// channel the panel restarts leaves the old session answering with the same list for good, and ffmpeg ends a stream
+    /// whose playlist it reloaded three times for nothing (about 20 s; measured 2026-12-09: players ended 2-5 minutes
+    /// in, with no error). Segments are 9-12 s long, so a healthy channel lists a new one well within this.
+    /// </summary>
+    public static readonly TimeSpan XtreamStallAfter = TimeSpan.FromSeconds(16);
+
+    /// <summary>The stall limit for a playlist whose segments may be <paramref name="targetDuration"/> long: one and a half of them, at least <see cref="XtreamStallAfter"/>.</summary>
+    internal static TimeSpan StallAfter(TimeSpan? targetDuration)
+        => targetDuration is { } target && target * 1.5 > XtreamStallAfter ? target * 1.5 : XtreamStallAfter;
+
+    /// <summary>How long an IPTV channel nobody asks for keeps its panel session; past it the next request starts a new one.</summary>
+    public static readonly TimeSpan XtreamSessionIdle = TimeSpan.FromSeconds(60);
+
+    // One panel session per IPTV live channel being watched: the playlist URL the panel redirected to, and its last answer.
+    private sealed class XtreamLiveSession
+    {
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+
+        public Uri? Playlist { get; set; }
+
+        public string? Body { get; set; }
+
+        public DateTimeOffset BodyAt { get; set; }
+
+        public long LastUsedTicks;
+
+        public RestartNumbers Numbers { get; } = new();
+
+        public DateTimeOffset AdvancedAt { get; set; }
+
+        // Stall replacements in a row that didn't get the channel moving, and when the next one may be tried.
+        public int FruitlessReplacements { get; set; }
+
+        public DateTimeOffset MayReplaceAt { get; set; }
+
+        // The last failure to open a session, kept a moment for the requests queued behind it.
+        public PlaylistResult? Failure { get; set; }
+
+        public DateTimeOffset FailureAt { get; set; }
+    }
+
+    /// <summary>How long a request for an IPTV playlist with nothing new may be held while the list is asked again.</summary>
+    public static readonly TimeSpan XtreamHold = TimeSpan.FromSeconds(25);
+
+    /// <summary>How often a held request asks the panel again.</summary>
+    public static readonly TimeSpan XtreamHoldPoll = TimeSpan.FromSeconds(2);
+
+    /// <summary>When a new segment is overdue: past the playlist's target duration (10 s when it gives none) and a little more.</summary>
+    internal static TimeSpan Overdue(TimeSpan? targetDuration) => (targetDuration ?? TimeSpan.FromSeconds(10)) + TimeSpan.FromSeconds(2);
+
+    /// <summary>Waits between two asks of a held request (tests move their clock instead).</summary>
+    internal Func<TimeSpan, CancellationToken, Task> Delay { get; set; } = Task.Delay;
+
+    /// <summary>How long a failure to open an IPTV channel answers the requests that were waiting behind it, instead of each asking the panel again.</summary>
+    public static readonly TimeSpan XtreamFailureHold = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The wait before a stalled IPTV channel's session may be replaced again when the last replacement didn't get it
+    /// moving: 30 s, doubling to five minutes. A channel that is off the air repeats its list for good, and every new
+    /// session counts against the account while the old one lingers.
+    /// </summary>
+    internal static TimeSpan StallRetryAfter(int fruitless)
+        => TimeSpan.FromSeconds(Math.Min(300, 30 * Math.Pow(2, Math.Max(0, fruitless - 1))));
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, XtreamLiveSession> _xtreamLive = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// An IPTV live channel's playlist for any number of viewers on one panel connection. The account's own playlist
+    /// address (<paramref name="candidates"/>, tried in order) redirects to a session address, and every new request to
+    /// the account's address opens another session: a player reloading the playlist every few seconds held two
+    /// connections per viewer, and three viewers used up an account's eight (measured 2026-12-09). So the session address
+    /// is kept per channel (<paramref name="channel"/>) and asked again, by every viewer of it; one that stops answering
+    /// is replaced once, within the same request (<paramref name="sessionLost"/> is told why), and so is one whose playlist stopped moving (<see cref="XtreamStallAfter"/>).
+    /// </summary>
+    public async Task<PlaylistResult> GetXtreamLivePlaylistAsync(string channel, IReadOnlyList<Uri> candidates, Func<string, string> mapSegment, CancellationToken cancellationToken, Action<string>? sessionLost = null)
+    {
+        var now = _clock.GetUtcNow();
+        foreach (var (key, idle) in _xtreamLive)
+        {
+            // Left in place while a request holds it; a later sweep takes it.
+            if (now - new DateTimeOffset(Interlocked.Read(ref idle.LastUsedTicks), TimeSpan.Zero) > XtreamSessionIdle + XtreamSessionIdle && idle.Gate.CurrentCount > 0)
+            {
+                _xtreamLive.TryRemove(new KeyValuePair<string, XtreamLiveSession>(key, idle));
+            }
+        }
+
+        var session = _xtreamLive.GetOrAdd(channel, _ => new XtreamLiveSession { LastUsedTicks = now.UtcTicks });
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            now = _clock.GetUtcNow();
+            var idleFor = now - new DateTimeOffset(Interlocked.Read(ref session.LastUsedTicks), TimeSpan.Zero);
+            Interlocked.Exchange(ref session.LastUsedTicks, now.UtcTicks);
+            if (session.Body is { } shared && now - session.BodyAt < XtreamPlaylistShare)
+            {
+                return new PlaylistResult(HttpStatusCode.OK, shared);
+            }
+
+            if (session.Failure is { } failed && now - session.FailureAt < XtreamFailureHold)
+            {
+                return failed;
+            }
+
+            // A list with nothing new, when a segment is overdue, is held back and asked again rather than handed out:
+            // ffmpeg ends a stream whose list it reloaded three times for nothing, whatever the reason (a late segment,
+            // a session being replaced, a channel the panel is starting again).
+            if (idleFor > XtreamSessionIdle)
+            {
+                session.Playlist = null; // the panel has dropped it by now
+            }
+
+            var holdUntil = now + XtreamHold;
+            while (true)
+            {
+                var result = await OnceAsync().ConfigureAwait(false);
+                var asked = _clock.GetUtcNow();
+                if (result.Body is null || session.Numbers.Advanced || asked >= holdUntil
+                    || asked - session.AdvancedAt <= Overdue(session.Numbers.TargetDuration))
+                {
+                    return result;
+                }
+
+                await Delay(XtreamHoldPoll, cancellationToken).ConfigureAwait(false);
+            }
+
+            async Task<PlaylistResult> OnceAsync()
+            {
+                // The panel is asked whether or not this viewer is still there: a session it has opened counts against the
+                // account, so it is kept for the next request rather than lost with a viewer who gave up waiting (a
+                // channel nobody was watching takes 15-20 s to start).
+                session.Body = null;
+                if (session.Playlist is { } known)
+                {
+                    var again = await FetchXtreamPlaylistAsync(known, mapSegment, PlaylistTimeout, session.Numbers, CancellationToken.None).ConfigureAwait(false);
+                    var answered = _clock.GetUtcNow();
+                    if (again.Result.Body is { } body)
+                    {
+                        if (session.Numbers.Advanced)
+                        {
+                            session.AdvancedAt = answered;
+                            session.FruitlessReplacements = 0;
+                        }
+
+                        // A stalled list is still served while a replacement that didn't help is too recent to repeat.
+                        if (answered - session.AdvancedAt <= StallAfter(session.Numbers.TargetDuration) || answered < session.MayReplaceAt)
+                        {
+                            session.Body = body;
+                            session.BodyAt = answered;
+                            return again.Result;
+                        }
+
+                        session.FruitlessReplacements++;
+                        session.MayReplaceAt = answered + StallRetryAfter(session.FruitlessReplacements);
+                        sessionLost?.Invoke($"nothing new for {(answered - session.AdvancedAt).TotalSeconds:0} s");
+                    }
+                    else
+                    {
+                        sessionLost?.Invoke($"answered {(int)again.Result.Status}");
+                    }
+
+                    session.Playlist = null;
+                }
+
+                var last = new PlaylistResult(HttpStatusCode.BadGateway, null);
+                foreach (var candidate in candidates)
+                {
+                    var (result, playlist) = await FetchXtreamPlaylistAsync(candidate, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None).ConfigureAwait(false);
+                    if (result.Body is { } body)
+                    {
+                        session.Playlist = playlist;
+                        session.Failure = null;
+                        session.Body = body;
+                        session.BodyAt = _clock.GetUtcNow();
+                        if (session.Numbers.Advanced)
+                        {
+                            // Its opening list is always news; only a later reload that moves says the channel is back.
+                            session.AdvancedAt = session.BodyAt;
+                        }
+
+                        // A session just opened gets its time to move before it can be given up for another.
+                        var grace = session.BodyAt + StallAfter(session.Numbers.TargetDuration);
+                        session.MayReplaceAt = grace > session.MayReplaceAt ? grace : session.MayReplaceAt;
+                        return result;
+                    }
+
+                    last = result;
+                }
+
+                session.Failure = last;
+                session.FailureAt = _clock.GetUtcNow();
+                return last;
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref session.LastUsedTicks, _clock.GetUtcNow().UtcTicks);
+            session.Gate.Release();
+        }
+    }
+
+    /// <summary>How long an IPTV live segment is kept for the channel's other viewers: a player starting now asks for the last three.</summary>
+    public static readonly TimeSpan XtreamSegmentKeep = TimeSpan.FromSeconds(45);
+
+    /// <summary>How long one IPTV live segment may take to arrive whole.</summary>
+    public static readonly TimeSpan XtreamSegmentDeadline = TimeSpan.FromSeconds(30);
+
+    // What a fetch answers for a "segment" without a length that doesn't end.
+    private static readonly WholeSegment UnsizedSegment = new(HttpStatusCode.OK, null, 0);
+
+    // What a fetch answers for a segment over MaxWholeSegment (a very high bitrate): relayed as it comes, like before.
+    private static readonly WholeSegment OversizedSegment = new(HttpStatusCode.OK, null, 0);
+
+    /// <summary>How long a host that sent an endless "segment" is taken to send only those (then one is read again).</summary>
+    public static readonly TimeSpan XtreamUnsizedFor = TimeSpan.FromMinutes(10);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _xtreamUnsizedHosts = new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed record XtreamSegmentFetch(Lazy<Task<WholeSegment>> Segment, DateTimeOffset At);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, XtreamSegmentFetch> _xtreamSegments = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// An IPTV live segment, read whole and fetched from the panel once for every viewer of its channel: the viewers
+    /// share one panel session (<see cref="GetXtreamLivePlaylistAsync"/>), and a session whose segments were each asked
+    /// several times stopped being fed after a minute or two (measured 2026-12-09: three players ended at ~100 s; with
+    /// each segment asked once, five players on two channels ran on two connections). The fetch belongs to no single
+    /// viewer, so one that leaves doesn't break it for the others; a failed one is not kept. Null when a segment is over
+    /// <see cref="MaxWholeSegment"/>, or came without a length and didn't end within the limit or the deadline -- an
+    /// endless stream, not a file: the caller relays it as it comes (<see cref="OpenDirectAsync"/>). A host that sent
+    /// such a stream is remembered for <see cref="XtreamUnsizedFor"/>, so its segments aren't each waited for first.
+    /// </summary>
+    public async Task<WholeSegment?> GetXtreamSegmentAsync(Uri upstream, CancellationToken cancellationToken)
+    {
+        if (upstream.Scheme is not ("http" or "https"))
+        {
+            throw new ArgumentException("Segment URL must be http(s).", nameof(upstream));
+        }
+
+        var now = _clock.GetUtcNow();
+        if (_xtreamUnsizedHosts.TryGetValue(upstream.Authority, out var unsizedAt) && now - unsizedAt < XtreamUnsizedFor)
+        {
+            return null;
+        }
+
+        foreach (var (kept, old) in _xtreamSegments)
+        {
+            if (now - old.At > XtreamSegmentKeep)
+            {
+                _xtreamSegments.TryRemove(new KeyValuePair<string, XtreamSegmentFetch>(kept, old));
+            }
+        }
+
+        var key = upstream.AbsoluteUri;
+        var fetch = _xtreamSegments.GetOrAdd(key, _ => new XtreamSegmentFetch(new Lazy<Task<WholeSegment>>(() => FetchXtreamSegmentAsync(upstream)), now));
+        WholeSegment segment;
+        try
+        {
+            segment = await fetch.Segment.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception) when (fetch.Segment.Value.IsFaulted)
+        {
+            _xtreamSegments.TryRemove(new KeyValuePair<string, XtreamSegmentFetch>(key, fetch));
+            throw;
+        }
+
+        if (segment.Body is null)
+        {
+            _xtreamSegments.TryRemove(new KeyValuePair<string, XtreamSegmentFetch>(key, fetch));
+        }
+
+        if (ReferenceEquals(segment, UnsizedSegment))
+        {
+            _xtreamUnsizedHosts[upstream.Authority] = now;
+            return null;
+        }
+
+        return ReferenceEquals(segment, OversizedSegment) ? null : segment;
+    }
+
+    private async Task<WholeSegment> FetchXtreamSegmentAsync(Uri upstream)
+    {
+        using var deadline = new CancellationTokenSource(XtreamSegmentDeadline);
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, upstream);
+            request.Headers.TryAddWithoutValidation("User-Agent", _identity.UserAgent);
+            using var response = await SendForHeadersAsync(request, deadline.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return new WholeSegment(response.StatusCode, null, 0);
+            }
+
+            if (response.Content.Headers.ContentLength is > MaxWholeSegment)
+            {
+                return OversizedSegment;
+            }
+
+            byte[]? body;
+            try
+            {
+                body = await ReadWholeAsync(response, deadline.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (response.Content.Headers.ContentLength is null && deadline.IsCancellationRequested)
+            {
+                // No length, and bytes still coming at the deadline: a stream, not a file. (One that went quiet is a
+                // stall like any other, below.)
+                return UnsizedSegment;
+            }
+
+            if (body is null && response.Content.Headers.ContentLength is null)
+            {
+                return UnsizedSegment;
+            }
+
+            if (body is not null)
+            {
+                // Dropped when its time is up even if nobody asks for a segment again (the last viewer left).
+                _ = Task.Delay(XtreamSegmentKeep + TimeSpan.FromSeconds(5)).ContinueWith(
+                    _ => { if (_xtreamSegments.TryGetValue(upstream.AbsoluteUri, out var kept) && _clock.GetUtcNow() - kept.At > XtreamSegmentKeep) { _xtreamSegments.TryRemove(new KeyValuePair<string, XtreamSegmentFetch>(upstream.AbsoluteUri, kept)); } },
+                    TaskScheduler.Default);
+            }
+
+            return body is not null ? new WholeSegment(HttpStatusCode.OK, body, 0) : OversizedSegment;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            return new WholeSegment(HttpStatusCode.BadGateway, null, 0, ex.Message);
+        }
+        catch (OperationCanceledException)
+        {
+            return new WholeSegment(HttpStatusCode.GatewayTimeout, null, 0, "the IPTV server stalled");
+        }
+    }
+
+    /// <summary>
+    /// The playlist at <paramref name="upstream"/>, rewritten (and numbered by <paramref name="numbers"/>, when given),
+    /// with the address it was finally read from (after a redirect or a master playlist).
+    /// </summary>
+    private async Task<(PlaylistResult Result, Uri Playlist)> FetchXtreamPlaylistAsync(Uri upstream, Func<string, string> mapSegment, TimeSpan within, RestartNumbers? numbers, CancellationToken cancellationToken)
     {
         if (upstream.Scheme is not ("http" or "https"))
         {
@@ -235,7 +590,7 @@ public sealed partial class PortalitoProxyService
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(PlaylistTimeout);
+        timeout.CancelAfter(within);
         var uri = upstream;
         try
         {
@@ -244,30 +599,46 @@ public sealed partial class PortalitoProxyService
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
                 request.Headers.TryAddWithoutValidation("User-Agent", _identity.UserAgent);
-                using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token).ConfigureAwait(false);
+                using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
 
                 // Relative segment URIs resolve against where the playlist actually came from, after any redirect.
                 uri = response.RequestMessage?.RequestUri ?? uri;
                 if (!response.IsSuccessStatusCode)
                 {
-                    return new PlaylistResult(response.StatusCode, null);
+                    return (new PlaylistResult(response.StatusCode, null), uri);
                 }
+
+                // A panel that answers with the raw stream instead of a playlist never ends: stop at a playlist's size
+                // (an HttpRequestException past it) rather than buffer video until the timeout.
+                await response.Content.LoadIntoBufferAsync(MaxPlaylistBytes, timeout.Token).ConfigureAwait(false);
 
                 var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
                 if (!IsPlaylist(text))
                 {
-                    return new PlaylistResult(HttpStatusCode.BadGateway, null);
+                    return (new PlaylistResult(HttpStatusCode.BadGateway, null), uri);
                 }
 
                 var variant = HlsRewriter.BestVariant(text, uri);
                 if (variant is null)
                 {
-                    return new PlaylistResult(HttpStatusCode.OK, HlsRewriter.Rewrite(text, uri, mapSegment));
+                    var numbered = numbers?.Renumber(text) ?? text;
+                    if (numbers is { Restarted: true })
+                    {
+                        // A restarted channel reuses its segment names, in this list and the next ones: what is kept
+                        // from its host is dropped (another channel's segments there are simply fetched once more).
+                        var host = "://" + uri.Authority + "/";
+                        foreach (var kept in _xtreamSegments.Keys.Where(k => k.Contains(host, StringComparison.OrdinalIgnoreCase)).ToList())
+                        {
+                            _xtreamSegments.TryRemove(kept, out _);
+                        }
+                    }
+
+                    return (new PlaylistResult(HttpStatusCode.OK, HlsRewriter.Rewrite(numbered, uri, mapSegment)), uri);
                 }
 
                 if (hop > 0)
                 {
-                    return new PlaylistResult(HttpStatusCode.BadGateway, null);
+                    return (new PlaylistResult(HttpStatusCode.BadGateway, null), uri);
                 }
 
                 uri = new Uri(variant);
@@ -275,11 +646,11 @@ public sealed partial class PortalitoProxyService
         }
         catch (HttpRequestException)
         {
-            return new PlaylistResult(HttpStatusCode.BadGateway, null);
+            return (new PlaylistResult(HttpStatusCode.BadGateway, null), uri);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return new PlaylistResult(HttpStatusCode.GatewayTimeout, null);
+            return (new PlaylistResult(HttpStatusCode.GatewayTimeout, null), uri);
         }
     }
 
