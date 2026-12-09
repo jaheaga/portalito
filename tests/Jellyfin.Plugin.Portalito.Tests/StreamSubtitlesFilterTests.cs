@@ -89,6 +89,16 @@ public sealed class StreamSubtitlesFilterTests
         => Assert.Equal(expected, StreamSubtitlesFilter.MarksMaster(container, subtitle, listed, ours));
 
     [Theory]
+    [InlineData("mov:ABC", "ABC")]
+    [InlineData("epi:SHOW:EP1", "EP1")]
+    [InlineData("shw:SHOW", null)]
+    [InlineData("lch:CODE", null)]
+    [InlineData("xmov:12:mkv", null)]
+    [InlineData(null, null)]
+    public void A_channel_item_plays_the_portal_content_it_names(string? externalId, string? expected)
+        => Assert.Equal(expected, StreamSubtitlesFilter.ContentId(externalId));
+
+    [Theory]
     [InlineData("DynamicHls", "GetMasterHlsVideoPlaylist", StreamSubtitlesFilter.TimeMapStep.Master)]
     [InlineData("Subtitle", "GetSubtitlePlaylist", StreamSubtitlesFilter.TimeMapStep.SubtitlePlaylist)]
     [InlineData("Subtitle", "GetSubtitleWithTicks", StreamSubtitlesFilter.TimeMapStep.Piece)]

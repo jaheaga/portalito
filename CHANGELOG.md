@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.14.4 — 2026-12-09
+
+### Changed
+
+- **Subtitles inside the stream also for titles found through search or the channel.** A title in no home-screen
+  library plays as the channel's own item, which kept its subtitles as a separate file, so they could still end up off
+  after a pause or a jump. They now go inside the stream too, when the title's length is known: the portal's, or the
+  one learned the first time it plays (that first play may still use the separate file). Subtitles chosen during
+  playback are timed right as well (the web app restarts the stream with them). Only with **Playback source** on the
+  portal.
+
 ## 1.2.14.3 — 2026-12-09
 
 ### Fixed
