@@ -1901,6 +1901,13 @@ public sealed class RecentSyncTask : IScheduledTask
         progress.Report(35);
 
         var existing = ExistingFolders(root, !target.Mixed ? null : folder => File.Exists(Path.Combine(root, folder, RecentFiles.MovieStem + ".strm")));
+
+        // A movie someone is watching stays as the copy they're watching, not a second copy beside it.
+        var watchedTmdb = existing.Where(e => watched.Contains(e.Key))
+            .Select(e => (Id: e.Key, Folder: e.Value, Tmdb: RecentFiles.TmdbOfMovieFolder(Path.Combine(root, e.Value))))
+            .Where(e => e.Tmdb is not null)
+            .ToDictionary(e => e.Id, e => (e.Tmdb!.Value, e.Folder), StringComparer.Ordinal);
+        newest = RecentFiles.PreferWatchedCopies(newest, watchedTmdb);
         var changed = false;
         for (var i = 0; i < newest.Count; i++)
         {

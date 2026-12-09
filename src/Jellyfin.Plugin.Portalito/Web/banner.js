@@ -35,6 +35,11 @@
             '.ptlBecause-card{flex:0 0 auto;width:clamp(200px,17.5vw,320px);color:inherit;text-decoration:none;scroll-snap-align:start}',
             '.ptlBecause-img{aspect-ratio:16/9;border-radius:.3em;background:#222 center/cover no-repeat}',
             '.ptlBecause-card:focus .ptlBecause-img,.ptlBecause-card:hover .ptlBecause-img{outline:3px solid #00a4dc}',
+            '.ptlBecause{position:relative}',
+            '.ptlBecause .emby-scrollbuttons{position:absolute;top:0;right:0;z-index:1;display:flex;align-items:center;justify-content:center;min-height:24px;min-width:104px;padding-top:.85em;color:#fff}',
+            '.ptlBecause .emby-scrollbuttons-button>.material-icons{display:block;min-height:24px;min-width:24px}',
+            '.ptlBecause .emby-scrollbuttons-button[disabled]{opacity:.3;cursor:default}',
+            '@media (hover:none),(pointer:coarse){.ptlBecause .emby-scrollbuttons{display:none}}',
             '.ptlBecause-name{margin-top:.5em;font-size:.95em;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
             '@media (max-width:50em){.ptlBanner{height:46vh}.ptlBanner-text{width:88%;bottom:14%}.ptlBanner-title{font-size:1.6em}.ptlBanner-overview{-webkit-line-clamp:2}.ptlBanner-logo{max-height:5em}}'
         ].join('\n');
@@ -185,8 +190,53 @@
         });
         section.appendChild(head);
         section.appendChild(scroller);
+        // Not in the TV layout, where the web client's own rows have none either (the remote moves card to card).
+        if (!document.documentElement.classList.contains('layout-tv')) { section.appendChild(arrows(scroller)); }
         return section;
     }
+
+    // The arrows the web client's own rows have (its markup and classes, so they look the same), top right of the row:
+    // a mouse without a sideways wheel had no way along it. Hidden while everything fits, and on touch screens.
+    function arrows(scroller) {
+        var box = document.createElement('div');
+        box.className = 'emby-scrollbuttons padded-right';
+        // Parsed from fixed markup, like the web client's: no data goes in.
+        box.innerHTML = ['left', 'right'].map(function (side) {
+            return '<button type="button" is="paper-icon-button-light" data-ripple="false" data-direction="' + side
+                + '" title="' + (side === 'left' ? 'Anterior' : 'Siguiente') + '" class="emby-scrollbuttons-button paper-icon-button-light">'
+                + '<span class="material-icons chevron_' + side + '" aria-hidden="true"></span></button>';
+        }).join('');
+        var buttons = box.querySelectorAll('button');
+        function update() {
+            // Cards snap to the row's inner edge, not its outer one: otherwise the first card snaps under the padding and
+            // the row starts scrolled (so "previous" would never be off).
+            var padding = getComputedStyle(scroller);
+            scroller.style.scrollPaddingLeft = padding.paddingLeft;
+            scroller.style.scrollPaddingRight = padding.paddingRight;
+            var max = scroller.scrollWidth - scroller.clientWidth;
+            box.style.visibility = max > 20 ? '' : 'hidden';
+            buttons[0].disabled = scroller.scrollLeft <= 1;
+            buttons[1].disabled = scroller.scrollLeft >= max - 1;
+        }
+        Array.prototype.forEach.call(buttons, function (button) {
+            button.addEventListener('click', function () {
+                var step = Math.max(scroller.clientWidth * 0.8, 200);
+                scroller.scrollBy({ left: button.getAttribute('data-direction') === 'left' ? -step : step, behavior: 'smooth' });
+            });
+        });
+        scroller.addEventListener('scroll', update, { passive: true });
+        scroller.ptlUpdate = update; // for the one resize handler, which walks the rows on the page
+        // Once the cards are laid out (and again when their images change their size).
+        requestAnimationFrame(update);
+        setTimeout(update, 1500);
+        return box;
+    }
+
+    window.addEventListener('resize', function () {
+        Array.prototype.forEach.call(document.querySelectorAll('.ptlBecause-scroller'), function (scroller) {
+            if (scroller.ptlUpdate) { scroller.ptlUpdate(); }
+        });
+    }, { passive: true });
 
     function ensureBecause(api, sections) {
         if (sections.querySelector('.ptlBecause')) { return; }
