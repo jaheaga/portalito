@@ -1,5 +1,6 @@
 using Jellyfin.Plugin.Portalito.Configuration;
 using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dlna;
 using Microsoft.AspNetCore.Mvc;
@@ -24,9 +25,10 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// <para>
 /// Done on the title's playback info, by leaving WebVTT-in-the-stream as the only way the app's profile takes text
 /// subtitles. Whether an app then shows them is up to the app, hence the list of people: it is tried per person.
-/// Only for the titles of the plugin's libraries, when the app plays them as HLS and Jellyfin can serve them that way
-/// (<see cref="Fits"/>): anything else keeps the app's own profiles, since a subtitle no profile takes is burned into
-/// the picture, which encodes the video.
+/// Only for the plugin's movies and episodes -- its library copies and the channel's own items (<see cref="Title"/>) --
+/// when the app plays them as HLS and Jellyfin can serve them that way (<see cref="Fits"/>; a known length for a channel
+/// item): anything else keeps the app's own profiles, since a subtitle no profile takes is burned into the picture,
+/// which encodes the video.
 /// </para>
 /// </summary>
 public sealed class StreamSubtitlesFilter : IAsyncActionFilter
@@ -38,9 +40,11 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
     private readonly IUserManager _users;
     private readonly IApplicationPaths _paths;
     private readonly ILogger<StreamSubtitlesFilter> _logger;
+    private readonly Catalog.RuntimeStore _runtimes;
 
-    public StreamSubtitlesFilter(ILibraryManager library, IUserManager users, IApplicationPaths paths, ILogger<StreamSubtitlesFilter> logger)
+    public StreamSubtitlesFilter(ILibraryManager library, IUserManager users, IApplicationPaths paths, ILogger<StreamSubtitlesFilter> logger, Catalog.RuntimeStore runtimes)
     {
+        _runtimes = runtimes;
         _library = library;
         _users = users;
         _paths = paths;
@@ -72,17 +76,16 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
             && !string.IsNullOrWhiteSpace(config.StreamSubtitlesUsers)
             && context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId && !itemId.Equals(Guid.Empty)
             && _library.GetItemById(itemId) is { } item
-            && FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path)
-            && !FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path)
+            && Title(item, config) is { } title
             && FollowPlaybackFilter.Caller(context, _users) is { } user
             && Includes(config.StreamSubtitlesUsers, user.Username)
             && context.ActionArguments.TryGetValue("playbackInfoDto", out var dto)
             && dto?.GetType().GetProperty("DeviceProfile")?.GetValue(dto) is DeviceProfile profile
             && PlaysAsHls(profile)
-            && Fits(item.RunTimeTicks, item.GetMediaStreams()))
+            && (title.InChannel ? title.RunTimeTicks > 0 : Fits(title.RunTimeTicks, item.GetMediaStreams())))
         {
             profile.SubtitleProfiles = InStream(profile.SubtitleProfiles);
-            _logger.LogInformation("Playback: {Item} for {User} with its subtitles inside the stream", item.Name, user.Username);
+            _logger.LogInformation("Playback: {Item} for {User} with its subtitles (if it has any) inside the stream", item.Name, user.Username);
         }
 
         await next().ConfigureAwait(false);
@@ -129,7 +132,7 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
                         query["SegmentContainer"],
                         query["SubtitleStreamIndex"],
                         Includes(config.StreamSubtitlesUsers, FollowPlaybackFilter.Caller(context, _users)?.Username),
-                        item is not null && FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path) && !FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path)))
+                        item is not null && Title(item, config) is not null))
                 {
                     return null;
                 }
@@ -143,9 +146,10 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
     }
 
     /// <summary>
-    /// Whether a master playlist's subtitles get timed from 0: a stream cut in fragmented MP4, with a subtitle chosen at
-    /// its start (Jellyfin then starts the stream at 0 whether it copies or encodes the video: <c>-start_at_zero</c>),
-    /// for someone in the list, of one of the plugin's titles (not live TV).
+    /// Whether a master playlist's subtitles get timed from 0: a stream cut in fragmented MP4, with a subtitle chosen (then
+    /// Jellyfin starts the stream at 0, <c>-start_at_zero</c>, whether it copies or encodes the video; an encoded one
+    /// started without keeps the file's own start, about 1.5 s), for someone in the list, of one of the plugin's titles.
+    /// A subtitle chosen during playback counts: the web app then asks for a new master with it (measured).
     /// </summary>
     internal static bool MarksMaster(string? segmentContainer, string? subtitleIndex, bool listed, bool ours)
         => listed && ours
@@ -164,6 +168,46 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
         => (list ?? string.Empty)
             .Split(new[] { ',', ';' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .Any(name => name == Everyone || string.Equals(name, user, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A title of the plugin's: whether it is the channel's item (not a library copy), and its length when known.</summary>
+    internal sealed record OurTitle(bool InChannel, long? RunTimeTicks);
+
+    /// <summary>
+    /// The plugin's movie or episode this is, or null: a copy in one of its libraries (not live TV), or the channel's own
+    /// item -- found by search when it is in no library, and played as the channel resolves it from the portal. A channel
+    /// item's length is the portal's, or the one learned the last time it played: Jellyfin can't cut subtitles into the
+    /// stream without one, so the first play of a title the portal gives no length for keeps the separate file. Its
+    /// subtitles are always text files the plugin downloads (<c>SubtitleFileCache</c>).
+    /// </summary>
+    private OurTitle? Title(BaseItem item, PluginConfiguration config)
+    {
+        if (FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path))
+        {
+            return FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path) ? null : new OurTitle(false, item.RunTimeTicks);
+        }
+
+        // The channel's id is checked, not SourceType: on a video that asks Live TV whether it's recording.
+        // Only when titles play from the portal: an IPTV source carries its own subtitles, inside the file.
+        if (!item.ChannelId.Equals(Channels.FeaturedSortFilter.ChannelId(_library))
+            || Configuration.PlaybackSourceModeExtensions.PlaybackSourceMode(config) != Configuration.PlaybackSourceMode.PortalOnly
+            || ContentId(item.ExternalId) is not { } contentId)
+        {
+            return null;
+        }
+
+        return new OurTitle(true, item.RunTimeTicks is > 0 ? item.RunTimeTicks : _runtimes.TryGet(contentId, out var known) ? known.Ticks : null);
+    }
+
+    /// <summary>The portal content a channel item plays (a movie's id, an episode's own id); null for anything else (folders, live channels, IPTV).</summary>
+    internal static string? ContentId(string? externalId)
+        => Catalog.VodItemId.TryParse(externalId, out var id)
+            ? id.Kind switch
+            {
+                Catalog.VodItemKind.Movie => id.Primary,
+                Catalog.VodItemKind.Episode => id.Secondary,
+                _ => null,
+            }
+            : null;
 
     /// <summary>Whether the app plays what it can't play as it comes as HLS: only a playlist can carry a subtitle track.</summary>
     internal static bool PlaysAsHls(DeviceProfile profile)
