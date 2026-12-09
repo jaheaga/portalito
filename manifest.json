@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.14.5",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.14.5/Portalito_1.2.14.5.zip",
+        "checksum": "d0dc312b60557b13576de8e65980f433",
+        "changelog": "### Changed The web app gets the video encoded to H.264 (WebSafePlayback, \"Smooth playback on the web\", on by default). Copied as it comes, the portal's HEVC can only be cut on its own keyframes, and after a jump back the new parts didn't fit the ones the player held: a scene played twice, a gap,\u2026",
+        "timestamp": "2026-12-09T17:53:11Z"
+      },
+      {
         "version": "1.2.14.4",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.14.4/Portalito_1.2.14.4.zip",
