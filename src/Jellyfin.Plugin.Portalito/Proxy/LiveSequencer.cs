@@ -6,8 +6,9 @@ namespace Jellyfin.Plugin.Portalito.Proxy;
 /// <summary>
 /// Keeps one live channel's segment numbers steady when the CDN shifts its own numbering by a segment or two for the
 /// same files. Every playlist goes out with the CDN's <c>#EXT-X-MEDIA-SEQUENCE</c> plus a per-channel offset; the
-/// offset only moves when a file already served would otherwise change number by at most <see cref="MaxShift"/>, and
-/// never so that the list's newest segment falls before the newest number already served.
+/// offset only moves when files already served would otherwise change number by at most <see cref="MaxShift"/> (two or
+/// more of them agreeing, or a single one that doesn't take the newest number back), and after a restart of the CDN's
+/// numbering it carries on after the last number served.
 /// </summary>
 /// <remarks>
 /// ffmpeg's HLS demuxer follows a live playlist by sequence number alone. The portal's CDN now and then lists the same
@@ -61,24 +62,35 @@ public sealed partial class LiveSequencer
         lock (_gate)
         {
             first = upstream + _offset;
-            var anchor = named ? keys.FindLastIndex(k => _numbers.ContainsKey(k!)) : -1;
 
-            // Nothing in the list was served before and its numbers fell well back (a restart, another CDN): start over
-            // from it. A list that still names a known file is a lagging edge, not a restart, and keeps what was learned.
-            if (anchor < 0 && _lastEnd >= 0 && first + keys.Count - 1 + MaxShift < _lastEnd)
+            // What the files already numbered say the list's first number is: one value when they agree.
+            var known = named
+                ? keys.Select((k, i) => _numbers.TryGetValue(k!, out var n) ? n - i : (long?)null).OfType<long>().ToList()
+                : new List<long>();
+            var agreed = known.Count > 0 && known.All(n => n == known[0]) ? known[0] : (long?)null;
+
+            if (known.Count == 0 && _lastEnd >= 0 && first + keys.Count - 1 + MaxShift < _lastEnd)
             {
+                // Nothing in the list was served before and its numbers fell well back (a restart, another CDN): start
+                // over, carrying on after the last number served so players move on instead of waiting.
                 _numbers.Clear();
                 _order.Clear();
-                _lastEnd = -1;
+                first = _lastEnd + 1;
             }
-
-            // Pinned only when the list's newest segment doesn't end up before the newest number already served: names
-            // that come round again within MaxShift, or a lagging edge that is also shifted, must not hold the numbers
-            // back or hand a played number to a new file.
-            if (anchor >= 0 && _numbers[keys[anchor]!] - anchor is var pinned && pinned >= 0
-                && Math.Abs(pinned - first) <= MaxShift && pinned + keys.Count - 1 >= _lastEnd)
+            else if (agreed is { } pinned && pinned >= 0 && Math.Abs(pinned - first) <= MaxShift
+                     && (known.Count >= 2 || pinned + keys.Count - 1 >= _lastEnd))
             {
+                // Two or more known files agreeing are the true numbering, even from a lagging edge. A single match may
+                // be a recycled name, so it is trusted only if it doesn't take the newest number back.
                 first = pinned;
+            }
+            else if (agreed is { } far && Math.Abs(far - first) > MaxShift)
+            {
+                // Names met far from their old numbers were recycled: they are new files now.
+                foreach (var k in keys)
+                {
+                    _numbers.Remove(k!);
+                }
             }
 
             first = Math.Max(0, first);
@@ -86,8 +98,8 @@ public sealed partial class LiveSequencer
             _lastEnd = Math.Max(_lastEnd, first + keys.Count - 1);
             if (named)
             {
-                // Only names not seen before get a number: a file keeps the one it was first served with, so a list
-                // from a lagging, shifted edge (whose pin was refused) can't rewrite the numbers of files already played.
+                // Only names not numbered yet get a number: a file keeps the one it was first served with, so a list
+                // whose correction was refused can't rewrite the numbers of files already played.
                 for (var i = 0; i < keys.Count; i++)
                 {
                     if (_numbers.TryAdd(keys[i]!, first + i))

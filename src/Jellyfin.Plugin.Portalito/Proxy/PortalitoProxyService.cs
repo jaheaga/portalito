@@ -36,13 +36,13 @@ public sealed partial class PortalitoProxyService
     private static readonly TimeSpan SegmentRetryDelay = TimeSpan.FromMilliseconds(800);
 
     /// <summary>The most a live segment may weigh to be read whole (an HD one is a few MB); a bigger body is refused (502).</summary>
-    public const int MaxWholeSegment = 64 * 1024 * 1024;
+    public const int MaxWholeSegment = 32 * 1024 * 1024;
 
     /// <summary>
     /// How long one live segment may take in all -- opening, refetches and stalls together -- before it is given up
     /// (504): past that it has likely left the live window, and the player is better off moving on.
     /// </summary>
-    public static readonly TimeSpan SegmentDeadline = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan SegmentDeadline = TimeSpan.FromSeconds(45);
 
     /// <summary>How long a live segment's body may go without a single byte before the fetch counts as stalled and is retried.</summary>
     public static readonly TimeSpan SegmentBodyTimeout = TimeSpan.FromSeconds(10);

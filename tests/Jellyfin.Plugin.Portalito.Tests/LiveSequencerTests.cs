@@ -112,21 +112,18 @@ public class LiveSequencerTests
     }
 
     [Fact]
-    public void Names_alternating_in_a_short_window_never_hold_the_number_back()
+    public void A_panel_recycling_a_ring_of_names_keeps_moving_on()
     {
-        // A two-entry window of names that come round every other segment: a match MaxShift away must not pin the list
-        // back to a number already served, or ffmpeg never sees a new one.
+        // Names s0..s9 come round every ten segments, three listed at a time: the numbers must go up by one per reload
+        // all the way through, the old numbers of recycled names notwithstanding.
         var sequencer = new LiveSequencer();
-        var served = new List<long> { Sequence(sequencer.Renumber(Playlist(100, "s0.ts", "s1.ts"), Base)) };
-        for (var n = 101; n < 110; n++)
+        var served = new List<long>();
+        for (var n = 100; n < 130; n++)
         {
-            served.Add(Sequence(sequencer.Renumber(Playlist(n, n % 2 == 0 ? "s1.ts" : "s0.ts", n % 2 == 0 ? "s0.ts" : "s1.ts"), Base)));
+            served.Add(Sequence(sequencer.Renumber(Playlist(n, $"s{n % 10}.ts", $"s{(n + 1) % 10}.ts", $"s{(n + 2) % 10}.ts"), Base)));
         }
 
-        // The second list ([s0, s1] again, one higher) looks exactly like the CDN fault and is held once; after that
-        // the number moves on with every reload and never goes back.
-        Assert.Equal(served.OrderBy(n => n), served);
-        Assert.All(served.Skip(2).Zip(served.Skip(1)), p => Assert.Equal(p.Second + 1, p.First));
+        Assert.Equal(Enumerable.Range(100, 30).Select(i => (long)i), served);
     }
 
     [Fact]
@@ -146,26 +143,28 @@ public class LiveSequencerTests
     [Fact]
     public void A_lagging_shifted_edge_cannot_renumber_files_already_served()
     {
-        // Edge X serves F100..F105 as 100..105; edge Y, a segment behind AND shifted by one, lists F99..F104 at 100. Its
-        // pin (99) is refused; it must not rewrite F100..F104, or X's next list would pin wrongly and repeat F105.
+        // Edge X serves F100..F105 as 100..105; edge Y, a segment behind AND shifted by one, lists F99..F104 at 100.
         string[] F(int from, int to) => Enumerable.Range(from, to - from + 1).Select(i => $"F{i}.ts").ToArray();
         var sequencer = new LiveSequencer();
 
         Assert.Equal(100, Sequence(sequencer.Renumber(Playlist(100, F(100, 105)), Base)));
-        sequencer.Renumber(Playlist(100, F(99, 104)), Base);
 
+        // The known files agree: F99..F104 really are 99..104, whatever number the lagging edge put on them.
+        Assert.Equal(99, Sequence(sequencer.Renumber(Playlist(100, F(99, 104)), Base)));
         Assert.Equal(101, Sequence(sequencer.Renumber(Playlist(101, F(101, 106)), Base)));
     }
 
     [Fact]
-    public void After_the_numbering_falls_back_corrections_work_again()
+    public void After_the_cdn_restarts_its_numbering_players_move_on_and_corrections_work_again()
     {
         var sequencer = new LiveSequencer();
         sequencer.Renumber(Playlist(50000, "a.ts", "b.ts"), Base);
 
-        // The stream restarted from 0 with new names; then the usual one-number shift for the same files.
-        Assert.Equal(0, Sequence(sequencer.Renumber(Playlist(0, "x.ts", "y.ts"), Base)));
-        Assert.Equal(0, Sequence(sequencer.Renumber(Playlist(1, "x.ts", "y.ts"), Base)));
+        // The stream restarted from 0 with new names: numbering carries on after the last one served (so players move on
+        // instead of waiting), and then the usual one-number shift for the same files is corrected again.
+        Assert.Equal(50002, Sequence(sequencer.Renumber(Playlist(0, "x.ts", "y.ts"), Base)));
+        Assert.Equal(50002, Sequence(sequencer.Renumber(Playlist(1, "x.ts", "y.ts"), Base)));
+        Assert.Equal(50003, Sequence(sequencer.Renumber(Playlist(1, "y.ts", "z.ts"), Base)));
     }
 
     [Fact]
