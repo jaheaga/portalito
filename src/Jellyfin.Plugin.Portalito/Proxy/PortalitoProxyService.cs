@@ -162,13 +162,10 @@ public sealed partial class PortalitoProxyService
     /// resolution, license or Content-Auth -- the account URL carries its own credentials and the segments are plain
     /// fetches. A non-playlist response (a raw-TS-only panel) is reported as BadGateway rather than served.
     /// </summary>
-    public Task<PlaylistResult> GetXtreamPlaylistAsync(Uri upstream, Func<string, string> mapSegment, CancellationToken cancellationToken)
-        => GetXtreamPlaylistAsync(upstream, upstream.AbsolutePath, mapSegment, cancellationToken);
-
-    /// <summary>
-    /// The same, numbering the channel's segments under <paramref name="channel"/> (<see cref="LiveSequencers"/>): one
-    /// key per stream whichever of its URLs (.m3u8 or .ts) answered, so the numbers carry on.
-    /// </summary>
+    /// <remarks>
+    /// Segments are numbered under <paramref name="channel"/> (<see cref="LiveSequencers"/>), the stream id: one key
+    /// whichever of its URLs (.m3u8 or .ts) answered, so the numbers carry on.
+    /// </remarks>
     public async Task<PlaylistResult> GetXtreamPlaylistAsync(Uri upstream, string channel, Func<string, string> mapSegment, CancellationToken cancellationToken)
     {
         if (upstream.Scheme is not ("http" or "https"))
@@ -416,13 +413,14 @@ public sealed partial class PortalitoProxyService
                     ? new WholeSegment(HttpStatusCode.BadGateway, null, attempt)
                     : new WholeSegment(HttpStatusCode.OK, body, attempt);
             }
-            catch (Exception ex) when (attempt + 1 < SegmentAttempts && IsSegmentBreak(ex, cancellationToken))
+            catch (Exception ex) when (IsSegmentBreak(ex, cancellationToken) && (response is not null || attempt > 0))
             {
-                // Opening it again, or the body breaking off or stalling part-way: fetched again from the start.
-            }
-            catch (Exception ex) when (IsSegmentBreak(ex, cancellationToken))
-            {
-                return new WholeSegment(HttpStatusCode.BadGateway, null, attempt + 1);
+                // The body broke off or stalled, or reopening after that failed (the first open's own failures are the
+                // opener's to retry -- OpenSegmentAsync does -- and propagate). Fetched again from the start.
+                if (attempt + 1 >= SegmentAttempts)
+                {
+                    return new WholeSegment(HttpStatusCode.BadGateway, null, attempt + 1);
+                }
             }
             finally
             {

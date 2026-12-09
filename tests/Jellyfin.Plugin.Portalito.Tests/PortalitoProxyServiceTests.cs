@@ -213,7 +213,7 @@ public class PortalitoProxyServiceTests
 
         var upstream = new Uri("http://panel.test/live/u/p/9.m3u8");
         var result = await _service.GetXtreamPlaylistAsync(
-            upstream, url => _signer.XtreamSegmentUrl(url, PortalitoProxyService.SegmentUrlValidity), default);
+            upstream, "9", url => _signer.XtreamSegmentUrl(url, PortalitoProxyService.SegmentUrlValidity), default);
 
         Assert.Equal(HttpStatusCode.OK, result.Status);
         var lines = result.Body!.Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -241,7 +241,7 @@ public class PortalitoProxyServiceTests
             : Text("#EXTM3U\n#EXTINF:4,\nhttp://cdn.test/hi/a.ts\n");
 
         var result = await _service.GetXtreamPlaylistAsync(
-            new Uri("http://panel.test/live/u/p/9.m3u8"), url => _signer.XtreamSegmentUrl(url, PortalitoProxyService.SegmentUrlValidity), default);
+            new Uri("http://panel.test/live/u/p/9.m3u8"), "9", url => _signer.XtreamSegmentUrl(url, PortalitoProxyService.SegmentUrlValidity), default);
 
         Assert.Equal(HttpStatusCode.OK, result.Status);
         Assert.Equal("http://panel.test/live/u/p/9_hi.m3u8", _upstream.Requests[^1].Uri.ToString()); // highest bandwidth
@@ -256,7 +256,7 @@ public class PortalitoProxyServiceTests
         _upstream.Respond = _ => Text("\x47\x40\x00\x10 not a playlist");
 
         var result = await _service.GetXtreamPlaylistAsync(
-            new Uri("http://panel.test/live/u/p/9.m3u8"), url => url, default);
+            new Uri("http://panel.test/live/u/p/9.m3u8"), "9", url => url, default);
 
         Assert.Equal(HttpStatusCode.BadGateway, result.Status);
         Assert.Null(result.Body);
@@ -519,6 +519,22 @@ public class PortalitoProxyServiceTests
         Assert.Equal(full, whole.Body);
         Assert.Equal(2, whole.Refetches);
         Assert.Equal(3, opens);
+    }
+
+    [Fact]
+    public async Task A_first_open_that_fails_is_left_to_the_opener_and_not_retried_again()
+    {
+        var opens = 0;
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => _service.FetchWholeSegmentAsync(
+            _ =>
+            {
+                opens++;
+                return Task.FromException<HttpResponseMessage>(new HttpRequestException("refused"));
+            },
+            default));
+
+        Assert.Equal(1, opens);
     }
 
     [Fact]

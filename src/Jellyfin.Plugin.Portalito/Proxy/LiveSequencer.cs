@@ -1,49 +1,49 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Jellyfin.Plugin.Portalito.Proxy;
 
 /// <summary>
-/// Gives one live channel's segments sequence numbers that never change: a segment keeps the number it got the first
-/// time a playlist listed it, and every playlist served goes out with the <c>#EXT-X-MEDIA-SEQUENCE</c> those numbers
-/// imply.
+/// Keeps one live channel's segment numbers steady when the CDN shifts its own numbering by a segment or two for the
+/// same files. Every playlist goes out with the CDN's <c>#EXT-X-MEDIA-SEQUENCE</c> plus a per-channel offset; the
+/// offset only moves when a file already served would otherwise change number by at most <see cref="MaxShift"/>.
 /// </summary>
 /// <remarks>
-/// ffmpeg's HLS demuxer follows a live playlist by sequence number alone. The portal's CDN now and then shifts the
-/// number by one while listing the same files (measured 2026-12-08 on a sports channel: a segment fetched in full was
-/// fetched again after the next reload, and a later one was skipped). A repeated segment feeds its audio a second time,
-/// so the copied audio track goes seconds back in time ("Non-monotonic DTS") and an Android TV player stutters and
-/// restarts the channel; a skipped one is a jump. Numbering by the segment itself makes both impossible: a file already
-/// read keeps its number, and a new one always gets the next.
+/// ffmpeg's HLS demuxer follows a live playlist by sequence number alone. The portal's CDN now and then lists the same
+/// files one number off (measured 2026-12-08 on a sports channel: a segment fetched in full was fetched again after
+/// the next reload, and a later one was skipped). A repeated segment feeds its audio a second time, so the copied audio
+/// track goes seconds back in time ("Non-monotonic DTS") and an Android TV player stutters and restarts the channel.
 /// <para>
-/// A segment is told apart by its file name alone -- not its host, folders or query -- so the same file is recognized
-/// after a CDN failover, a redirect to another edge, or a panel that puts a per-request token in the path. Thread-safe;
-/// one instance per channel (<see cref="LiveSequencers"/>), shared by everyone watching it: numbers depend only on the
-/// segments, not on who asks.
+/// The CDN's own numbering is followed otherwise -- it is what tells new segments, lagging edges and restarts apart --
+/// and a file is recognized by its name (no host, folders or query) only to pin a small shift: a name met again far
+/// from where its number says (a panel that recycles names, a token in the name) is ignored. A list whose names can't
+/// be told apart keeps the current offset. Thread-safe; one instance per channel (<see cref="LiveSequencers"/>), shared
+/// by everyone watching it: numbers depend only on the segments, not on who asks.
 /// </para>
 /// </remarks>
 public sealed partial class LiveSequencer
 {
-    /// <summary>How many segments are remembered: far more than any live window (a few dozen).</summary>
+    /// <summary>The largest shift of the CDN's numbering, for files already served, that is corrected.</summary>
+    public const int MaxShift = 2;
+
+    /// <summary>How many file names are remembered: far more than any live window (a few dozen).</summary>
     public const int Remembered = 256;
 
     private readonly Dictionary<string, long> _numbers = new(StringComparer.Ordinal);
     private readonly Queue<string> _order = new();
     private readonly object _gate = new();
-    private long _next = -1;
+    private long _offset;
 
     /// <summary>
-    /// <paramref name="playlist"/> with its <c>#EXT-X-MEDIA-SEQUENCE</c> set from the stable numbers of the segments it
-    /// lists. The first playlist keeps the CDN's own number; after that, the newest segment already numbered anchors the
-    /// list, and a list with none seen before continues after the last number given (its segments are all new). A
-    /// playlist without that tag, without segments, or whose segments can't be told apart by name comes back unchanged.
+    /// <paramref name="playlist"/> with its <c>#EXT-X-MEDIA-SEQUENCE</c> set to the CDN's number plus this channel's
+    /// offset, the offset first corrected when the newest file already served sits within <see cref="MaxShift"/> of where
+    /// that number puts it. A playlist without that tag comes back unchanged.
     /// </summary>
     public string Renumber(string playlist, Uri? baseUri)
     {
         var lines = playlist.Split('\n');
         var tagIndex = Array.FindIndex(lines, l => l.TrimStart().StartsWith("#EXT-X-MEDIA-SEQUENCE:", StringComparison.Ordinal));
-        if (tagIndex < 0)
+        if (tagIndex < 0 || UpstreamSequence(lines[tagIndex]) is not { } upstream)
         {
             return playlist;
         }
@@ -53,31 +53,36 @@ public sealed partial class LiveSequencer
             .Where(l => l.Length > 0 && l[0] != '#')
             .Select(l => Key(l, baseUri))
             .ToList();
-        if (keys.Count == 0 || keys.Any(k => k is null) || keys.Distinct(StringComparer.Ordinal).Count() != keys.Count)
-        {
-            return playlist;
-        }
+        var named = keys.Count > 0 && keys.All(k => k is not null) && keys.Distinct(StringComparer.Ordinal).Count() == keys.Count;
 
         long first;
         lock (_gate)
         {
-            var anchor = keys.FindLastIndex(k => _numbers.ContainsKey(k!));
-            first = anchor >= 0
-                ? _numbers[keys[anchor]!] - anchor
-                : _next >= 0 ? _next : UpstreamSequence(lines[tagIndex]) ?? 0;
-
-            for (var i = 0; i < keys.Count; i++)
+            first = upstream + _offset;
+            var anchor = named ? keys.FindLastIndex(k => _numbers.ContainsKey(k!)) : -1;
+            if (anchor >= 0 && _numbers[keys[anchor]!] - anchor is var pinned && pinned >= 0 && Math.Abs(pinned - first) <= MaxShift)
             {
-                if (_numbers.TryAdd(keys[i]!, first + i))
-                {
-                    _order.Enqueue(keys[i]!);
-                }
+                first = pinned;
+                _offset = first - upstream;
             }
 
-            _next = Math.Max(_next, first + keys.Count);
-            while (_order.Count > Remembered)
+            first = Math.Max(0, first);
+            if (named)
             {
-                _numbers.Remove(_order.Dequeue());
+                for (var i = 0; i < keys.Count; i++)
+                {
+                    if (!_numbers.ContainsKey(keys[i]!))
+                    {
+                        _order.Enqueue(keys[i]!);
+                    }
+
+                    _numbers[keys[i]!] = first + i;
+                }
+
+                while (_order.Count > Remembered)
+                {
+                    _numbers.Remove(_order.Dequeue());
+                }
             }
         }
 
@@ -117,31 +122,34 @@ public sealed class LiveSequencers
     /// <summary>How long a channel's numbers outlive its last playlist: longer than any pause before a player gives up.</summary>
     public static readonly TimeSpan IdleAfter = TimeSpan.FromMinutes(30);
 
-    private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (LiveSequencer Sequencer, DateTimeOffset LastUsed)> _entries = new(StringComparer.Ordinal);
+    private readonly object _gate = new();
 
     /// <summary>How many channels have numbers right now.</summary>
-    public int Count => _entries.Count;
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _entries.Count;
+            }
+        }
+    }
 
     /// <summary>The sequencer for <paramref name="channel"/> (created on first use), marked used at <paramref name="now"/>; idle ones are dropped.</summary>
     public LiveSequencer For(string channel, DateTimeOffset now)
     {
-        var entry = _entries.GetOrAdd(channel, _ => new Entry(new LiveSequencer()));
-        entry.LastUsed = now;
-        foreach (var (key, other) in _entries)
+        lock (_gate)
         {
-            if (now - other.LastUsed > IdleAfter)
+            foreach (var key in _entries.Where(e => now - e.Value.LastUsed > IdleAfter).Select(e => e.Key).ToList())
             {
-                _entries.TryRemove(new KeyValuePair<string, Entry>(key, other));
+                _entries.Remove(key);
             }
+
+            var sequencer = _entries.TryGetValue(channel, out var entry) ? entry.Sequencer : new LiveSequencer();
+            _entries[channel] = (sequencer, now);
+            return sequencer;
         }
-
-        return entry.Sequencer;
-    }
-
-    private sealed class Entry(LiveSequencer sequencer)
-    {
-        public LiveSequencer Sequencer { get; } = sequencer;
-
-        public DateTimeOffset LastUsed { get; set; }
     }
 }
