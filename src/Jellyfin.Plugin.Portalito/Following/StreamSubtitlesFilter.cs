@@ -72,6 +72,7 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
         }
 
         if (FollowPlaybackFilter.IsPlaybackInfo(context.ActionDescriptor as ControllerActionDescriptor)
+            && !context.HttpContext.Items.ContainsKey(DirectHlsFilter.Marker) // played directly: subtitles stay files of their own
             && Plugin.Instance?.Configuration is { } config
             && !string.IsNullOrWhiteSpace(config.StreamSubtitlesUsers)
             && context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId && !itemId.Equals(Guid.Empty)

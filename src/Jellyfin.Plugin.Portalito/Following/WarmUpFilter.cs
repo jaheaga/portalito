@@ -29,8 +29,11 @@ public sealed class WarmUpFilter : IAsyncActionFilter
     private readonly PlaybackWarmUp _warmUp;
     private readonly ILogger<WarmUpFilter> _logger;
 
-    public WarmUpFilter(ILibraryManager library, IUserManager users, IApplicationPaths paths, PlaybackWarmUp warmUp, ILogger<WarmUpFilter> logger)
+    private readonly KeyframeIndexes? _keyframes;
+
+    public WarmUpFilter(ILibraryManager library, IUserManager users, IApplicationPaths paths, PlaybackWarmUp warmUp, ILogger<WarmUpFilter> logger, KeyframeIndexes? keyframes = null)
     {
+        _keyframes = keyframes;
         _library = library;
         _users = users;
         _paths = paths;
@@ -50,7 +53,8 @@ public sealed class WarmUpFilter : IAsyncActionFilter
                 && context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId && !itemId.Equals(Guid.Empty)
                 && FollowPlaybackFilter.Caller(context, _users) is { } user)
             {
-                _ = Task.Run(() => Trigger(config, user, itemId, isPage));
+                var wholphin = DirectHlsFilter.IsWholphin(context.HttpContext.User.FindFirst("Jellyfin-Client")?.Value);
+                _ = Task.Run(() => Trigger(config, user, itemId, isPage, wholphin));
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -61,7 +65,7 @@ public sealed class WarmUpFilter : IAsyncActionFilter
         await next().ConfigureAwait(false);
     }
 
-    private void Trigger(Configuration.PluginConfiguration config, User user, Guid itemId, bool isPage)
+    private void Trigger(Configuration.PluginConfiguration config, User user, Guid itemId, bool isPage, bool wholphin)
     {
         try
         {
@@ -81,7 +85,7 @@ public sealed class WarmUpFilter : IAsyncActionFilter
                         _library.GetItemList(new InternalItemsQuery(user) { IncludeItemTypes = new[] { BaseItemKind.Episode }, AncestorIds = new[] { episode.SeriesId } }).OfType<Episode>(),
                         episode,
                         e => (e.ParentIndexNumber ?? 0, e.IndexNumber ?? 0));
-                    Warm(config, after);
+                    Warm(config, after, user, wholphin);
                 }
 
                 return;
@@ -98,13 +102,13 @@ public sealed class WarmUpFilter : IAsyncActionFilter
                         IsPlayed = false,
                         OrderBy = new[] { (ItemSortBy.ParentIndexNumber, SortOrder.Ascending), (ItemSortBy.IndexNumber, SortOrder.Ascending) },
                         Limit = 1,
-                    }).FirstOrDefault());
+                    }).FirstOrDefault(), user, wholphin);
                 }
 
                 return;
             }
 
-            Warm(config, item);
+            Warm(config, item, user, wholphin);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -112,13 +116,22 @@ public sealed class WarmUpFilter : IAsyncActionFilter
         }
     }
 
-    private void Warm(Configuration.PluginConfiguration config, BaseItem? item)
+    private void Warm(Configuration.PluginConfiguration config, BaseItem? item, User user, bool wholphin)
     {
         if (item is not null
             && !FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path)
             && PlaybackWarmUp.PortalIds(item, FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path)) is { } ids)
         {
             _warmUp.Queue(ids.ContentId, ids.SeriesId);
+
+            // Its keyframes too, for someone whose Wholphin plays titles as their own playlist (DirectHlsFilter): only from
+            // Wholphin, and for what that filter would serve (a channel title only with the portal as the source).
+            var mirrored = FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path);
+            if (_keyframes is not null && wholphin && StreamSubtitlesFilter.Includes(config.DirectHlsUsers, user.Username)
+                && (mirrored || Configuration.PlaybackSourceModeExtensions.PlaybackSourceMode(config) == Configuration.PlaybackSourceMode.PortalOnly))
+            {
+                _keyframes.Ensure(ids.ContentId, ids.SeriesId);
+            }
         }
     }
 }
