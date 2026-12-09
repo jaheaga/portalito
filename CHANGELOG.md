@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.14.3 — 2026-12-09
+
+### Fixed
+
+- **Subtitles inside the stream were 10 seconds late in the web app.** Jellyfin times every WebVTT piece as if the
+  stream were cut in MPEG-TS, whose parts start 10 seconds in; the web app (and others that play HEVC) gets the stream
+  cut in fragmented MP4, which starts at 0, so every line came 10 s after its moment (measured in Chrome). For
+  Portalito's titles cut that way (with a subtitle chosen when the stream starts), the pieces are now timed from 0,
+  for the people in `StreamSubtitlesUsers`.
+
 ## 1.2.14.2 — 2026-12-09
 
 ### Fixed

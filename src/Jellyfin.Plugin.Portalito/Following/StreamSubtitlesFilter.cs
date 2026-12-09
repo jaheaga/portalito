@@ -2,6 +2,7 @@ using Jellyfin.Plugin.Portalito.Configuration;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dlna;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Logging;
@@ -46,8 +47,26 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
         _logger = logger;
     }
 
+    /// <summary>
+    /// The query parameter that marks the subtitles of a stream cut in fragmented MP4 (<see cref="TimeMapFix"/>). Jellyfin
+    /// ignores parameters it doesn't know.
+    /// </summary>
+    internal const string Fmp4Marker = "PtlFmp4";
+
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
+        var action = context.ActionDescriptor as ControllerActionDescriptor;
+        if (TimeMapFix(action) is { } fix)
+        {
+            var done = await next().ConfigureAwait(false);
+            if (done.Result is FileContentResult file && Rewrite(fix, context, file.FileContents) is { } rewritten)
+            {
+                done.Result = new FileContentResult(rewritten, file.ContentType);
+            }
+
+            return;
+        }
+
         if (FollowPlaybackFilter.IsPlaybackInfo(context.ActionDescriptor as ControllerActionDescriptor)
             && Plugin.Instance?.Configuration is { } config
             && !string.IsNullOrWhiteSpace(config.StreamSubtitlesUsers)
@@ -67,6 +86,77 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
         }
 
         await next().ConfigureAwait(false);
+    }
+
+    /// <summary>The three calls of the subtitles' way into a stream, each with what it may need rewritten.</summary>
+    public enum TimeMapStep
+    {
+        /// <summary>The master playlist: its subtitle playlist's address gets the marker, for a stream cut in fragmented MP4.</summary>
+        Master,
+
+        /// <summary>The subtitle playlist: its pieces' addresses carry the marker on.</summary>
+        SubtitlePlaylist,
+
+        /// <summary>A WebVTT piece: its time map is set for fragmented MP4.</summary>
+        Piece,
+    }
+
+    /// <summary>
+    /// Which step of the subtitles' way into a stream the call is, or null. Jellyfin stamps every WebVTT piece with
+    /// <c>X-TIMESTAMP-MAP=MPEGTS:900000</c>: the 10 seconds its MPEG-TS parts start at. A stream cut in fragmented MP4
+    /// (what the web app and others ask for with HEVC) starts at 0, so there the subtitles came 10 s late (measured
+    /// 2026-12-09 in Chrome: every cue exactly 10 s after its time). The marker follows the master playlist of such a
+    /// stream to its pieces, whose map is set to 0. Only for Portalito's titles: the master carries their item id.
+    /// </summary>
+    internal static TimeMapStep? TimeMapFix(ControllerActionDescriptor? action) => action switch
+    {
+        { ControllerName: "DynamicHls", ActionName: "GetMasterHlsVideoPlaylist" } => TimeMapStep.Master,
+        { ControllerName: "Subtitle", ActionName: "GetSubtitlePlaylist" } => TimeMapStep.SubtitlePlaylist,
+        { ControllerName: "Subtitle", ActionName: "GetSubtitleWithTicks" or "GetSubtitle" } => TimeMapStep.Piece,
+        _ => null,
+    };
+
+    private byte[]? Rewrite(TimeMapStep step, ActionExecutingContext context, byte[] body)
+    {
+        var query = context.HttpContext.Request.Query;
+        switch (step)
+        {
+            case TimeMapStep.Master:
+                var config = Plugin.Instance?.Configuration;
+                var item = context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId ? _library.GetItemById(itemId) : null;
+                if (config is null
+                    || !MarksMaster(
+                        query["SegmentContainer"],
+                        query["SubtitleStreamIndex"],
+                        Includes(config.StreamSubtitlesUsers, FollowPlaybackFilter.Caller(context, _users)?.Username),
+                        item is not null && FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path) && !FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path)))
+                {
+                    return null;
+                }
+
+                return Replace(body, "/subtitles.m3u8?", "/subtitles.m3u8?" + Fmp4Marker + "=1&");
+            case TimeMapStep.SubtitlePlaylist:
+                return query.ContainsKey(Fmp4Marker) ? Replace(body, "stream.vtt?", "stream.vtt?" + Fmp4Marker + "=1&") : null;
+            default:
+                return query.ContainsKey(Fmp4Marker) ? Replace(body, "X-TIMESTAMP-MAP=MPEGTS:900000,", "X-TIMESTAMP-MAP=MPEGTS:0,") : null;
+        }
+    }
+
+    /// <summary>
+    /// Whether a master playlist's subtitles get timed from 0: a stream cut in fragmented MP4, with a subtitle chosen at
+    /// its start (Jellyfin then starts the stream at 0 whether it copies or encodes the video: <c>-start_at_zero</c>),
+    /// for someone in the list, of one of the plugin's titles (not live TV).
+    /// </summary>
+    internal static bool MarksMaster(string? segmentContainer, string? subtitleIndex, bool listed, bool ours)
+        => listed && ours
+           && string.Equals(segmentContainer, "mp4", StringComparison.OrdinalIgnoreCase)
+           && int.TryParse(subtitleIndex, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var index) && index >= 0;
+
+    /// <summary>The UTF-8 text with every <paramref name="from"/> replaced; null when there was none.</summary>
+    internal static byte[]? Replace(byte[] body, string from, string to)
+    {
+        var text = System.Text.Encoding.UTF8.GetString(body);
+        return text.Contains(from, StringComparison.Ordinal) ? System.Text.Encoding.UTF8.GetBytes(text.Replace(from, to, StringComparison.Ordinal)) : null;
     }
 
     /// <summary>Whether <paramref name="user"/> is in the list (names separated by <c>,</c> or <c>;</c>, any case), or the list has <see cref="Everyone"/>.</summary>
