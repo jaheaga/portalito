@@ -444,6 +444,15 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool TvSafePlayback { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose apps get a
+    /// Portalito title's subtitles inside its stream instead of as a file of their own
+    /// (<see cref="Following.StreamSubtitlesFilter"/>): subtitles then follow the picture's own timestamps and stay in step
+    /// after a pause or a jump. Empty by default: whether an app shows subtitles sent this way depends on the app, so it
+    /// is tried per person first.
+    /// </summary>
+    public string StreamSubtitlesUsers { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets a value indicating whether opening a title's page asks the portal for it in the background
     /// (<see cref="Following.PlaybackWarmUp"/>), so pressing play doesn't wait on the portal; likewise the episode after the
     /// one starting. On by default.

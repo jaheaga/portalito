@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.14.1 — 2026-12-09
+
+### Added
+
+- **Subtitles that stay in step after a pause or a jump (to try, per person).** A title plays with its video copied,
+  and a copied stream can only resume on a keyframe; after rewinding a few seconds, subtitles sent as a separate file
+  ended up 0.5-4 seconds off the picture. For the people named in **Subtitles inside the stream for**
+  (`StreamSubtitlesUsers`, `*` for everyone; empty by default) the subtitles now travel inside the stream, timed by
+  the video itself. The video is still copied, not encoded. Whether an app shows subtitles sent this way depends on
+  the app, so it starts off and is tried with one person first.
+
 ## 1.2.14.0 — 2026-12-09
 
 ### Added

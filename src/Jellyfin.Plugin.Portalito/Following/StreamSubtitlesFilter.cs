@@ -1,0 +1,117 @@
+using Jellyfin.Plugin.Portalito.Configuration;
+using MediaBrowser.Common.Configuration;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Dlna;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.Portalito.Following;
+
+/// <summary>
+/// Sends a Portalito title's subtitles inside its stream, for the people named in
+/// <see cref="PluginConfiguration.StreamSubtitlesUsers"/>, so they stay in step with the picture after a pause or a jump.
+/// <para>
+/// A title plays as HLS with its video copied, and its subtitles are a file of their own that the app shows by its own
+/// clock. Jellyfin lists the stream as equal 6-second parts, but a copied part can only start on a keyframe: after a
+/// jump the first part starts 0.5-4 s later than the app takes it to (measured 2026-12-09, keyframes 0.04-5 s apart),
+/// and the subtitles are off by that much until the next jump. Asked for as part of the stream instead
+/// (<see cref="SubtitleDeliveryMethod.Hls"/>), Jellyfin serves them as WebVTT pieces stamped with the video's own
+/// timestamps (<c>X-TIMESTAMP-MAP</c>), so the app places them by the picture, wherever a part starts. The video is still
+/// copied (measured: <c>codec:v:0 copy</c>).
+/// </para>
+/// <para>
+/// Done on the title's playback info, by leaving WebVTT-in-the-stream as the only way the app's profile takes text
+/// subtitles. Whether an app then shows them is up to the app, hence the list of people: it is tried per person.
+/// Only for the titles of the plugin's libraries, when the app plays them as HLS and Jellyfin can serve them that way
+/// (<see cref="Fits"/>): anything else keeps the app's own profiles, since a subtitle no profile takes is burned into
+/// the picture, which encodes the video.
+/// </para>
+/// </summary>
+public sealed class StreamSubtitlesFilter : IAsyncActionFilter
+{
+    /// <summary>The entry of <see cref="PluginConfiguration.StreamSubtitlesUsers"/> that means everyone.</summary>
+    public const string Everyone = "*";
+
+    private readonly ILibraryManager _library;
+    private readonly IUserManager _users;
+    private readonly IApplicationPaths _paths;
+    private readonly ILogger<StreamSubtitlesFilter> _logger;
+
+    public StreamSubtitlesFilter(ILibraryManager library, IUserManager users, IApplicationPaths paths, ILogger<StreamSubtitlesFilter> logger)
+    {
+        _library = library;
+        _users = users;
+        _paths = paths;
+        _logger = logger;
+    }
+
+    public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+    {
+        if (FollowPlaybackFilter.IsPlaybackInfo(context.ActionDescriptor as ControllerActionDescriptor)
+            && Plugin.Instance?.Configuration is { } config
+            && !string.IsNullOrWhiteSpace(config.StreamSubtitlesUsers)
+            && context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId && !itemId.Equals(Guid.Empty)
+            && _library.GetItemById(itemId) is { } item
+            && FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path)
+            && !FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path)
+            && FollowPlaybackFilter.Caller(context, _users) is { } user
+            && Includes(config.StreamSubtitlesUsers, user.Username)
+            && context.ActionArguments.TryGetValue("playbackInfoDto", out var dto)
+            && dto?.GetType().GetProperty("DeviceProfile")?.GetValue(dto) is DeviceProfile profile
+            && PlaysAsHls(profile)
+            && Fits(item.RunTimeTicks, item.GetMediaStreams()))
+        {
+            profile.SubtitleProfiles = InStream(profile.SubtitleProfiles);
+            _logger.LogInformation("Playback: {Item} for {User} with its subtitles inside the stream", item.Name, user.Username);
+        }
+
+        await next().ConfigureAwait(false);
+    }
+
+    /// <summary>Whether <paramref name="user"/> is in the list (names separated by <c>,</c> or <c>;</c>, any case), or the list has <see cref="Everyone"/>.</summary>
+    internal static bool Includes(string? list, string? user)
+        => (list ?? string.Empty)
+            .Split(new[] { ',', ';' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Any(name => name == Everyone || string.Equals(name, user, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Whether the app plays what it can't play as it comes as HLS: only a playlist can carry a subtitle track.</summary>
+    internal static bool PlaysAsHls(DeviceProfile profile)
+    {
+        var video = (profile.TranscodingProfiles ?? []).Where(t => t.Type == DlnaProfileType.Video).ToList();
+        return video.Count > 0 && video.All(t => t.Protocol == Jellyfin.Data.Enums.MediaStreamProtocol.hls);
+    }
+
+    /// <summary>
+    /// Whether a title's subtitles can go inside its stream: Jellyfin cuts them by the title's length, so it must know
+    /// one, and every subtitle must be a text file of its own (what the plugin writes next to a title) -- one inside the
+    /// video, or made of pictures, would be left without a profile.
+    /// </summary>
+    internal static bool Fits(long? runTimeTicks, IReadOnlyList<MediaBrowser.Model.Entities.MediaStream> streams)
+    {
+        var subtitles = streams.Where(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Subtitle).ToList();
+        return runTimeTicks > 0 && subtitles.Count > 0 && subtitles.All(s => s.IsExternal && s.IsTextSubtitleStream);
+    }
+
+    /// <summary>
+    /// The subtitle profiles with WebVTT inside the stream as the only way text subtitles are taken: first, with every
+    /// profile that fetches a text subtitle as a file of its own dropped (Jellyfin takes the first profile that fits, and
+    /// one for the subtitle's own format fits before any that needs it converted). Picture subtitles keep their profiles.
+    /// </summary>
+    internal static SubtitleProfile[] InStream(IReadOnlyList<SubtitleProfile>? profiles)
+    {
+        var result = new List<SubtitleProfile> { new() { Format = "vtt", Method = SubtitleDeliveryMethod.Hls } };
+        foreach (var profile in profiles ?? [])
+        {
+            var text = (profile.Format ?? string.Empty).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Any(MediaBrowser.Model.Entities.MediaStream.IsTextFormat);
+            if (text && profile.Method is SubtitleDeliveryMethod.External or SubtitleDeliveryMethod.Hls)
+            {
+                continue;
+            }
+
+            result.Add(profile);
+        }
+
+        return result.ToArray();
+    }
+}
