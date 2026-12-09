@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.14.3",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.14.3/Portalito_1.2.14.3.zip",
+        "checksum": "4be3ab4a5a08e380f2bfab42fb018a0f",
+        "changelog": "### Fixed Subtitles inside the stream were 10 seconds late in the web app. Jellyfin times every WebVTT piece as if the stream were cut in MPEG-TS, whose parts start 10 seconds in; the web app (and others that play HEVC) gets the stream cut in fragmented MP4, which starts at 0, so every line came\u2026",
+        "timestamp": "2026-12-09T16:53:05Z"
+      },
+      {
         "version": "1.2.14.2",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.14.2/Portalito_1.2.14.2.zip",
