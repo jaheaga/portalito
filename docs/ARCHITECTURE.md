@@ -526,7 +526,8 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   on Wholphin with the index built, the answer's source becomes that playlist: remote, `hls`, direct play only.
   The filter is added first, so it marks the request before the others (the subtitles filter leaves it) and rewrites
   the answer after them (FollowPlaybackFilter turns direct play off). A title without an index plays as before and
-  starts one. Measured on local: 60 parts decoded alone each start on their keyframe at the listed time.
+  starts one
+  (only a play starts an index: for that title and the next episode; opening a page doesn't). Measured on local: 60 parts decoded alone each start on their keyframe at the listed time.
 - **Search** (`Following/SearchDedupFilter`, an MVC action filter on `/Items` with a `searchTerm`, which the family's
   apps use to search; `/Search/Hints` is left alone): only movies and series, and only an answer that fits in its
   first page (a page cut by the limit is left whole, so no app takes a short page for the last one). a portal title is an item of the channel and a copy in each library that holds it, so search listed it

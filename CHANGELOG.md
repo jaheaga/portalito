@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.14.7 — 2026-12-09
+
+### Changed
+
+- **Direct playback in Wholphin reads a title only when it is played**, not when its page opens: reading its keyframes
+  downloads the whole file from the portal once, and most pages opened aren't played. The first play of a title goes
+  as before while it is read; the next episode of a series is read while the current one plays, so a series runs on
+  directly (channel series too, and even with "Warm up on open" off). To turn it on for everyone using Wholphin, set
+  `DirectHlsUsers` to `*` (still empty by default); other apps are unchanged.
+
 ## 1.2.14.6 — 2026-12-09
 
 ### Added

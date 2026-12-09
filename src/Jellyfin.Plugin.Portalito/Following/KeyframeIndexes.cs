@@ -33,7 +33,7 @@ public sealed class KeyframeIndexes
     private readonly ConcurrentDictionary<string, Lazy<Task>> _building = new(StringComparer.Ordinal);
 
     /// <summary>How many titles may wait for their index at once; more are dropped (asked again on their next open).</summary>
-    public const int MaxWaiting = 4;
+    public const int MaxWaiting = 8;
 
     /// <summary>How long one title's index may take in all.</summary>
     public static readonly TimeSpan BuildDeadline = TimeSpan.FromMinutes(8);
