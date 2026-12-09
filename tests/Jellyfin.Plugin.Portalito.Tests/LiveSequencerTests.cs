@@ -155,16 +155,16 @@ public class LiveSequencerTests
     }
 
     [Fact]
-    public void After_the_cdn_restarts_its_numbering_players_move_on_and_corrections_work_again()
+    public void After_the_cdn_restarts_its_numbering_corrections_work_again()
     {
         var sequencer = new LiveSequencer();
         sequencer.Renumber(Playlist(50000, "a.ts", "b.ts"), Base);
 
-        // The stream restarted from 0 with new names: numbering carries on after the last one served (so players move on
-        // instead of waiting), and then the usual one-number shift for the same files is corrected again.
-        Assert.Equal(50002, Sequence(sequencer.Renumber(Playlist(0, "x.ts", "y.ts"), Base)));
-        Assert.Equal(50002, Sequence(sequencer.Renumber(Playlist(1, "x.ts", "y.ts"), Base)));
-        Assert.Equal(50003, Sequence(sequencer.Renumber(Playlist(1, "y.ts", "z.ts"), Base)));
+        // The stream restarted from 0 with new names: served as the CDN numbered it (as without the sequencer), and then
+        // the usual one-number shift for the same files is corrected again.
+        Assert.Equal(0, Sequence(sequencer.Renumber(Playlist(0, "x.ts", "y.ts"), Base)));
+        Assert.Equal(0, Sequence(sequencer.Renumber(Playlist(1, "x.ts", "y.ts"), Base)));
+        Assert.Equal(1, Sequence(sequencer.Renumber(Playlist(1, "y.ts", "z.ts"), Base)));
     }
 
     [Fact]
@@ -187,6 +187,27 @@ public class LiveSequencerTests
 
         // An edge with a longer window that also numbers one low: f106 must get 106, not the 105 f105 had.
         Assert.Equal(99, Sequence(sequencer.Renumber(Playlist(98, F(99, 106)), Base)));
+    }
+
+    [Fact]
+    public void An_empty_list_changes_nothing()
+    {
+        string[] F(int from, int to) => Enumerable.Range(from, to - from + 1).Select(i => $"f{i}.ts").ToArray();
+        var sequencer = new LiveSequencer();
+        sequencer.Renumber(Playlist(100, F(100, 105)), Base);
+        const string empty = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n";
+
+        Assert.Equal(empty, sequencer.Renumber(empty, Base));
+        Assert.Equal(100, Sequence(sequencer.Renumber(Playlist(100, F(100, 105)), Base)));
+    }
+
+    [Fact]
+    public void A_lagging_edge_with_unnamed_segments_is_served_as_numbered()
+    {
+        var sequencer = new LiveSequencer();
+        sequencer.Renumber("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:100\n#EXTINF:5,\nseg.ts?n=1\n#EXTINF:5,\nseg.ts?n=2\n", Base);
+
+        Assert.Equal(96, Sequence(sequencer.Renumber("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:96\n#EXTINF:5,\nseg.ts?n=1\n#EXTINF:5,\nseg.ts?n=2\n", Base)));
     }
 
     [Fact]

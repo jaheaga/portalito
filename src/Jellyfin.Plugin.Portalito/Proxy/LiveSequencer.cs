@@ -7,8 +7,8 @@ namespace Jellyfin.Plugin.Portalito.Proxy;
 /// Keeps one live channel's segment numbers steady when the CDN shifts its own numbering by a segment or two for the
 /// same files. Every playlist goes out with the CDN's <c>#EXT-X-MEDIA-SEQUENCE</c> plus a per-channel offset; the
 /// offset only moves when files already served would otherwise change number by at most <see cref="MaxShift"/> (two or
-/// more of them agreeing, or a single one that doesn't take the newest number back), and after a restart of the CDN's
-/// numbering it carries on after the last number served.
+/// more of them agreeing, or a single one that doesn't take the newest number back). Anything further off -- a restart,
+/// a recycled name, another CDN -- is served as the CDN numbered it, as without this class.
 /// </summary>
 /// <remarks>
 /// ffmpeg's HLS demuxer follows a live playlist by sequence number alone. The portal's CDN now and then lists the same
@@ -35,7 +35,7 @@ public sealed partial class LiveSequencer
     private readonly Queue<string> _order = new();
     private readonly object _gate = new();
     private long _offset;
-    private long _lastEnd = -1;
+    private long _lastEnd = -1; // the newest number of the last list served
 
     /// <summary>
     /// <paramref name="playlist"/> with its <c>#EXT-X-MEDIA-SEQUENCE</c> set to the CDN's number plus this channel's
@@ -56,7 +56,12 @@ public sealed partial class LiveSequencer
             .Where(l => l.Length > 0 && l[0] != '#')
             .Select(l => Key(l, baseUri))
             .ToList();
-        var named = keys.Count > 0 && keys.All(k => k is not null) && keys.Distinct(StringComparer.Ordinal).Count() == keys.Count;
+        if (keys.Count == 0)
+        {
+            return playlist;
+        }
+
+        var named = keys.All(k => k is not null) && keys.Distinct(StringComparer.Ordinal).Count() == keys.Count;
 
         long first;
         lock (_gate)
@@ -69,33 +74,18 @@ public sealed partial class LiveSequencer
                 : new List<long>();
             var agreed = known.Count > 0 && known.All(n => n == known[0]) ? known[0] : (long?)null;
 
-            if (known.Count == 0 && _lastEnd >= 0 && first + keys.Count - 1 + MaxShift < _lastEnd)
+            // Two or more known files agreeing are the true numbering, even from a lagging edge. A single match may be a
+            // recycled name, so it is trusted only if it doesn't take the newest number back from the last list's.
+            // Anything further off (a restart, a recycled name, another CDN) is left as the CDN numbered it.
+            if (agreed is { } pinned && pinned >= 0 && Math.Abs(pinned - first) <= MaxShift
+                && (known.Count >= 2 || pinned + keys.Count - 1 >= _lastEnd))
             {
-                // Nothing in the list was served before and its numbers fell well back (a restart, another CDN): start
-                // over, carrying on after the last number served so players move on instead of waiting.
-                _numbers.Clear();
-                _order.Clear();
-                first = _lastEnd + 1;
-            }
-            else if (agreed is { } pinned && pinned >= 0 && Math.Abs(pinned - first) <= MaxShift
-                     && (known.Count >= 2 || pinned + keys.Count - 1 >= _lastEnd))
-            {
-                // Two or more known files agreeing are the true numbering, even from a lagging edge. A single match may
-                // be a recycled name, so it is trusted only if it doesn't take the newest number back.
                 first = pinned;
-            }
-            else if (agreed is { } far && Math.Abs(far - first) > MaxShift)
-            {
-                // Names met far from their old numbers were recycled: they are new files now.
-                foreach (var k in keys)
-                {
-                    _numbers.Remove(k!);
-                }
             }
 
             first = Math.Max(0, first);
             _offset = first - upstream;
-            _lastEnd = Math.Max(_lastEnd, first + keys.Count - 1);
+            _lastEnd = first + keys.Count - 1;
             if (named)
             {
                 // Only names not numbered yet get a number: a file keeps the one it was first served with, so a list

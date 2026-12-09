@@ -455,7 +455,9 @@ public sealed partial class PortalitoProxyService
     /// A response's whole body; null when it is bigger than <see cref="MaxWholeSegment"/>. Throws
     /// <see cref="IOException"/> when the body ends short of its announced length (a connection closed early can end
     /// without an error), and <see cref="OperationCanceledException"/> when no byte arrives for
-    /// <see cref="SegmentBodyTimeout"/> -- a stall, not a slow transfer: every chunk read restarts the clock.
+    /// <see cref="SegmentBodyTimeout"/> -- a stall, not a slow transfer: every chunk read restarts the clock. Without an
+    /// announced length (chunked, or a body delimited by closing the connection) a clean early close can't be told from
+    /// the end; the portal's CDN announces one.
     /// </summary>
     private static async Task<byte[]?> ReadWholeAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
