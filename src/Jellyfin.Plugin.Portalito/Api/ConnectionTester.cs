@@ -60,10 +60,9 @@ public sealed class ConnectionTester
         }
 
         var checks = new List<ConnectionCheck> { ConnectionCheck.Ok("Settings", "The saved settings are complete.") };
-        checks.Add(await PortalAsync(services, cancellationToken).ConfigureAwait(false));
-        checks.Add(services.Portal.HasAccount
-            ? ConnectionCheck.Ok("Live TV", "An account is set, so live TV is available.")
-            : ConnectionCheck.Warning("Live TV", "No account is set: the catalog and VOD work, but live TV needs a Portalito account."));
+        var portal = await PortalAsync(services, cancellationToken).ConfigureAwait(false);
+        checks.Add(portal);
+        checks.Add(await LiveAsync(services, portal.Status == "ok", cancellationToken).ConfigureAwait(false));
         checks.Add(await ProxyAsync(services, cancellationToken).ConfigureAwait(false));
         if (services.Xtream is { } xtream)
         {
@@ -95,6 +94,68 @@ public sealed class ConnectionTester
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return ConnectionCheck.Error(Name, $"The portal didn't answer within {PortalTimeout.TotalSeconds:0} seconds.");
+        }
+    }
+
+    /// <summary>
+    /// How many different live channels can play at once: the main identity (when the portal check signed it in) plus
+    /// each extra live device, all signed in here at once (a device with no serial yet registers itself now rather than on
+    /// somebody's first channel).
+    /// </summary>
+    private static async Task<ConnectionCheck> LiveAsync(PortalitoServices services, bool mainSignedIn, CancellationToken cancellationToken)
+    {
+        const string Name = "Live TV";
+        var main = services.Portal.HasAccount ? "the account" : "the device";
+        var devices = services.LiveDevices ?? Array.Empty<PortalClient>();
+        var failed = new List<string>();
+        if (!mainSignedIn)
+        {
+            failed.Add($"{main} didn't sign in (see Portal)");
+        }
+
+        if (devices.Count == 0)
+        {
+            return mainSignedIn
+                ? ConnectionCheck.Ok(Name, $"Live TV plays on {main}, one channel at a time: a second channel takes the license away from the first. Set extra live devices to play several at once.")
+                : ConnectionCheck.Error(Name, $"Live TV can't play: {failed[0]}.");
+        }
+
+        var results = await Task.WhenAll(devices.Select((device, i) => SignInAsync(device, i, cancellationToken))).ConfigureAwait(false);
+        failed.AddRange(results.OfType<string>());
+
+        var total = devices.Count + 1;
+        var working = total - failed.Count;
+        if (failed.Count == 0)
+        {
+            return ConnectionCheck.Ok(Name, $"{total} different channels can play at once: {main} and {devices.Count} extra {(devices.Count == 1 ? "device" : "devices")}, all signed in.");
+        }
+
+        var message = $"{working} of {total} different channels can play at once; {string.Join("; ", failed)}.";
+        return working == 0 ? ConnectionCheck.Error(Name, message) : ConnectionCheck.Warning(Name, message);
+    }
+
+    /// <summary>Signs extra live device <paramref name="index"/> in; the problem in words, or <c>null</c> when it worked.</summary>
+    private static async Task<string?> SignInAsync(PortalClient device, int index, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(PortalTimeout);
+        try
+        {
+            (await device.FilterGenreAsync(cancellationToken: timeout.Token).ConfigureAwait(false)).Require();
+            return null;
+        }
+        catch (PortalException ex)
+        {
+            return $"extra device {index + 1}: {ex.Message}";
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return $"extra device {index + 1}: no answer within {PortalTimeout.TotalSeconds:0} seconds";
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Anything else (saving its new serial, say) is reported for this device, not thrown out of the whole test.
+            return $"extra device {index + 1}: {ex.Message}";
         }
     }
 

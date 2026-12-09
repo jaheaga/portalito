@@ -145,13 +145,27 @@ public class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>
     /// Gets or sets the optional Portalito account email. With an account (email and password both set) the plugin logs
-    /// in instead of activating the device anonymously -- live TV needs an account; catalog and VOD don't. An
+    /// in instead of activating the device anonymously. Live TV, the catalog and VOD all work either way. An
     /// account holds one session at a time: logging in here signs out whatever device used it before.
     /// </summary>
     public string AccountEmail { get; set; } = string.Empty;
 
     /// <summary>Gets or sets the optional Portalito account password (see <see cref="AccountEmail"/>).</summary>
     public string AccountPassword { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets how many extra free-tier devices the plugin registers for live TV, on top of its main identity (the
+    /// account, or the device). The portal grants one live license per identity, so with N extra devices N + 1 different
+    /// channels play at once without cutting each other off; the same channel watched twice shares one. 0 = every channel
+    /// on the main identity, as before (a second channel takes the license away from the first).
+    /// </summary>
+    public int LiveExtraDevices { get; set; } = 2;
+
+    /// <summary>
+    /// Gets or sets the serials of the extra live devices (comma-separated, in order), written by the plugin when it registers
+    /// them so a restart reuses them instead of registering new ones. Not shown on the settings page.
+    /// </summary>
+    public string LiveDeviceSerials { get; set; } = string.Empty;
 
     // --- Secondary source: IPTV (Xtream Codes) ---
     // An optional second media source. When configured it can play the portal's own movies and series (matched by TMDB

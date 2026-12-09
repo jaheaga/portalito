@@ -8,6 +8,7 @@ using MediaBrowser.Controller.LiveTv;
 using MediaBrowser.Controller.Plugins;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Portalito;
 
@@ -25,7 +26,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             TimeProvider.System,
             // Loopback, not the server's LAN address: ffmpeg runs on this same host, and in Docker the LAN address
             // changes whenever the container restarts, which left every .strm pointing at a dead IP.
-            () => applicationHost.GetApiUrlForLocalAccess(IPAddress.Loopback, true));
+            () => applicationHost.GetApiUrlForLocalAccess(IPAddress.Loopback, true),
+            sp.GetRequiredService<ILoggerFactory>().CreateLogger("Jellyfin.Plugin.Portalito.Live"));
         });
 
         // Jellyfin resolves ILiveTvService/IChannel from its own DI container, built from every plugin's

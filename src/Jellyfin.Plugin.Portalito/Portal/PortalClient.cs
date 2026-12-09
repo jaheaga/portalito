@@ -19,10 +19,49 @@ public sealed partial class PortalClient : IStreamResolver
     // re-activating is harmless and is what unsticks it (with a real account it is not retried, see ReauthAsync).
     private static readonly string[] SessionErrorCodes = { "aaa100027", "aaa100028", "aaa100083" };
 
+    /// <summary>
+    /// Whether <paramref name="ex"/> says this client's identity can't play right now, as opposed to a fault of what was
+    /// asked for or of the network (a transport error: the same identity may well work on the next try).
+    /// </summary>
+    public static bool IsIdentityError(Exception ex) => IdentityFailurePause(ex) is not null;
+
+    /// <summary>
+    /// How long to leave an identity out after <paramref name="ex"/>, or <c>null</c> when it is not the identity's fault:
+    /// <list type="bullet">
+    /// <item>10 min when its session is dead or taken over (<c>aaa100027/28/83</c>), or it can't be provisioned at all;</item>
+    /// <item>1 min when the portal answered its sign-in with any other error (a refusal, or the portal itself hiccuping).</item>
+    /// </list>
+    /// </summary>
+    public static TimeSpan? IdentityFailurePause(Exception ex)
+    {
+        if (ex is not PortalException || ex is LiveChannelException or LiveIdentityLostException)
+        {
+            return null;
+        }
+
+        var portalError = ex.Message.Contains("portal error ", StringComparison.Ordinal);
+        if ((portalError && SessionErrorCodes.Any(code => ex.Message.Contains(code, StringComparison.Ordinal)))
+            || ex.Message.StartsWith(ProvisionNoSerial, StringComparison.Ordinal))
+        {
+            return LastingIdentityPause;
+        }
+
+        return portalError && NoReauthPaths.Any(path => ex.Message.StartsWith(path + " failed", StringComparison.Ordinal))
+            ? BriefIdentityPause
+            : null;
+    }
+
+    private static readonly TimeSpan LastingIdentityPause = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan BriefIdentityPause = TimeSpan.FromMinutes(1);
+
+    private const string ProvisionNoSerial = "The portal issued an snToken but no device serial";
+
     // Paths that establish or close a session: re-authing on these makes no sense.
     private static readonly string[] NoReauthPaths = { "v8/active", "v8/login", "v5/loginOut", "v3/snToken" };
 
-    private readonly PortalOptions _options;
+    // Replaced (never mutated) once a provisioned serial is known, so a later re-activation takes the fast path with it
+    // instead of registering yet another device.
+    private volatile PortalOptions _options;
     private readonly IPortalTransport _transport;
     private readonly PortalCipher _cipher;
     // Replaced, never mutated: requests enumerate it without the auth lock while a re-provisioning may swap in a new serial.
@@ -455,7 +494,7 @@ public sealed partial class PortalClient : IStreamResolver
         {
             if (string.IsNullOrEmpty(_options.SnTokenSalt))
             {
-                throw new PortalException("The portal issued an snToken but no device serial, and no snToken salt is configured to derive one.");
+                throw new PortalException(ProvisionNoSerial + ", and no snToken salt is configured to derive one.");
             }
 
             sn = Md5Hex(snToken + _options.SnTokenSalt);
@@ -468,6 +507,7 @@ public sealed partial class PortalClient : IStreamResolver
             var device = (JsonObject)_device.DeepClone();
             device["sn"] = sn;                  // later fast-path activations reuse the provisioned serial
             _device = device;
+            _options = _options with { DeviceSn = sn };
             _onDeviceProvisioned?.Invoke(sn);   // the host persists it into configuration
         }
 
@@ -764,7 +804,7 @@ public sealed partial class PortalClient : IStreamResolver
         var (playCode, license) = LiveSignal(play);
         if (string.IsNullOrEmpty(license))
         {
-            throw new PortalException($"play_live returned no liveAddressList license for {channelCode}");
+            throw new LiveChannelException($"play_live returned no liveAddressList license for {channelCode}");
         }
 
         var slb = (await GetSlbAsync("merge", new[] { channelCode }, cancellationToken: cancellationToken).ConfigureAwait(false)).Require();
@@ -778,7 +818,7 @@ public sealed partial class PortalClient : IStreamResolver
             .ToList();
         if (cdns.Count == 0)
         {
-            throw new PortalException("get_slb has no cfl CDN entry for live with a 32-hex token");
+            throw new LiveChannelException("get_slb has no cfl CDN entry for live with a 32-hex token");
         }
 
         var primary = cdns[0];

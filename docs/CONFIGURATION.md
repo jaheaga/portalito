@@ -32,7 +32,13 @@ the page's **Import / export** box. Keep your real values in a git-ignored `.env
 
 | Field | `.env` key | What it is |
 |---|---|---|
-| `AccountEmail`, `AccountPassword` | `PORTALITO_ACCOUNT_EMAIL`, `…_PASSWORD` | Log in with an account instead of an anonymous device. **Live TV needs an account**; catalog and VOD don't. An account holds one session at a time — logging in here signs out the device that used it before, so a dedicated account is best. Both or neither. |
+| `AccountEmail`, `AccountPassword` | `PORTALITO_ACCOUNT_EMAIL`, `…_PASSWORD` | Log in with an account instead of an anonymous device. Live TV, the catalog and VOD work either way (measured 2026-12-09: a free device opens the same channels). An account holds one session at a time — logging in here signs out the device that used it before, so a dedicated account is best. Both or neither. |
+
+## Live TV: several channels at once
+
+| Field | `.env` key | What it is |
+|---|---|---|
+| `LiveExtraDevices` | `PORTALITO_LIVE_EXTRA_DEVICES` | Extra free devices for live TV (0–8, default 2). The portal grants one live license per device or account: a second channel on the same one takes the license away from the first, and both stutter. Each different channel being watched gets its own identity — the main one first, then these — so N extra devices let N + 1 different channels play at once. The same channel watched twice shares one. When all are busy a new channel is refused (503) rather than cutting someone off — unless one of them has been silent for 25 s (its player is gone: somebody flipping channels), whose identity it takes. The devices register themselves on first use; their serials are saved in `LiveDeviceSerials` (not on the page) and reused after a restart. 0 = one channel at a time, as before. |
 
 ## Secondary source: IPTV / Xtream Codes (optional)
 
@@ -221,7 +227,7 @@ rows off — except a yes/no setting, which goes back to its default.
 |---|---|---|
 | Settings | all required fields are valid | names the missing/malformed field |
 | Portal | activated (or logged in) and read the catalog | `aaa100080 snToken…`: the device serial isn't registered — blank `DeviceSn` (with `SnTokenSalt` set) to provision one. A transport error: hosts/TLS/key. |
-| Live TV | an account is set | warning without an account: VOD works, live TV doesn't |
+| Live TV | the main identity and every extra live device signed in; says how many different channels can play at once | warning naming an extra device that couldn't sign in (the others still play); error when none can (e.g. the Portal check failed and there are no extra devices) |
 | Proxy URL | ffmpeg can reach `/Portalito/ping` | set `ProxyBaseUrl` to an address Jellyfin can reach itself on |
 | Guide time zone | the zone resolved | warning for an unknown IANA id (falls back to the server zone) |
 

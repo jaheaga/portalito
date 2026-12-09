@@ -8,7 +8,11 @@ namespace Jellyfin.Plugin.Portalito.Proxy;
 /// <summary>Identity headers the CDN expects alongside Content-Auth / Content-License.</summary>
 public sealed record ProxyIdentity(string AppId, string AppVersion, string UserAgent);
 
-public sealed record PlaylistResult(HttpStatusCode Status, string? Body);
+/// <summary>A live or IPTV playlist answer: the rewritten body, or the status to answer with when there is none.</summary>
+/// <param name="Status">200 with a body; otherwise what to answer.</param>
+/// <param name="Body">The rewritten playlist, or <c>null</c>.</param>
+/// <param name="NoFreeIdentity">Whether it failed because every portal identity is playing another channel.</param>
+public sealed record PlaylistResult(HttpStatusCode Status, string? Body, bool NoFreeIdentity = false);
 
 /// <summary>
 /// The re-signing proxy logic (port of reference/live_cfl.py, plus single-file VOD forwarding), independent of ASP.NET so
@@ -70,6 +74,9 @@ public sealed partial class PortalitoProxyService
     // Stable segment numbers per live channel; owned by the runtime so a rebuilt proxy keeps them (LiveSequencers).
     private readonly LiveSequencers _sequencers;
 
+    // One portal identity per live channel (several channels at once); null = every channel on the main client.
+    private readonly LiveIdentityPool? _pool;
+
     private readonly HttpClient _http;
     private readonly IStreamResolver _resolver;
     private readonly ProxyUrlSigner _signer;
@@ -86,9 +93,11 @@ public sealed partial class PortalitoProxyService
         IContentAuthSigner contentAuth,
         ProxyIdentity identity,
         TimeProvider clock,
-        LiveSequencers? sequencers = null)
+        LiveSequencers? sequencers = null,
+        LiveIdentityPool? pool = null)
     {
         _sequencers = sequencers ?? new LiveSequencers();
+        _pool = pool;
         _http = http;
         _resolver = resolver;
         _signer = signer;
@@ -112,54 +121,103 @@ public sealed partial class PortalitoProxyService
     {
         RequireSafeId(channel);
 
-        for (var round = 0; round < 2; round++)
+        // With a pool, a request whose identity failed (signed out, license in use elsewhere) or that the channel moved off
+        // tries once more on the identity the pool gives next: the player's first open would otherwise fail while other
+        // identities are free.
+        for (var move = 0; ; move++)
         {
-            var session = await _live.GetAsync(channel, ct => _resolver.ResolveLiveAsync(channel, ct), cancellationToken)
-                .ConfigureAwait(false);
-
-            var lastStatus = HttpStatusCode.BadGateway;
-            var reResolve = false;
-            foreach (var cdn in OrderCdns(channel, session.Cdns))
+            // Only worth it when a healthy identity is free to move to: otherwise the retry repeats the same failing
+            // sign-in or play request on the same identity.
+            var mayMove = _pool is not null && move == 0 && _pool.HasHealthyFree(_clock.GetUtcNow());
+            try
             {
-                var playlistUri = new Uri($"http://{cdn.Host}/live/{Uri.EscapeDataString(session.CdnCode)}.m3u8");
-                var (status, text, finalUri) = await FetchPlaylistAsync(playlistUri, cdn, session.License, cancellationToken).ConfigureAwait(false);
-
-                if (text is not null)
+                var (result, identityFailed) = await GetLivePlaylistOnceAsync(channel, cancellationToken).ConfigureAwait(false);
+                if (mayMove && identityFailed)
                 {
-                    _lastGoodCdn[channel] = cdn.Host;
-                    var numbered = _sequencers.For("portal:" + channel, _clock.GetUtcNow()).Renumber(text, finalUri);
-                    var body = HlsRewriter.Rewrite(numbered, finalUri, url => _signer.SegmentUrl(channel, url, SegmentUrlValidity));
-                    return new PlaylistResult(HttpStatusCode.OK, body);
+                    continue;
                 }
 
-                lastStatus = status;
-
-                // A rejected signature or a shared-license conflict is about the session, not the CDN: re-resolve once
-                // (for a conflict, at most once per ConflictBackoff).
-                if (IsAuthFailure(status) || (status == HttpStatusCode.Conflict && ConflictMayReResolve(channel)))
-                {
-                    reResolve = true;
-                    break;
-                }
-
-                if (status == HttpStatusCode.Conflict)
-                {
-                    break;
-                }
-
-                // 404 / 5xx / unreachable / not a playlist: this CDN can't serve it right now; try the next.
+                return result;
             }
-
-            if (round == 0 && reResolve)
+            catch (PortalException ex) when (mayMove && (ex is LiveIdentityLostException || PortalClient.IsIdentityError(ex)))
             {
-                _live.Invalidate(channel, session);
-                continue;
             }
+        }
+    }
 
-            return new PlaylistResult(lastStatus, null);
+    /// <summary>One try on the identity the pool gives; <c>IdentityFailed</c> when it marked that identity failed (worth a move).</summary>
+    private async Task<(PlaylistResult Result, bool IdentityFailed)> GetLivePlaylistOnceAsync(string channel, CancellationToken cancellationToken)
+    {
+        if (RouteLive(channel, playlist: true) is not { } route)
+        {
+            return (new PlaylistResult(HttpStatusCode.ServiceUnavailable, null, NoFreeIdentity: true), false);
         }
 
-        return new PlaylistResult(HttpStatusCode.BadGateway, null);
+        try
+        {
+            for (var round = 0; round < 2; round++)
+            {
+                var session = await LiveSessionAsync(channel, route, cancellationToken).ConfigureAwait(false);
+
+                var lastStatus = HttpStatusCode.BadGateway;
+                var reResolve = false;
+                foreach (var cdn in OrderCdns(channel, session.Cdns))
+                {
+                    var playlistUri = new Uri($"http://{cdn.Host}/live/{Uri.EscapeDataString(session.CdnCode)}.m3u8");
+                    var (status, text, finalUri) = await FetchPlaylistAsync(playlistUri, cdn, session.License, cancellationToken).ConfigureAwait(false);
+
+                    if (text is not null)
+                    {
+                        _lastGoodCdn[channel] = cdn.Host;
+                        var numbered = _sequencers.For("portal:" + channel, _clock.GetUtcNow()).Renumber(text, finalUri);
+                        var body = HlsRewriter.Rewrite(numbered, finalUri, url => _signer.SegmentUrl(channel, url, SegmentUrlValidity));
+                        return (new PlaylistResult(HttpStatusCode.OK, body), false);
+                    }
+
+                    lastStatus = status;
+
+                    // A rejected signature or a shared-license conflict is about the session, not the CDN: re-resolve once
+                    // (for a conflict, at most once per ConflictBackoff).
+                    if (IsAuthFailure(status) || (status == HttpStatusCode.Conflict && ConflictMayReResolve(route.Key)))
+                    {
+                        reResolve = true;
+                        break;
+                    }
+
+                    if (status == HttpStatusCode.Conflict)
+                    {
+                        break;
+                    }
+
+                    // 404 / 5xx / unreachable / not a playlist: this CDN can't serve it right now; try the next.
+                }
+
+                if (round == 0 && reResolve)
+                {
+                    _live.Invalidate(route.Key, session);
+                    continue;
+                }
+
+                // A 409 on a license this very request just obtained: something else plays on this identity (an account
+                // signed in elsewhere, say). With a pool it is avoided for a while, and the channel moves to a healthy free
+                // one if there is one. A 409 without a fresh re-resolve (backoff) may be a concurrent request's newer license.
+                // Only while the cached session is still the one this request resolved: a concurrent re-resolve on the same key
+                // (a segment's 401, say) replaces the license, and then this 409 is the proxy's own doing.
+                if (round == 1 && lastStatus == HttpStatusCode.Conflict && _pool is not null && route.Lease is { } lease
+                    && _live.TryGetFresh(route.Key, out var current) && ReferenceEquals(current, session))
+                {
+                    return (new PlaylistResult(lastStatus, null), _pool.Failed(lease, _clock.GetUtcNow()));
+                }
+
+                return (new PlaylistResult(lastStatus, null), false);
+            }
+
+            return (new PlaylistResult(HttpStatusCode.BadGateway, null), false);
+        }
+        finally
+        {
+            LeaveRoute(route);
+        }
     }
 
     /// <summary>
@@ -225,18 +283,74 @@ public sealed partial class PortalitoProxyService
         }
     }
 
-    /// <summary>Whether a 409 on <paramref name="channel"/> may re-resolve now; starts a new backoff when it may.</summary>
-    private bool ConflictMayReResolve(string channel)
+    /// <summary>Whether a 409 on a live session (<paramref name="key"/>, see <see cref="RouteLive"/>) may re-resolve now; starts a new backoff when it may.</summary>
+    private bool ConflictMayReResolve(string key)
     {
         var now = _clock.GetUtcNow();
-        if (_conflictUntil.TryGetValue(channel, out var until) && now < until)
+        if (_conflictUntil.TryGetValue(key, out var until) && now < until)
         {
             return false;
         }
 
-        _conflictUntil[channel] = now + ConflictBackoff;
+        _conflictUntil[key] = now + ConflictBackoff;
         return true;
     }
+
+    /// <summary>
+    /// Which client resolves <paramref name="channel"/>'s live session and the key it is cached under: without a pool,
+    /// the main client and the channel itself; with one, the identity the pool gave the channel for this request, keyed by
+    /// both (a session is one identity's license). <c>null</c> when the pool gives none (see
+    /// <see cref="LiveIdentityPool.Acquire"/>). A route from a pool must be handed back with <see cref="LeaveRoute"/>.
+    /// </summary>
+    private LiveRoute? RouteLive(string channel, bool playlist)
+    {
+        if (_pool is null)
+        {
+            return new LiveRoute(channel, _resolver, null);
+        }
+
+        if (_pool.Acquire(channel, _clock.GetUtcNow(), playlist) is not { } lease)
+        {
+            return null;
+        }
+
+        var key = channel + "#" + lease.Index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        // A session cached under this key before the channel got the identity is from an earlier turn: the identity has
+        // played another channel since, so that license is gone. One resolved since (by a concurrent request) is kept.
+        _live.ForgetResolvedBefore(key, lease.Since);
+
+        return new LiveRoute(key, lease.Resolver, lease);
+    }
+
+    private void LeaveRoute(LiveRoute route)
+    {
+        if (route.Lease is { } lease)
+        {
+            _pool?.Leave(lease, _clock.GetUtcNow());
+        }
+    }
+
+    /// <summary>The cached live session for <paramref name="route"/>, resolving it with the route's identity if needed.</summary>
+    private async Task<LiveStream> LiveSessionAsync(string channel, LiveRoute route, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _live.GetAsync(
+                route.Key,
+                ct => _pool is not null && route.Lease is { } lease ? _pool.ResolveAsync(lease, ct) : route.Resolver.ResolveLiveAsync(channel, ct),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (PortalException ex) when (_pool is not null && route.Lease is { } lease && PortalClient.IdentityFailurePause(ex) is { } pause)
+        {
+            // This identity can't play (signed out elsewhere, say): avoided for a while, and the channel moves off it. A
+            // fault of the channel or of the network is not held against the identity.
+            _pool.Failed(lease, _clock.GetUtcNow(), pause);
+            throw;
+        }
+    }
+
+    private sealed record LiveRoute(string Key, IStreamResolver Resolver, LiveLease? Lease);
 
     /// <summary>
     /// One CDN's media playlist: its text and the URL it came from (relative segment URIs resolve against it), or the
@@ -326,6 +440,45 @@ public sealed partial class PortalitoProxyService
         return await SendForHeadersAsync(request, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// A portal live segment read whole (<see cref="FetchWholeSegmentAsync"/>), on the identity its channel holds for the
+    /// whole read: a channel reading a slow segment still has a request in progress, so the pool never hands its identity
+    /// to another channel meanwhile. A segment whose channel moved to another identity while it waited is tried once on
+    /// the new one.
+    /// </summary>
+    public async Task<WholeSegment> FetchLiveSegmentAsync(string channel, Uri upstream, CancellationToken cancellationToken)
+    {
+        RequireSafeId(channel);
+        if (upstream.Scheme is not ("http" or "https"))
+        {
+            throw new ArgumentException("Segment URL must be http(s).", nameof(upstream));
+        }
+
+        for (var move = 0; ; move++)
+        {
+            if (RouteLive(channel, playlist: false) is not { } route)
+            {
+                // No Problem: the pool logs refusals itself, once a minute per channel (one per segment would flood the log).
+                return new WholeSegment(HttpStatusCode.ServiceUnavailable, null, 0);
+            }
+
+            try
+            {
+                return await FetchWholeSegmentAsync(ct => OpenSegmentOnRouteAsync(channel, upstream, route, ct), cancellationToken).ConfigureAwait(false);
+            }
+            catch (PortalException ex) when (move == 0
+                && (ex is LiveIdentityLostException || (PortalClient.IsIdentityError(ex) && _pool is { } pool && pool.HasHealthyFree(_clock.GetUtcNow()))))
+            {
+                // The channel moved off this identity meanwhile, or this identity just failed and a healthy one is free:
+                // once more on the identity the channel gets now, rather than losing the segment.
+            }
+            finally
+            {
+                LeaveRoute(route);
+            }
+        }
+    }
+
     public async Task<HttpResponseMessage> OpenSegmentAsync(string channel, Uri upstream, CancellationToken cancellationToken)
     {
         RequireSafeId(channel);
@@ -334,8 +487,26 @@ public sealed partial class PortalitoProxyService
             throw new ArgumentException("Segment URL must be http(s).", nameof(upstream));
         }
 
-        var session = await _live.GetAsync(channel, ct => _resolver.ResolveLiveAsync(channel, ct), cancellationToken)
-            .ConfigureAwait(false);
+        // A segment keeps the identity its channel holds, or takes a healthy free one (after a rebuild the pool starts
+        // empty), but never pushes another channel out: playlists do that.
+        if (RouteLive(channel, playlist: false) is not { } route)
+        {
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        }
+
+        try
+        {
+            return await OpenSegmentOnRouteAsync(channel, upstream, route, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            LeaveRoute(route);
+        }
+    }
+
+    private async Task<HttpResponseMessage> OpenSegmentOnRouteAsync(string channel, Uri upstream, LiveRoute route, CancellationToken cancellationToken)
+    {
+        var session = await LiveSessionAsync(channel, route, cancellationToken).ConfigureAwait(false);
         // The playlist that produced this segment was served by whichever CDN's host it points at; sign with that
         // CDN's own auth/token (fall back to the primary if the host isn't one we know).
         var cdn = session.Cdns.FirstOrDefault(c => string.Equals(c.Host, upstream.Authority, StringComparison.OrdinalIgnoreCase))
@@ -363,8 +534,8 @@ public sealed partial class PortalitoProxyService
             {
                 response.Dispose();
                 reAuthed = true;
-                _live.Invalidate(channel, session);
-                session = await _live.GetAsync(channel, ct => _resolver.ResolveLiveAsync(channel, ct), cancellationToken).ConfigureAwait(false);
+                _live.Invalidate(route.Key, session);
+                session = await LiveSessionAsync(channel, route, cancellationToken).ConfigureAwait(false);
                 cdn = session.Cdns.FirstOrDefault(c => string.Equals(c.Host, upstream.Authority, StringComparison.OrdinalIgnoreCase)) ?? session.Cdns[0];
                 attempt--; // a renewed session isn't a retry: the edge 404/5xx budget stays whole
                 continue;

@@ -121,6 +121,18 @@ public sealed class StreamSessionCache<T>
         }
     }
 
+    /// <summary>
+    /// Drops the session cached for <paramref name="key"/> if it was resolved before <paramref name="since"/> (it became
+    /// invalid then, for reasons the cache can't see); one resolved since is kept.
+    /// </summary>
+    public void ForgetResolvedBefore(string key, DateTimeOffset since)
+    {
+        if (_entries.TryGetValue(key, out var entry) && entry.ResolvedAt < since)
+        {
+            _entries.TryRemove(new KeyValuePair<string, Entry>(key, entry));
+        }
+    }
+
     /// <summary>The cached session for <paramref name="key"/> if it is still fresh; never resolves.</summary>
     public bool TryGetFresh(string key, out T value)
     {

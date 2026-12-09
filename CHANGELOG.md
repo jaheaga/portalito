@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.13.0 — 2026-12-09
+
+### Added
+
+- **Several different live channels at once.** The portal plays one live channel per device or account: when a second
+  person opened another channel, the first one froze and the two took the license from each other every few seconds.
+  The plugin now registers extra free devices (`LiveExtraDevices`, default 2) and gives each channel being watched its
+  own, so 3 different channels play at once; the same channel watched twice still shares one. When all are busy, a new
+  channel is refused instead of cutting off someone who is watching (a channel nobody has asked for in 25 s, such as one
+  just flipped past, gives its device up at once). A device that is signed out, or whose license is in use elsewhere,
+  hands its channel to a free one within the same request. **Save and test connection** signs each device in and says
+  how many channels can play at once.
+
+### Changed
+
+- Live TV no longer needs an account: a free device opens the same channels (measured). The connection test no longer
+  warns without one, and the docs say so.
+
 ## 1.2.12.3 — 2026-12-08
 
 ### Fixed

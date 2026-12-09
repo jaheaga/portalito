@@ -57,6 +57,12 @@ public class PortalitoProxyController : ControllerBase
         var playlist = await services.Proxy.GetLivePlaylistAsync(channel, cancellationToken).ConfigureAwait(false);
         if (playlist.Body is null)
         {
+            // NoFreeIdentity is logged by the pool itself, with the channels holding every identity.
+            if (playlist.NoFreeIdentity)
+            {
+                return StatusCode((int)playlist.Status);
+            }
+
             // 409 = the shared license is playing on another device; distinct from a plain CDN failure so the
             // log says why a channel that worked yesterday won't start today.
             if (playlist.Status == System.Net.HttpStatusCode.Conflict)
@@ -94,7 +100,7 @@ public class PortalitoProxyController : ControllerBase
                     return BadRequest();
                 }
 
-                var segment = await services.Proxy.FetchWholeSegmentAsync(ct => services.Proxy.OpenSegmentAsync(c, upstreamUri, ct), cancellationToken).ConfigureAwait(false);
+                var segment = await services.Proxy.FetchLiveSegmentAsync(c, upstreamUri, cancellationToken).ConfigureAwait(false);
                 return await SendWholeSegmentAsync(segment, c, cancellationToken).ConfigureAwait(false);
             },
             cancellationToken);
