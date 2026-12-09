@@ -453,6 +453,15 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool WebSafePlayback { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose Wholphin plays
+    /// Portalito's titles as the plugin's own HLS playlist cut on the file's keyframes, with no ffmpeg and no encoding
+    /// (<see cref="Following.DirectHlsFilter"/>): a jump never repeats a scene or puts sound out of step. A title's
+    /// keyframes are indexed once (its page opening starts it; about 7 s an episode, 30 s a movie), until then it plays as
+    /// before. Empty by default: being tried.
+    /// </summary>
+    public string DirectHlsUsers { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose apps get a
     /// Portalito title's subtitles inside its stream instead of as a file of their own
     /// (<see cref="Following.StreamSubtitlesFilter"/>): subtitles then follow the picture's own timestamps and stay in step

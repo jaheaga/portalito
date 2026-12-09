@@ -28,8 +28,11 @@ public class PortalitoProxyController : ControllerBase
     // Opening a VOD file slower than this is logged, to tell a slow portal or CDN from a slow player.
     private static readonly TimeSpan SlowVodOpen = TimeSpan.FromSeconds(3);
 
-    public PortalitoProxyController(IPortalitoServicesProvider provider, ILogger<PortalitoProxyController> logger)
+    private readonly Following.KeyframeIndexes? _keyframes;
+
+    public PortalitoProxyController(IPortalitoServicesProvider provider, ILogger<PortalitoProxyController> logger, Following.KeyframeIndexes? keyframes = null)
     {
+        _keyframes = keyframes;
         _provider = provider;
         _logger = logger;
     }
@@ -220,7 +223,45 @@ public class PortalitoProxyController : ControllerBase
             },
             cancellationToken);
 
-    private async Task<IActionResult> RelayVodAsync(PortalitoServices services, string contentId, string seriesId, CancellationToken cancellationToken)
+    /// <summary>A title's own HLS playlist, cut on its keyframes (<c>DirectHlsUsers</c>); 404 until its index is built.</summary>
+    [HttpGet("vodhls/{contentId}.m3u8")]
+    public Task<IActionResult> VodHls(string contentId, [FromQuery] string? series, [FromQuery] string? b, [FromQuery] string? s, CancellationToken cancellationToken)
+        => Guard(
+            () =>
+            {
+                var services = _provider.Get();
+                var seriesId = series ?? string.Empty;
+                if (string.IsNullOrEmpty(b) || !services.Signer.VerifyVodHls(contentId, seriesId, b, s))
+                {
+                    return Task.FromResult<IActionResult>(StatusCode(StatusCodes.Status403Forbidden));
+                }
+
+                if (_keyframes?.Get(contentId) is not { Usable: true } index)
+                {
+                    return Task.FromResult<IActionResult>(NotFound());
+                }
+
+                Response.Headers.CacheControl = "no-store";
+                return Task.FromResult<IActionResult>(Content(index.Playlist(services.Signer.VodPartsUrl(b, contentId, seriesId)), MpegUrl));
+            },
+            cancellationToken);
+
+    /// <summary>The title's file for its playlist's parts (byte ranges), relayed like <see cref="Play"/>.</summary>
+    [HttpGet("vodts/{contentId}.ts")]
+    [HttpHead("vodts/{contentId}.ts")]
+    public Task<IActionResult> VodParts(string contentId, [FromQuery] string? series, [FromQuery] string? s, CancellationToken cancellationToken)
+        => Guard(
+            async () =>
+            {
+                var services = _provider.Get();
+                var seriesId = series ?? string.Empty;
+                return services.Signer.VerifyVodParts(contentId, seriesId, s)
+                    ? await RelayVodAsync(services, contentId, seriesId, cancellationToken, MpegTs).ConfigureAwait(false)
+                    : StatusCode(StatusCodes.Status403Forbidden);
+            },
+            cancellationToken);
+
+    private async Task<IActionResult> RelayVodAsync(PortalitoServices services, string contentId, string seriesId, CancellationToken cancellationToken, string contentType = "video/mp4")
     {
         var method = HttpMethods.IsHead(Request.Method) ? HttpMethod.Head : HttpMethod.Get;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -240,7 +281,7 @@ public class PortalitoProxyController : ControllerBase
 
         return await RelayAsync(
             upstream,
-            "video/mp4",
+            contentType,
             forwardRangeHeaders: true,
             cancellationToken,
             (range, ct) => services.Proxy.OpenVodAsync(contentId, seriesId, HttpMethod.Get, range, null, ct)).ConfigureAwait(false);

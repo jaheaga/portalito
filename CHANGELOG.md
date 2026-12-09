@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.14.6 — 2026-12-09
+
+### Added
+
+- **Direct playback in Wholphin, to try** (`DirectHlsUsers`, "Direct playback in Wholphin for"; empty by default).
+  For the people listed, Wholphin plays a title as Portalito's own HLS playlist cut on the file's keyframes: no ffmpeg
+  and no encoding on the server, the original picture, and a jump back can't repeat a scene or put the sound out of
+  step, because every part is the same bytes whenever it is asked for. A title's keyframes are read once (opening its
+  page starts it: about 7 s for an episode, 30 s for a movie); until then it plays as before.
+
 ## 1.2.14.5 — 2026-12-09
 
 ### Changed

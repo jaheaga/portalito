@@ -516,6 +516,17 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   `ptlHome.newIds`). It watches the DOM, so it survives the web client's page changes; a failure leaves the home as it
   was. What it shows and keeps is per signed-in user (dropped when another signs in); an empty or failed answer isn't
   asked again for 10 min. The page is always rewritten and sent `no-cache`, even with both off.
+- **Direct HLS** (`DirectHlsUsers`, Wholphin only; `Following/DirectHlsFilter`, `KeyframeIndexes`,
+  `Catalog/TsKeyframes`): a title's keyframes are indexed once from its TS packet headers -- the video PID from the
+  PMT, a keyframe = a packet of it with `random_access_indicator`, its time the PES PTS (same 677/1,767/3,529 keyframes
+  as ffprobe on three titles) -- reading the file through the VOD relay in 24 ranges at once, one title at a time,
+  saved under `portalito/keyframes/<contentId>.json`. `/Portalito/vodhls/<id>.m3u8` (signed, never expiring, with the
+  public base address it was made for) lists parts from keyframe to the first keyframe 6 s later as byte ranges of
+  `/Portalito/vodts/<id>.ts` (the relay with Range), the PAT+PMT as `EXT-X-MAP`. On playback info for a listed person
+  on Wholphin with the index built, the answer's source becomes that playlist: remote, `hls`, direct play only.
+  The filter is added first, so it marks the request before the others (the subtitles filter leaves it) and rewrites
+  the answer after them (FollowPlaybackFilter turns direct play off). A title without an index plays as before and
+  starts one. Measured on local: 60 parts decoded alone each start on their keyframe at the listed time.
 - **Search** (`Following/SearchDedupFilter`, an MVC action filter on `/Items` with a `searchTerm`, which the family's
   apps use to search; `/Search/Hints` is left alone): only movies and series, and only an answer that fits in its
   first page (a page cut by the limit is left whole, so no app takes a short page for the last one). a portal title is an item of the channel and a copy in each library that holds it, so search listed it

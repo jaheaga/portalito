@@ -108,6 +108,34 @@ public sealed class ProxyUrlSigner
         => VerifyMac(signature, "play", 0, contentId, seriesId);
 
     /// <summary>
+    /// A title's own HLS playlist cut on its keyframes (<see cref="Catalog.TsKeyframeIndex"/>), for an app that plays it
+    /// directly: at <paramref name="publicBase"/>, the address the app reaches this server at (not the loopback the rest
+    /// uses), which its parts' addresses are built on too, so it is signed with the ids. Never expires (an app may keep
+    /// it as long as it plays), like <see cref="PlayUrl"/>.
+    /// </summary>
+    public string VodHlsUrl(string publicBase, string contentId, string seriesId)
+    {
+        var series = string.IsNullOrEmpty(seriesId) ? string.Empty : $"series={Uri.EscapeDataString(seriesId)}&";
+        return $"{publicBase}/Portalito/vodhls/{Uri.EscapeDataString(contentId)}.m3u8?{series}b={Uri.EscapeDataString(publicBase)}&s={Sign("vodhls", 0, contentId, seriesId, publicBase)}";
+    }
+
+    public bool VerifyVodHls(string contentId, string seriesId, string publicBase, string? signature)
+        => VerifyMac(signature, "vodhls", 0, contentId, seriesId, publicBase);
+
+    /// <summary>
+    /// The title's file for the parts of <see cref="VodHlsUrl"/>'s playlist (byte ranges of it), at
+    /// <paramref name="publicBase"/>. The ".ts" in the path is what HLS players expect of a part.
+    /// </summary>
+    public string VodPartsUrl(string publicBase, string contentId, string seriesId)
+    {
+        var series = string.IsNullOrEmpty(seriesId) ? string.Empty : $"series={Uri.EscapeDataString(seriesId)}&";
+        return $"{publicBase}/Portalito/vodts/{Uri.EscapeDataString(contentId)}.ts?{series}s={Sign("vodts", 0, contentId, seriesId)}";
+    }
+
+    public bool VerifyVodParts(string contentId, string seriesId, string? signature)
+        => VerifyMac(signature, "vodts", 0, contentId, seriesId);
+
+    /// <summary>
     /// A live channel's playlist URL that never expires, for the "En vivo" libraries' <c>.strm</c> files (see
     /// <see cref="PlayUrl"/> for why a .strm can't carry an expiry). Its own signature kind, so it can't stand in for a
     /// VOD URL or the expiring <see cref="LivePlaylistUrl"/>; rotating the signing secret revokes it and the next sync

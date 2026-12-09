@@ -70,10 +70,18 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
 
         // Home rows titled by library name (CleanHomeRowTitles): rewrites one string of the web client's language files.
         serviceCollection.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, Web.HomeTitlesStartupFilter>();
+        // Before every other filter: it marks the request before the others look at it (the subtitles filter leaves a marked
+        // one alone), and its answer is rewritten after theirs (FollowPlaybackFilter turns direct play off on the answer).
+        serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.DirectHlsFilter>());
         // First: it only queues background work, so it isn't held up by FollowPlaybackFilter's page preparation (up to 10 s).
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.WarmUpFilter>());
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.FollowPlaybackFilter>());
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.TvPlaybackFilter>());
+        // Wholphin playing a title as the plugin's own playlist cut on its keyframes (its filter is added first, above).
+        serviceCollection.AddSingleton(sp => new Following.KeyframeIndexes(
+            Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "keyframes"),
+            sp.GetRequiredService<IPortalitoServicesProvider>(),
+            sp.GetRequiredService<ILoggerFactory>().CreateLogger<Following.KeyframeIndexes>()));
         // Subtitles inside the stream for the people chosen, so they keep step with the picture after a jump.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.StreamSubtitlesFilter>());
         // Each Portalito title once in search (the channel's item and its copies in the home-screen libraries are one title).
