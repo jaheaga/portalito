@@ -1,5 +1,6 @@
 using System.Globalization;
 using Jellyfin.Plugin.Portalito.Portal;
+using Jellyfin.Plugin.Portalito.Proxy;
 using Jellyfin.Plugin.Portalito.Xtream;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -93,8 +94,8 @@ public class PortalitoProxyController : ControllerBase
                     return BadRequest();
                 }
 
-                var upstream = await services.Proxy.OpenSegmentAsync(c, upstreamUri, cancellationToken).ConfigureAwait(false);
-                return await RelayAsync(upstream, MpegTs, forwardRangeHeaders: false, cancellationToken).ConfigureAwait(false);
+                var segment = await services.Proxy.FetchWholeSegmentAsync(ct => services.Proxy.OpenSegmentAsync(c, upstreamUri, ct), cancellationToken).ConfigureAwait(false);
+                return await SendWholeSegmentAsync(segment, c, cancellationToken).ConfigureAwait(false);
             },
             cancellationToken);
 
@@ -160,8 +161,8 @@ public class PortalitoProxyController : ControllerBase
                     return BadRequest();
                 }
 
-                var upstream = await services.Proxy.OpenDirectAsync(upstreamUri, HttpMethod.Get, null, null, cancellationToken).ConfigureAwait(false);
-                return await RelayAsync(upstream, MpegTs, forwardRangeHeaders: false, cancellationToken).ConfigureAwait(false);
+                var segment = await services.Proxy.FetchWholeSegmentAsync(ct => services.Proxy.OpenDirectAsync(upstreamUri, HttpMethod.Get, null, null, ct), cancellationToken).ConfigureAwait(false);
+                return await SendWholeSegmentAsync(segment, "iptv", cancellationToken).ConfigureAwait(false);
             },
             cancellationToken);
 
@@ -400,6 +401,45 @@ public class PortalitoProxyController : ControllerBase
     /// mid-stream is picked up where it stopped instead of ending the player's stream early (ffmpeg takes a short read
     /// for the end of the file and playback just stops). Null for live segments (short, and retried by the player).
     /// </param>
+    /// <summary>
+    /// Sends a live segment read whole (<see cref="PortalitoProxyService.FetchWholeSegmentAsync"/>) with its exact length,
+    /// or its upstream status with no body. Says so in the log when the CDN broke off and the segment had to be fetched
+    /// again, since that used to reach the player as a stutter.
+    /// </summary>
+    private async Task<IActionResult> SendWholeSegmentAsync(WholeSegment segment, string channel, CancellationToken cancellationToken)
+    {
+        if (segment.Refetches > 0)
+        {
+            _logger.LogInformation(
+                "Live {Channel}: the CDN broke off a segment {Count} time(s); {Outcome}",
+                channel,
+                segment.Refetches,
+                segment.Body is null ? "gave up (502)" : "sent whole after fetching it again");
+        }
+
+        if (segment.Body is not { } body)
+        {
+            return StatusCode((int)segment.Status);
+        }
+
+        // ffmpeg reads a segment at its own pace; Kestrel's minimum data rate would cut a slow read short, which is the
+        // short segment this whole fetch exists to avoid (see RelayAsync).
+        if (HttpContext.Features.Get<IHttpMinResponseDataRateFeature>() is { } minRate)
+        {
+            minRate.MinDataRate = null;
+        }
+
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = MpegTs;
+        Response.ContentLength = body.Length;
+        if (!HttpMethods.IsHead(Request.Method))
+        {
+            await Response.Body.WriteAsync(body, cancellationToken).ConfigureAwait(false);
+        }
+
+        return new EmptyResult();
+    }
+
     private async Task<IActionResult> RelayAsync(HttpResponseMessage upstream, string contentType, bool forwardRangeHeaders, CancellationToken cancellationToken, Func<string, CancellationToken, Task<HttpResponseMessage>>? reopen = null)
     {
         // ffmpeg (transcoding, not just relaying) can read this response far slower and burstier than a plain
