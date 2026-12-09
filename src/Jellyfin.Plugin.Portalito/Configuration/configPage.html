@@ -404,7 +404,7 @@
                     <div class="inputContainer">
                         <label class="inputLabel inputLabelUnfocused" for="DirectHlsUsers">Direct playback in Wholphin for</label>
                         <input id="DirectHlsUsers" type="text" is="emby-input" aria-describedby="DirectHlsUsers-desc" />
-                        <div class="fieldDescription" id="DirectHlsUsers-desc">User names, separated by commas (<code>*</code> for everyone). Their Wholphin plays a title as Portalito&rsquo;s own playlist cut on the file&rsquo;s keyframes: no ffmpeg and no encoding on the server, and a jump back never repeats a scene or puts the sound out of step. A title&rsquo;s keyframes are read once (opening its page starts it; about 7 s an episode, 30 s a movie); until then it plays as before. Being tried: empty means off.</div>
+                        <div class="fieldDescription" id="DirectHlsUsers-desc">User names, separated by commas (<code>*</code> for everyone). Their Wholphin plays a title as Portalito&rsquo;s own playlist cut on the file&rsquo;s keyframes: no ffmpeg and no encoding on the server, and a jump back never repeats a scene or puts the sound out of step. A title&rsquo;s keyframes are read once, when it is first played (that play goes as before; about 7 s an episode, 30 s a movie) or while the episode before it plays. Only in Wholphin: the same person in another app plays as before. Being tried: empty means off.</div>
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">

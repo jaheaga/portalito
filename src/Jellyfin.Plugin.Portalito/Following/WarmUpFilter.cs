@@ -16,7 +16,10 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// <list type="bullet">
 /// <item>a Portalito movie's or episode's page opened: that title;</item>
 /// <item>a mirrored series' page opened: the episode the user is on (their first one not watched);</item>
-/// <item>an episode's playback info: the episode after it, so "next episode" starts as quickly.</item>
+/// <item>an episode's playback info: the episode after it, so "next episode" starts as quickly -- and, for someone
+/// whose Wholphin plays titles as their own playlist (<c>DirectHlsUsers</c>), its keyframes are indexed
+/// (<see cref="KeyframeIndexes"/>) so it plays that way, even with <c>WarmUpOnOpen</c> off. A page opening never
+/// indexes keyframes: that reads the whole file from the portal, and most pages opened aren't played.</item>
 /// </list>
 /// Only for items the caller can see, and only queuing background work: the request itself goes on untouched and
 /// unhurried (the library lookups run in the background too), whatever happens here.
@@ -49,7 +52,8 @@ public sealed class WarmUpFilter : IAsyncActionFilter
             var action = context.ActionDescriptor as ControllerActionDescriptor;
             var isPage = FollowPlaybackFilter.IsItemPage(action);
             if ((isPage || FollowPlaybackFilter.IsPlaybackInfo(action))
-                && Plugin.Instance?.Configuration is { WarmUpOnOpen: true } config
+                && Plugin.Instance?.Configuration is { } config
+                && (config.WarmUpOnOpen || (!isPage && !string.IsNullOrWhiteSpace(config.DirectHlsUsers)))
                 && context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId && !itemId.Equals(Guid.Empty)
                 && FollowPlaybackFilter.Caller(context, _users) is { } user)
             {
@@ -85,7 +89,16 @@ public sealed class WarmUpFilter : IAsyncActionFilter
                         _library.GetItemList(new InternalItemsQuery(user) { IncludeItemTypes = new[] { BaseItemKind.Episode }, AncestorIds = new[] { episode.SeriesId } }).OfType<Episode>(),
                         episode,
                         e => (e.ParentIndexNumber ?? 0, e.IndexNumber ?? 0));
-                    Warm(config, after, user, wholphin);
+                    Warm(config, after, user, wholphin, indexKeyframes: true);
+                }
+                else if (!item.ChannelId.Equals(Guid.Empty) && !item.ParentId.Equals(Guid.Empty) && item.IndexNumber is { } number)
+                {
+                    // A channel episode: the next one of its season folder, as the channel listed it.
+                    var after = _library.GetItemList(new InternalItemsQuery(user) { ParentId = item.ParentId })
+                        .Where(i => i.IndexNumber > number)
+                        .OrderBy(i => i.IndexNumber)
+                        .FirstOrDefault();
+                    Warm(config, after, user, wholphin, indexKeyframes: true);
                 }
 
                 return;
@@ -116,18 +129,22 @@ public sealed class WarmUpFilter : IAsyncActionFilter
         }
     }
 
-    private void Warm(Configuration.PluginConfiguration config, BaseItem? item, User user, bool wholphin)
+    private void Warm(Configuration.PluginConfiguration config, BaseItem? item, User user, bool wholphin, bool indexKeyframes = false)
     {
         if (item is not null
             && !FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path)
             && PlaybackWarmUp.PortalIds(item, FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path)) is { } ids)
         {
-            _warmUp.Queue(ids.ContentId, ids.SeriesId);
+            if (config.WarmUpOnOpen)
+            {
+                _warmUp.Queue(ids.ContentId, ids.SeriesId);
+            }
 
-            // Its keyframes too, for someone whose Wholphin plays titles as their own playlist (DirectHlsFilter): only from
-            // Wholphin, and for what that filter would serve (a channel title only with the portal as the source).
+            // The next episode's keyframes too, while this one plays, for someone whose Wholphin plays titles as their own
+            // playlist (DirectHlsFilter), so it plays that way when it comes. Not on a page opening: indexing reads the whole
+            // file from the portal, and most pages opened aren't played (the title being played starts its own).
             var mirrored = FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path);
-            if (_keyframes is not null && wholphin && StreamSubtitlesFilter.Includes(config.DirectHlsUsers, user.Username)
+            if (indexKeyframes && _keyframes is not null && wholphin && StreamSubtitlesFilter.Includes(config.DirectHlsUsers, user.Username)
                 && (mirrored || Configuration.PlaybackSourceModeExtensions.PlaybackSourceMode(config) == Configuration.PlaybackSourceMode.PortalOnly))
             {
                 _keyframes.Ensure(ids.ContentId, ids.SeriesId);

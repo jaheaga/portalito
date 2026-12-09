@@ -456,8 +456,8 @@ public class PluginConfiguration : BasePluginConfiguration
     /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose Wholphin plays
     /// Portalito's titles as the plugin's own HLS playlist cut on the file's keyframes, with no ffmpeg and no encoding
     /// (<see cref="Following.DirectHlsFilter"/>): a jump never repeats a scene or puts sound out of step. A title's
-    /// keyframes are indexed once (its page opening starts it; about 7 s an episode, 30 s a movie), until then it plays as
-    /// before. Empty by default: being tried.
+    /// keyframes are indexed once, when it is first played or while the episode before it plays (about 7 s an episode,
+    /// 30 s a movie); until then it plays as before. Only in Wholphin, for whoever is listed: another app plays as it does. Empty by default: being tried.
     /// </summary>
     public string DirectHlsUsers { get; set; } = string.Empty;
 
