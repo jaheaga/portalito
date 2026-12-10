@@ -204,16 +204,6 @@ public sealed class LocalDuplicateTests
         => Assert.Equal(expected, LocalTitles.Canonical(id));
 
     [Fact]
-    public void Continue_watching_keeps_every_item_of_the_copy_watched_last()
-    {
-        var local3 = Listed("Bleach 3", true, "tmdb:s:30984");
-        var portal2 = Listed("Bleach 2", false, "id:A", "tmdb:s:30984");
-        var local4 = Listed("Bleach 4", true, "tmdb:s:30984");
-
-        Assert.Equal(new[] { local3.Item, local4.Item }, LocalDuplicateFilter.Keep(new[] { local3, portal2, local4 }, latestFirst: true));
-    }
-
-    [Fact]
     public void More_like_this_drops_the_local_copy_when_the_portals_is_there_too()
     {
         var local = Listed("Bleach", true, "tmdb:s:30984");
@@ -224,18 +214,132 @@ public sealed class LocalDuplicateTests
         Assert.Equal(new[] { portal.Item, alone.Item, other.Item }, LocalDuplicateFilter.Keep(new[] { local, portal, alone, other }, latestFirst: false));
     }
 
-    [Fact]
-    public void Next_up_keeps_the_copy_watched_last()
+    private static (BaseItemDto Item, TitleKeys.Title Title) Next(string show, bool local, int episode, params string[] keys)
     {
-        var localLast = Listed("Bleach 12", true, "tmdb:s:30984");
-        var portalBefore = Listed("Bleach 2", false, "id:A", "tmdb:s:30984");
-        var portalLast = Listed("Kenichi 30", false, "id:B", "tmdb:s:35935");
-        var localBefore = Listed("Kenichi 3", true, "tmdb:s:35935");
+        var listed = Listed(show + " " + episode, local, keys);
+        listed.Item.Type = BaseItemKind.Episode;
+        listed.Item.ParentIndexNumber = 1;
+        listed.Item.IndexNumber = episode;
+        return listed;
+    }
+
+    [Fact]
+    public void Next_up_keeps_the_copy_watched_last_when_they_are_at_different_episodes()
+    {
+        var localLast = Next("Bleach", true, 12, "tmdb:s:30984");
+        var portalBefore = Next("Bleach", false, 2, "id:A", "tmdb:s:30984");
+        var portalLast = Next("Kenichi", false, 30, "id:B", "tmdb:s:35935");
+        var localBefore = Next("Kenichi", true, 3, "tmdb:s:35935");
 
         Assert.Equal(
             new[] { localLast.Item, portalLast.Item },
             LocalDuplicateFilter.Keep(new[] { localLast, portalBefore, portalLast, localBefore }, latestFirst: true));
     }
+
+    [Fact]
+    public void Next_up_keeps_the_portals_copy_when_both_are_at_the_same_episode()
+    {
+        var local = Next("Scrubs", true, 10, "tmdb:s:295778");
+        var other = Next("Vikingos", false, 2, "id:B", "tmdb:s:44217");
+        var portal = Next("Scrubs", false, 10, "id:A", "tmdb:s:295778");
+        var portalFirst = Next("Archer", false, 4, "id:C", "tmdb:s:10283");
+        var localSecond = Next("Archer", true, 4, "tmdb:s:10283");
+
+        // The portal's copy takes the local one's place in the list.
+        Assert.Equal(
+            new[] { portal.Item, other.Item, portalFirst.Item },
+            LocalDuplicateFilter.Keep(new[] { local, other, portal, portalFirst, localSecond }, latestFirst: true));
+    }
+
+    [Fact]
+    public void Next_up_keeps_every_item_of_the_copy_watched_last()
+    {
+        var local3 = Next("Bleach", true, 3, "tmdb:s:30984");
+        var portal2 = Next("Bleach", false, 2, "id:A", "tmdb:s:30984");
+        var local4 = Next("Bleach", true, 4, "tmdb:s:30984");
+
+        Assert.Equal(new[] { local3.Item, local4.Item }, LocalDuplicateFilter.Keep(new[] { local3, portal2, local4 }, latestFirst: true));
+    }
+
+    [Fact]
+    public void Continue_watching_keeps_the_first_of_the_same_episode_even_when_it_is_the_local_one()
+    {
+        var local = Next("Bleach", true, 5, "tmdb:s:30984");
+        var portal = Next("Bleach", false, 5, "id:A", "tmdb:s:30984");
+
+        Assert.Equal(new[] { local.Item }, LocalDuplicateFilter.Keep(new[] { local, portal }, latestFirst: true, sameEpisodeOnly: true));
+    }
+
+    [Fact]
+    public void Next_up_shows_one_of_the_portals_copies_where_the_local_one_gave_its_place()
+    {
+        var local = Next("Scrubs", true, 10, "tmdb:s:295778");
+        var first = Next("Scrubs", false, 10, "id:A", "tmdb:s:295778");
+        var second = Next("Scrubs", false, 10, "id:A", "tmdb:s:295778");
+        var elsewhere = Next("Scrubs", false, 3, "id:A", "tmdb:s:295778");
+
+        Assert.Equal(new[] { first.Item, elsewhere.Item }, LocalDuplicateFilter.Keep(new[] { local, first, second, elsewhere }, latestFirst: true));
+    }
+
+    [Fact]
+    public void Next_up_doesnt_take_two_unnumbered_episodes_for_the_same_one()
+    {
+        var local = Listed("Bleach special", true, "tmdb:s:30984");
+        var portal = Listed("Bleach otro especial", false, "id:A", "tmdb:s:30984");
+        local.Item.Type = BaseItemKind.Episode;
+        portal.Item.Type = BaseItemKind.Episode;
+
+        Assert.Equal(new[] { local.Item }, LocalDuplicateFilter.Keep(new[] { local, portal }, latestFirst: true));
+    }
+
+    [Theory]
+    [InlineData(24, null, 0, 24)]
+    [InlineData(24, 0, 0, 24)]
+    [InlineData(24, 48, 48, 24)]
+    public void A_page_is_its_start_and_its_limit(int limit, int? start, int expectedStart, int expectedLimit)
+        => Assert.Equal((expectedStart, expectedLimit), LocalDuplicateFilter.Page(new Dictionary<string, object?> { ["limit"] = limit, ["startIndex"] = start }));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(0)]
+    public void A_request_without_a_limit_is_the_whole_list(int? limit)
+        => Assert.Null(LocalDuplicateFilter.Page(new Dictionary<string, object?> { ["limit"] = limit, ["startIndex"] = 5 }));
+
+    [Theory]
+    [InlineData(70, 3, 0, 24, false, 67)]  // a counted list: its total less the copies
+    [InlineData(0, 3, 0, 24, false, 0)]    // not counted: still not counted
+    [InlineData(16, 0, 0, 6, true, 6)]     // "total" was only what came back: what comes back now
+    [InlineData(30, 3, 0, 24, false, 27)]  // the list ended inside the stretch asked for: three more to page to
+    [InlineData(60, 4, 24, 24, false, 56)]
+    [InlineData(51, 2, 0, 49, false, 49)]  // the whole list, no page
+    public void The_total_follows_what_was_taken_out(int reported, int dropped, int start, int returned, bool uncounted, int expected)
+        => Assert.Equal(expected, LocalDuplicateFilter.Total(reported, dropped, start, returned, uncounted));
+
+    [Fact]
+    public void Continue_watching_shows_a_movie_that_is_in_both_once()
+    {
+        var local = Listed("Ant-Man", true, "tmdb:m:102899");
+        var portal = Listed("Ant-Man: El hombre Hormiga", false, "id:A", "tmdb:m:102899");
+        local.Item.Type = BaseItemKind.Movie;
+        portal.Item.Type = BaseItemKind.Movie;
+
+        Assert.Equal(new[] { local.Item }, LocalDuplicateFilter.Keep(new[] { local, portal }, latestFirst: true, sameEpisodeOnly: true));
+    }
+
+    [Fact]
+    public void A_request_about_one_series_is_left_alone()
+    {
+        Assert.True(LocalDuplicateFilter.OneSeries(new Dictionary<string, object?> { ["seriesId"] = (Guid?)Guid.NewGuid() }));
+        Assert.False(LocalDuplicateFilter.OneSeries(new Dictionary<string, object?> { ["seriesId"] = null }));
+        Assert.False(LocalDuplicateFilter.OneSeries(new Dictionary<string, object?>()));
+    }
+
+    [Theory]
+    [InlineData(6, 10)]
+    [InlineData(24, 24)]
+    [InlineData(100, 100)]
+    public void The_room_to_spare_is_the_stretch_again_and_at_least_ten(int limit, int expected)
+        => Assert.Equal(expected, LocalDuplicateFilter.Spare(limit));
 
     [Theory]
     [InlineData(true)]
