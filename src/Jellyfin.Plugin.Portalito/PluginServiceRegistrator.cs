@@ -72,6 +72,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, Web.HomeTitlesStartupFilter>();
         // Before every other filter: it marks the request before the others look at it (the subtitles filter leaves a marked
         // one alone), and its answer is rewritten after theirs (FollowPlaybackFilter turns direct play off on the answer).
+        // It also reads the app's own enableDirectPlay (a fallback from a failed direct play) before the others rewrite it.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.DirectHlsFilter>());
         // First: it only queues background work, so it isn't held up by FollowPlaybackFilter's page preparation (up to 10 s).
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.WarmUpFilter>());

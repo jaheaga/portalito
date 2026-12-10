@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.14.8 — 2026-12-09
+
+### Fixed
+
+- **Wholphin no longer loops when a direct play fails.** When Wholphin can't play the direct playlist (it couldn't pick
+  the audio or subtitle track it wanted, or the player stopped on an error) it asks again for the server's copy; it was
+  given the direct playlist again and restarted the title over and over (50 times in 2 minutes). Such a request now
+  plays as before direct playback.
+
 ## 1.2.14.7 — 2026-12-09
 
 ### Changed
