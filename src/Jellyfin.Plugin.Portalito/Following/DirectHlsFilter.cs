@@ -86,6 +86,7 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             || Plugin.Instance?.Configuration is not { } config
             || string.IsNullOrWhiteSpace(config.DirectHlsUsers)
             || !IsWholphin(context.HttpContext.User.FindFirst("Jellyfin-Client")?.Value)
+            || RefusesDirectPlay(context.ActionArguments)
             || !context.ActionArguments.TryGetValue("itemId", out var raw) || raw is not Guid itemId
             || FollowPlaybackFilter.Caller(context, _users) is not User user
             || !StreamSubtitlesFilter.Includes(config.DirectHlsUsers, user.Username)
@@ -118,6 +119,36 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         }
 
         return (ids.ContentId, ids.SeriesId, item.Name, user.Username);
+    }
+
+    /// <summary>
+    /// Whether the app asked not to play directly: Wholphin does when a direct play failed (it couldn't pick the audio or
+    /// subtitle track it wanted, or the player stopped on an error) and wants the server's copy instead. Giving it the
+    /// playlist again sent it round in a loop (2026-12-09, 50 restarts in 2 minutes).
+    /// </summary>
+    internal static bool RefusesDirectPlay(IDictionary<string, object?> arguments)
+    {
+        if (arguments.TryGetValue("enableDirectPlay", out var query) && query is bool fromQuery)
+        {
+            return !fromQuery;
+        }
+
+        // PlaybackInfoDto lives in Jellyfin.Api, which plugins don't reference: its flag is read by name. Both of Wholphin's
+        // fallbacks (PlaybackViewModel.changeStreams) send it there. Read before any other filter rewrites the arguments:
+        // this filter is registered first (PluginServiceRegistrator).
+        if (!arguments.TryGetValue("playbackInfoDto", out var dto) || dto is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            return dto.GetType().GetProperty("EnableDirectPlay", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)?.GetValue(dto) is false;
+        }
+        catch (Exception e) when (e is System.Reflection.AmbiguousMatchException or System.Reflection.TargetException or MethodAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Whether the app is Wholphin, which plays a remote direct-play HLS source by its path.</summary>

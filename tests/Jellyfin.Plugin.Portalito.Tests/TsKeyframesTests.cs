@@ -137,6 +137,23 @@ public sealed class TsKeyframesTests
     public void Only_wholphin_plays_the_direct_playlist(string? client, bool expected)
         => Assert.Equal(expected, DirectHlsFilter.IsWholphin(client));
 
+    private sealed class FakePlaybackInfoDto
+    {
+        public bool? EnableDirectPlay { get; set; }
+    }
+
+    [Fact]
+    public void An_app_falling_back_from_direct_play_is_not_sent_the_playlist_again()
+    {
+        Assert.False(DirectHlsFilter.RefusesDirectPlay(new Dictionary<string, object?>()));
+        Assert.False(DirectHlsFilter.RefusesDirectPlay(new Dictionary<string, object?> { ["playbackInfoDto"] = new FakePlaybackInfoDto() }));
+        Assert.False(DirectHlsFilter.RefusesDirectPlay(new Dictionary<string, object?> { ["playbackInfoDto"] = new FakePlaybackInfoDto { EnableDirectPlay = true } }));
+        Assert.True(DirectHlsFilter.RefusesDirectPlay(new Dictionary<string, object?> { ["playbackInfoDto"] = new FakePlaybackInfoDto { EnableDirectPlay = false } }));
+        Assert.True(DirectHlsFilter.RefusesDirectPlay(new Dictionary<string, object?> { ["enableDirectPlay"] = false, ["playbackInfoDto"] = new FakePlaybackInfoDto { EnableDirectPlay = true } }));
+        Assert.False(DirectHlsFilter.RefusesDirectPlay(new Dictionary<string, object?> { ["enableDirectPlay"] = true, ["playbackInfoDto"] = new FakePlaybackInfoDto { EnableDirectPlay = false } }));
+        Assert.False(DirectHlsFilter.RefusesDirectPlay(new Dictionary<string, object?> { ["enableDirectPlay"] = null, ["playbackInfoDto"] = null }));
+    }
+
     [Fact]
     public void The_public_address_is_the_requests_and_raw_forwarded_headers_are_not_read()
     {
