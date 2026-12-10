@@ -58,6 +58,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<Following.EpisodePreparer>();
         serviceCollection.AddSingleton<Following.PlaybackWarmUp>();
         serviceCollection.AddHostedService<Following.FollowTrigger>();
+        // The local fill: episodes a local library has and the portal doesn't yet, inside Portalito's shows.
+        serviceCollection.AddHostedService<Following.LocalFillTrigger>();
         // The home-screen libraries: removing switched-off ones and filling new ones as soon as the settings are saved.
         serviceCollection.AddSingleton<Recent.LibraryCleaner>();
         serviceCollection.AddHostedService<Recent.RecentTrigger>();

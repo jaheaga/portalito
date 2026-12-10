@@ -406,6 +406,11 @@
                         <input id="DirectHlsUsers" type="text" is="emby-input" aria-describedby="DirectHlsUsers-desc" />
                         <div class="fieldDescription" id="DirectHlsUsers-desc">User names, separated by commas (<code>*</code> for everyone). Their Wholphin plays a title as Portalito&rsquo;s own playlist cut on the file&rsquo;s keyframes: no ffmpeg and no encoding on the server, and a jump back never repeats a scene or puts the sound out of step. A title&rsquo;s keyframes are read once, when it is first played (that play goes as before; about 7 s an episode, 30 s a movie) or while the episode before it plays. Only in Wholphin: the same person in another app plays as before. Being tried: empty means off.</div>
                     </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="LocalFillLibraries">Local fill from the libraries</label>
+                        <input id="LocalFillLibraries" type="text" is="emby-input" aria-describedby="LocalFillLibraries-desc" />
+                        <div class="fieldDescription" id="LocalFillLibraries-desc">Names of local libraries, separated by commas. An episode the portal doesn&rsquo;t have yet but one of them does (right after the portal&rsquo;s last one in the same season, matched by the show&rsquo;s TMDB id) appears inside the portal&rsquo;s show for everyone, as a link to the local file. When the portal publishes it, its copy takes over. Empty means off.</div>
+                    </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
                             <input id="WarmUpOnOpen" type="checkbox" is="emby-checkbox" />
@@ -710,7 +715,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['StreamSubtitlesUsers', 'text'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['LocalFillLibraries', 'text'], ['StreamSubtitlesUsers', 'text'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
