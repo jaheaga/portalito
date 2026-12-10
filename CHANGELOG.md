@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.2.0 — 2026-12-10
+
+### Added
+
+- **Watched once, watched everywhere** (`ShareWatchState`; on by default). Jellyfin keeps watch data per item, and a
+  portal title is an item in every home-screen library that holds it: a movie watched in "Comedia" was still offered,
+  unwatched, in "En familia". A movie or episode marked watched or unwatched, or finished, on one copy is now marked
+  on its other copies for that person, with the same date: the same title in another of the plugin's libraries, and
+  the copy a local library has (a movie by its TMDB id; an episode by its season and number, when both copies number
+  the earlier seasons alike). The resume point is not shared. The task "Unificar vistos Portalito" marks the copies
+  of everything already watched: once on the first start, then weekly.
+- **"Next Up" shows a show once** when several of the plugin's libraries hold it (with the setting above, each copy
+  would otherwise be at the same next episode).
+
 ## 1.3.1.1 — 2026-12-10
 
 ### Fixed

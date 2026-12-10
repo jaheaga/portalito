@@ -479,6 +479,13 @@ public class PluginConfiguration : BasePluginConfiguration
     public string LocalDuplicateLibraries { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets a value indicating whether a movie or episode marked watched (or unwatched) on one copy is marked
+    /// on its other copies for that person (<see cref="Following.WatchShare"/>): the same title in another of the
+    /// plugin's libraries, and the copy a local library has (by TMDB id; an episode by its season and number).
+    /// </summary>
+    public bool ShareWatchState { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose apps get a
     /// Portalito title's subtitles inside its stream instead of as a file of their own
     /// (<see cref="Following.StreamSubtitlesFilter"/>): subtitles then follow the picture's own timestamps and stay in step
