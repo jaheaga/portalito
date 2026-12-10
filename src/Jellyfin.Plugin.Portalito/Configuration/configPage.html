@@ -418,6 +418,13 @@
                     </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
+                            <input id="HideWatchedInRows" type="checkbox" is="emby-checkbox" />
+                            <span>Hide what was watched in the Wholphin home rows</span>
+                        </label>
+                        <div class="fieldDescription checkboxFieldDescription">Each library row on the Wholphin home leaves out the movies the person watched and the series they finished (one under way stays), as the web home already does. &ldquo;Top 10 de hoy&rdquo; is a ranking and keeps every title.</div>
+                    </div>
+                    <div class="checkboxContainer checkboxContainer-withDescription">
+                        <label class="emby-checkbox-label">
                             <input id="ShareWatchState" type="checkbox" is="emby-checkbox" />
                             <span>Watched once, watched everywhere</span>
                         </label>
@@ -727,7 +734,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['StreamSubtitlesUsers', 'text'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['HideWatchedInRows', 'bool'], ['StreamSubtitlesUsers', 'text'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
@@ -735,7 +742,7 @@
                 ['ProxyBaseUrl', 'text']
             ].map(function (f) { return { id: f[0], type: f[1] }; });
             // The server's defaults for settings a blank import or a missing value falls back to.
-            var defaults = { PlaybackSource: 'PortalOnly', ShareWatchState: true, LiveExtraDevices: 2, LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, RotateRows: true, PersonalRowOrder: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, FeaturedRow: true, BecauseYouWatchedRows: true, LogoOnCards: true, TvSafePlayback: true, WebSafePlayback: true, WarmUpOnOpen: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
+            var defaults = { PlaybackSource: 'PortalOnly', ShareWatchState: true, HideWatchedInRows: true, LiveExtraDevices: 2, LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, RotateRows: true, PersonalRowOrder: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, FeaturedRow: true, BecauseYouWatchedRows: true, LogoOnCards: true, TvSafePlayback: true, WebSafePlayback: true, WarmUpOnOpen: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
 
             // The Novedades libraries' catalog pickers live inside their library cards (built below), so they're created
             // up front -- the registry needs them before the library list arrives. Plain selects styled like

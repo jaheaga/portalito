@@ -486,6 +486,13 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool ShareWatchState { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the Wholphin home's library rows leave out what the person has watched
+    /// (a movie watched, a series finished), as the web client's "Recently added" rows do. "Top 10 de hoy" keeps every
+    /// title (<see cref="Web.WholphinHome.Build"/>).
+    /// </summary>
+    public bool HideWatchedInRows { get; set; } = true;
+
+    /// <summary>
     /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose apps get a
     /// Portalito title's subtitles inside its stream instead of as a file of their own
     /// (<see cref="Following.StreamSubtitlesFilter"/>): subtitles then follow the picture's own timestamps and stay in step

@@ -222,6 +222,38 @@ public class HomeLayoutTests
     }
 
     [Fact]
+    public void Wholphin_library_rows_can_leave_out_what_was_watched_and_top_10_keeps_everything()
+    {
+        Guid comedia = Guid.NewGuid(), top = Guid.NewGuid(), live = Guid.NewGuid();
+        var libraries = new[]
+        {
+            new HomeLibrary(top, HomeRowKind.Wide, "Top 10 de hoy"),
+            new HomeLibrary(comedia, HomeRowKind.Library, "Comedia"),
+            new HomeLibrary(live, HomeRowKind.Live),
+        };
+
+        var rows = JsonNode.Parse(WholphinHome.Build(libraries, hideWatched: true))!["rows"]!.AsArray();
+        static Dictionary<string, string> Query(JsonNode row) => row["query"]!.AsArray().ToDictionary(q => q!["key"]!.GetValue<string>(), q => q!["value"]!.GetValue<string>());
+
+        var row = rows[2]!;
+        Assert.Equal("CustomEndpoint", row["type"]!.GetValue<string>());
+        Assert.Equal("Comedia", row["title"]!.GetValue<string>());
+        Assert.Equal("Items", row["endpoint"]!.GetValue<string>());
+        Assert.Equal(comedia.ToString("N"), Query(row)["parentId"]);
+        Assert.Equal("false", Query(row)["isPlayed"]);
+        Assert.Equal("DateCreated", Query(row)["sortBy"]);
+        Assert.Equal("Descending", Query(row)["sortOrder"]);
+        Assert.Equal("TALL", row["viewOptions"]!["aspectRatio"]!.GetValue<string>());
+        Assert.Equal(172, row["viewOptions"]!["heightDp"]!.GetValue<int>());
+
+        Assert.False(Query(rows[1]!).ContainsKey("isPlayed")); // "Top 10 de hoy": a ranking, every title
+        Assert.Equal("ByParent", rows[3]!["type"]!.GetValue<string>()); // live channels: as they were
+
+        // Off: the library row is Wholphin's own, as before.
+        Assert.Equal("ByParent", JsonNode.Parse(WholphinHome.Build(libraries))!["rows"]![2]!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void Wholphin_draws_top_10_as_wide_cards()
     {
         var rows = JsonNode.Parse(WholphinHome.Build(new[] { new HomeLibrary(Guid.NewGuid(), HomeRowKind.Wide) }))!["rows"]!.AsArray();

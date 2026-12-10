@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.4.0 — 2026-12-10
+
+### Changed
+
+- **The Wholphin home no longer offers what you have watched** (`HideWatchedInRows`; on by default). Its library rows
+  ("Comedia", "En familia", "Netflix"...) listed every title, watched or not -- the owner had 12 watched titles among
+  the first 24 of "Ciencia ficción". They now leave out the movies you watched and the series you finished (one under
+  way stays), as the web home already did. "Top 10 de hoy" is a ranking and keeps every title.
+
 ## 1.3.3.0 — 2026-12-10
 
 ### Changed
