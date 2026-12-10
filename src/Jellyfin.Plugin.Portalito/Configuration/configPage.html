@@ -411,6 +411,11 @@
                         <input id="LocalFillLibraries" type="text" is="emby-input" aria-describedby="LocalFillLibraries-desc" />
                         <div class="fieldDescription" id="LocalFillLibraries-desc">Names of local libraries, separated by commas. An episode the portal doesn&rsquo;t have yet but one of them does (right after the portal&rsquo;s last one in the same season, matched by the show&rsquo;s TMDB id) appears inside the portal&rsquo;s show for everyone, as a link to the local file. When the portal publishes it, its copy takes over. Empty means off.</div>
                     </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel inputLabelUnfocused" for="LocalDuplicateLibraries">Show the portal&rsquo;s copy instead of the libraries</label>
+                        <input id="LocalDuplicateLibraries" type="text" is="emby-input" aria-describedby="LocalDuplicateLibraries-desc" />
+                        <div class="fieldDescription" id="LocalDuplicateLibraries-desc">Names of local libraries, separated by commas. A movie or series that is in one of them and in the portal comes up once, as the portal&rsquo;s, in search, Next Up, Continue watching and More like this (told by its TMDB id, or its name &mdash; in Spanish, Portuguese or English &mdash; and year). The local copy shows only when the portal doesn&rsquo;t have the title, or when it is the one the person is watching. Empty means off.</div>
+                    </div>
                     <div class="checkboxContainer checkboxContainer-withDescription">
                         <label class="emby-checkbox-label">
                             <input id="WarmUpOnOpen" type="checkbox" is="emby-checkbox" />
@@ -715,7 +720,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['LocalFillLibraries', 'text'], ['StreamSubtitlesUsers', 'text'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['StreamSubtitlesUsers', 'text'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],

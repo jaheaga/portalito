@@ -517,6 +517,11 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   was. What it shows and keeps is per signed-in user (dropped when another signs in); an empty or failed answer isn't
   asked again for 10 min. The page is always rewritten and sent `no-cache`, even with both off.
 - **Local fill** (`LocalFillLibraries`; `Following/LocalFill`, `LocalFillTask`, `LocalFillTrigger`): episodes a local library has past the portal's last one (latest season only, unbroken run, TMDB match) are linked into the mirrored show folders as `fill-SxxEyy.*`; `FollowWriter` leaves those files alone and `IsMirrored` treats them as local files.
+- **Local duplicates** (`LocalDuplicateLibraries`; `Following/LocalTitles`, `TitleKeys`, `LocalDuplicateFilter`): a
+  local library's movie or series that the portal also has is shown once, as the portal's. `LocalTitles` holds each
+  local title's keys in memory (TMDB id, names with TMDB's translations, year); `TitleKeys` gives any movie or series
+  its keys; `SearchDedupFilter` (search) and `LocalDuplicateFilter` ("Next Up", resume, similar, suggestions) drop the
+  local copy when the portal's is in the same answer.
 - **Direct HLS** (`DirectHlsUsers`, Wholphin only; `Following/DirectHlsFilter`, `KeyframeIndexes`,
   `Catalog/TsKeyframes`): a title's keyframes are indexed once from its TS packet headers -- the video PID from the
   PMT, a keyframe = a packet of it with `random_access_indicator`, its time the PES PTS (same 677/1,767/3,529 keyframes

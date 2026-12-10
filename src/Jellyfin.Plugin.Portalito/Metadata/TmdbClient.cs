@@ -455,6 +455,72 @@ public sealed class TmdbClient
 
     private static string[] Split(string list) => list.Split('|', StringSplitOptions.RemoveEmptyEntries);
 
+    /// <summary>The languages a title's translated names are taken in (<see cref="TitlesAsync"/>).</summary>
+    private static readonly string[] TitleLanguages = { "es", "pt", "en" };
+
+    /// <summary>The countries a title's alternative names are taken from (<see cref="TitlesAsync"/>).</summary>
+    private static readonly string[] TitleCountries = { "MX", "ES", "AR", "CO", "CL", "PE", "VE", "BR", "US" };
+
+    /// <summary>
+    /// The names a title goes by -- its own, its original, its Spanish, Portuguese and English translations and its
+    /// alternative names in those countries -- and its first year: what tells that a local copy filed under one name
+    /// ("The Handmaid's Tale") is the portal's title filed under another ("El cuento de la criada"). One request. No
+    /// names for an id TMDB doesn't know; null on a TMDB failure (worth asking again). Not cached here: the caller keeps
+    /// the answer (<see cref="Following.LocalTitles"/>).
+    /// </summary>
+    public async Task<(IReadOnlyList<string> Names, int? Year)?> TitlesAsync(int id, bool isSeries, CancellationToken cancellationToken)
+    {
+        var path = (isSeries ? "tv/" : "movie/") + id.ToString(CultureInfo.InvariantCulture);
+        try
+        {
+            var query = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["api_key"] = _apiKey, ["language"] = "en-US", ["append_to_response"] = "translations,alternative_titles",
+            };
+            var body = await _transport.GetAsync(path, query, cancellationToken).ConfigureAwait(false);
+            return body is null ? (Array.Empty<string>(), null) : ParseTitles(JsonNode.Parse(body), isSeries);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or InvalidOperationException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The names and first year in a TMDB detail answer that carries its translations and alternative titles.</summary>
+    internal static (IReadOnlyList<string> Names, int? Year) ParseTitles(JsonNode? node, bool isSeries)
+    {
+        var names = new List<string>();
+        void Add(JsonNode? value)
+        {
+            if (PortalJson.NonBlank(value) is { } name && !names.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                names.Add(name);
+            }
+        }
+
+        Add(node?[isSeries ? "name" : "title"]);
+        Add(node?[isSeries ? "original_name" : "original_title"]);
+        foreach (var translation in node?["translations"]?["translations"] as JsonArray ?? new JsonArray())
+        {
+            if (PortalJson.NonBlank(translation?["iso_639_1"]) is { } language && TitleLanguages.Contains(language, StringComparer.Ordinal))
+            {
+                Add(translation?["data"]?[isSeries ? "name" : "title"]);
+            }
+        }
+
+        // A series lists them under "results", a movie under "titles".
+        var alternatives = node?["alternative_titles"];
+        foreach (var alternative in (alternatives?["results"] ?? alternatives?["titles"]) as JsonArray ?? new JsonArray())
+        {
+            if (PortalJson.NonBlank(alternative?["iso_3166_1"]) is { } country && TitleCountries.Contains(country, StringComparer.Ordinal))
+            {
+                Add(alternative?["title"]);
+            }
+        }
+
+        return (names, PortalJson.Year(node?[isSeries ? "first_air_date" : "release_date"]));
+    }
+
     /// <summary>
     /// A title's en-US detail, kept as five fields: genres and countries ('|'-joined), English name, original name, year.
     /// Null on a TMDB failure (not cached).

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.1.0 — 2026-12-10
+
+### Added
+
+- **A title that is in a local library and in the portal shows once** (`LocalDuplicateLibraries`, "Show the portal's
+  copy instead of the libraries"; empty by default). In search the copy shown is the one you have progress on, else the
+  portal's; a local episode is left out only when the portal's same episode is in the results. In "Next Up" the copy
+  kept is the one watched last, and so in "Continue watching" for the same episode or movie; in "More like this" and
+  the suggestions, the portal's. Two copies are told as one title by their TMDB id or, for the channel's items, by name
+  and year -- a local title's names include TMDB's Spanish, Portuguese and English ones, asked once per title. A local
+  title the portal doesn't have shows as before, and nothing is hidden without a sure match.
+
 ## 1.3.0.0 — 2026-12-09
 
 ### Added

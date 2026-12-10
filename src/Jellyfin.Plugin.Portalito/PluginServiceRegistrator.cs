@@ -66,6 +66,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // Users: new ones get the access the home screen needs, everyone is hidden from the sign-in screen, and the web
         // home lists library tiles last (each once per user).
         serviceCollection.AddSingleton<Recent.BecauseYouWatched>();
+        serviceCollection.AddSingleton<Following.LocalTitles>();
+        serviceCollection.AddSingleton<Following.TitleKeys>();
         serviceCollection.AddSingleton<Users.UserSetup>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Users.UserSetup>());
         serviceCollection.AddScoped<MediaBrowser.Controller.Events.IEventConsumer<Jellyfin.Data.Events.Users.UserCreatedEventArgs>, Users.NewUserConsumer>();
@@ -89,6 +91,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.StreamSubtitlesFilter>());
         // Each Portalito title once in search (the channel's item and its copies in the home-screen libraries are one title).
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.SearchDedupFilter>());
+        serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.LocalDuplicateFilter>());
         // Destacado rows listed best-rated first: Jellyfin sorts channel folders with the client's (A-Z) sort.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Channels.FeaturedSortFilter>());
         // Name-keyed show ids for the channel's show folders (see Catalog/ShowIndex).
