@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.3.0.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.0.0/Portalito_1.3.0.0.zip",
+        "checksum": "9a43b228adc3e81dbabda42731353592",
+        "changelog": "### Added Local fill (LocalFillLibraries, \"Local fill from the libraries\"; empty by default). An episode the portal doesn't have yet but a local library on the same server does appears inside the portal's show, for everyone: only in the portal's latest season, right after its last episode and in\u2026",
+        "timestamp": "2026-12-10T02:49:50Z"
+      },
+      {
         "version": "1.2.14.8",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.14.8/Portalito_1.2.14.8.zip",
