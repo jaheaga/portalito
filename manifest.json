@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.2.14.8",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.14.8/Portalito_1.2.14.8.zip",
+        "checksum": "581f8b9f61cc7467423afdf6ee90a84b",
+        "changelog": "### Fixed Wholphin no longer loops when a direct play fails. When Wholphin can't play the direct playlist (it couldn't pick the audio or subtitle track it wanted, or the player stopped on an error) it asks again for the server's copy; it was given the direct playlist again and restarted the title\u2026",
+        "timestamp": "2026-12-10T01:46:23Z"
+      },
+      {
         "version": "1.2.14.7",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.2.14.7/Portalito_1.2.14.7.zip",
