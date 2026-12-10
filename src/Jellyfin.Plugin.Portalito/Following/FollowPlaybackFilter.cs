@@ -173,8 +173,9 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
 
     /// <summary>Whether <paramref name="path"/> is a file of a library the plugin writes: "Siguiendo" or one of the "Novedades" ones.</summary>
     internal static bool IsMirrored(Configuration.PluginConfiguration config, string dataPath, string? path)
-        => FollowLibrary.Contains(FollowLibrary.Root(config, dataPath), path)
-           || FollowLibrary.Contains(Recent.RecentLibraries.Root(config, dataPath), path);
+        => !LocalFill.IsFillPath(path) // a local file linked into a mirrored show: plays as the local file it is
+           && (FollowLibrary.Contains(FollowLibrary.Root(config, dataPath), path)
+           || FollowLibrary.Contains(Recent.RecentLibraries.Root(config, dataPath), path));
 
     /// <summary>Whether <paramref name="path"/> is a channel of an "En vivo" library.</summary>
     internal static bool IsLive(Configuration.PluginConfiguration config, string dataPath, string? path)

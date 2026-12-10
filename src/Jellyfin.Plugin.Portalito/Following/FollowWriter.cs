@@ -124,7 +124,8 @@ public sealed class FollowWriter
 
     /// <summary>
     /// Removes episodes the portal no longer lists: our .strm/.nfo files that aren't expected, thumbs of episodes that
-    /// are gone, and season folders left empty. Anything else in the folder is left alone.
+    /// are gone, and season folders left empty. Anything else in the folder is left alone, the local fill's files
+    /// (<see cref="LocalFill"/>) too.
     /// </summary>
     private static bool RemoveStale(string showDir, HashSet<string> textFiles, HashSet<string> images)
     {
@@ -132,6 +133,11 @@ public sealed class FollowWriter
         foreach (var file in Directory.EnumerateFiles(showDir, "*", SearchOption.AllDirectories).ToList())
         {
             var relative = Path.GetRelativePath(showDir, file).Replace('\\', '/');
+            if (LocalFill.IsFillName(Path.GetFileName(file)))
+            {
+                continue; // the local fill's: its own pass keeps or removes them
+            }
+
             var extension = Path.GetExtension(file);
             var stem = relative[..^extension.Length];
             var stale = OwnedExtensions.Contains(extension, StringComparer.OrdinalIgnoreCase)

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0.0 — 2026-12-09
+
+### Added
+
+- **Local fill** (`LocalFillLibraries`, "Local fill from the libraries"; empty by default). An episode the portal doesn't
+  have yet but a local library on the same server does appears inside the portal's show, for everyone: only in the
+  portal's latest season, right after its last episode and in an unbroken run, the show matched by its TMDB id. It is
+  a link to the local file (with its subtitle files) and plays as that file. When the portal publishes the episode,
+  its copy takes over and what was watched carries over. Runs daily, a few minutes after a local library gets an
+  episode, and when the portal's copy of a filled episode arrives (task "Relleno local Portalito").
+
 ## 1.2.14.8 — 2026-12-09
 
 ### Fixed

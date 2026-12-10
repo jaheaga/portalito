@@ -516,6 +516,7 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   `ptlHome.newIds`). It watches the DOM, so it survives the web client's page changes; a failure leaves the home as it
   was. What it shows and keeps is per signed-in user (dropped when another signs in); an empty or failed answer isn't
   asked again for 10 min. The page is always rewritten and sent `no-cache`, even with both off.
+- **Local fill** (`LocalFillLibraries`; `Following/LocalFill`, `LocalFillTask`, `LocalFillTrigger`): episodes a local library has past the portal's last one (latest season only, unbroken run, TMDB match) are linked into the mirrored show folders as `fill-SxxEyy.*`; `FollowWriter` leaves those files alone and `IsMirrored` treats them as local files.
 - **Direct HLS** (`DirectHlsUsers`, Wholphin only; `Following/DirectHlsFilter`, `KeyframeIndexes`,
   `Catalog/TsKeyframes`): a title's keyframes are indexed once from its TS packet headers -- the video PID from the
   PMT, a keyframe = a packet of it with `random_access_indicator`, its time the PES PTS (same 677/1,767/3,529 keyframes

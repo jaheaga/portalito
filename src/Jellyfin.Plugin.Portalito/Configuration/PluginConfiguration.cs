@@ -462,6 +462,15 @@ public class PluginConfiguration : BasePluginConfiguration
     public string DirectHlsUsers { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets the local libraries (their names, separated by <c>,</c> or <c>;</c>) whose episodes fill Portalito's
+    /// shows (<see cref="Following.LocalFill"/>): an episode the portal doesn't have yet but one of these libraries does --
+    /// right after the portal's last one in the same season, matched by the show's TMDB id -- appears inside the
+    /// portal's show for everyone, as a link to the local file. When the portal publishes it, its copy takes over and the
+    /// watch data carries over. Empty by default: off.
+    /// </summary>
+    public string LocalFillLibraries { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose apps get a
     /// Portalito title's subtitles inside its stream instead of as a file of their own
     /// (<see cref="Following.StreamSubtitlesFilter"/>): subtitles then follow the picture's own timestamps and stay in step
