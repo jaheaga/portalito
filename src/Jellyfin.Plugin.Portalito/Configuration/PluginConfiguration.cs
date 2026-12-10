@@ -471,6 +471,14 @@ public class PluginConfiguration : BasePluginConfiguration
     public string LocalFillLibraries { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets the names of the local libraries (separated by <c>,</c> or <c>;</c>) whose titles the portal's copy is
+    /// shown instead of (<see cref="Following.LocalTitles"/>): a movie or series that is in one of them and in the portal
+    /// comes up once, as the portal's, in search, "Next Up", "Continue watching" and "More like this"; the local copy
+    /// shows only when the portal doesn't have the title or when it is the one the person is watching. Empty: off.
+    /// </summary>
+    public string LocalDuplicateLibraries { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose apps get a
     /// Portalito title's subtitles inside its stream instead of as a file of their own
     /// (<see cref="Following.StreamSubtitlesFilter"/>): subtitles then follow the picture's own timestamps and stay in step

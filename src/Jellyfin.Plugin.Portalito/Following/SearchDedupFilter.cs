@@ -1,9 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Jellyfin.Plugin.Portalito.Catalog;
-using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
-using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Querying;
@@ -25,14 +23,9 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// </summary>
 public sealed class SearchDedupFilter : IAsyncActionFilter
 {
-    private readonly ILibraryManager _library;
-    private readonly IApplicationPaths _paths;
+    private readonly TitleKeys _titles;
 
-    public SearchDedupFilter(ILibraryManager library, IApplicationPaths paths)
-    {
-        _library = library;
-        _paths = paths;
-    }
+    public SearchDedupFilter(TitleKeys titles) => _titles = titles;
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
@@ -43,9 +36,9 @@ public sealed class SearchDedupFilter : IAsyncActionFilter
             && done.Result is ObjectResult { Value: QueryResult<BaseItemDto> { Items.Count: > 1 } result } answer
             && WholeAnswer(context, result))
         {
-            var channel = Channels.FeaturedSortFilter.ChannelId(_library);
-            var entries = result.Items.Select(dto => ToEntry(dto, Keys(dto, channel, config))).ToList();
-            var kept = Keep(entries);
+            var scope = _titles.Scope(config);
+            var entries = result.Items.Select(dto => ToEntry(dto, scope.Of(dto.Id))).ToList();
+            var kept = WithoutHiddenEpisodes(Keep(entries), scope);
             if (kept.Count < result.Items.Count)
             {
                 answer.Value = new QueryResult<BaseItemDto>(result.StartIndex, Math.Max(kept.Count, result.TotalRecordCount - (result.Items.Count - kept.Count)), kept);
@@ -58,7 +51,7 @@ public sealed class SearchDedupFilter : IAsyncActionFilter
     /// limit is left as it is: dropping copies there would make it shorter than asked, which an app takes for the last
     /// page (and one that pages by what it got would see results twice).
     /// </summary>
-    private static bool WholeAnswer(ActionExecutingContext context, QueryResult<BaseItemDto> result)
+    internal static bool WholeAnswer(ActionExecutingContext context, QueryResult<BaseItemDto> result)
     {
         var start = context.ActionArguments.TryGetValue("startIndex", out var s) && s is int index ? index : 0;
         var limit = context.ActionArguments.TryGetValue("limit", out var l) && l is int max ? max : (int?)null;
@@ -70,60 +63,37 @@ public sealed class SearchDedupFilter : IAsyncActionFilter
     {
         /// <summary>Whether it is a copy in one of the plugin's libraries (not the channel's item).</summary>
         public bool InLibrary { get; init; }
+
+        /// <summary>Whether it is a copy in a local library (<c>LocalDuplicateLibraries</c>): shown only when it is the only one.</summary>
+        public bool Local { get; init; }
     }
 
-    private static Entry ToEntry(BaseItemDto dto, (IReadOnlyList<string> Keys, bool InLibrary) keys) => new(dto, keys.Keys) { InLibrary = keys.InLibrary };
+    private static Entry ToEntry(BaseItemDto dto, TitleKeys.Title title) => new(dto, title.Keys) { InLibrary = title.InLibrary, Local = title.Local };
 
-    private (IReadOnlyList<string> Keys, bool InLibrary) Keys(BaseItemDto dto, Guid channel, Configuration.PluginConfiguration config)
+    /// <summary>
+    /// The kept results without a local episode whose portal twin (the same show, season and episode number) is in the
+    /// answer. An episode the person played or is in the middle of always stays, and so does one the portal's show may
+    /// lack: a local series left out for the portal's doesn't take its episodes with it.
+    /// </summary>
+    private static IReadOnlyList<BaseItemDto> WithoutHiddenEpisodes(IReadOnlyList<BaseItemDto> kept, TitleKeys.TitleScope scope)
+        => scope.Local is null
+            ? kept
+            : WithoutHiddenEpisodes(kept, kept
+                .Where(dto => dto.Type is Jellyfin.Data.Enums.BaseItemKind.Episode && dto.SeriesId is not null)
+                .Select(dto => (Item: dto, Show: scope.Of(dto.SeriesId!.Value)))
+                .ToList());
+
+    internal static IReadOnlyList<BaseItemDto> WithoutHiddenEpisodes(IReadOnlyList<BaseItemDto> kept, IReadOnlyList<(BaseItemDto Item, TitleKeys.Title Show)> episodes)
     {
-        // Movies and series only: episodes and seasons share names ("Piloto", "Temporada 1") across shows.
-        if (_library.GetItemById(dto.Id) is not { } item || item.GetBaseItemKind() is not (Jellyfin.Data.Enums.BaseItemKind.Movie or Jellyfin.Data.Enums.BaseItemKind.Series))
-        {
-            return (Array.Empty<string>(), false);
-        }
-
-        string? portalId = null;
-        string? portalName = null;
-        bool inLibrary;
-        if (item.ChannelId.Equals(channel) && !channel.Equals(Guid.Empty))
-        {
-            inLibrary = false;
-            if (VodItemId.TryParse(item.ExternalId, out var id) && id.Kind is VodItemKind.Movie or VodItemKind.Show)
-            {
-                portalId = id.Primary;
-            }
-        }
-        else if (FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path))
-        {
-            inLibrary = true;
-            var folder = item is Folder ? Path.GetFileName(item.Path) : Path.GetFileName(Path.GetDirectoryName(item.Path));
-            portalId = item.GetProviderId("portalito") ?? FollowFiles.ShowIdOfFolder(folder);
-
-            // The folder keeps the portal's own name ("Jack Ryan de Tom Clancy [portalito-…]"), which is what the channel
-            // shows, while the library shows TMDB's ("Jack Ryan").
-            var tag = folder?.LastIndexOf(" [portalito-", StringComparison.Ordinal) ?? -1;
-            portalName = tag > 0 ? folder![..tag] : null;
-        }
-        else
-        {
-            return (Array.Empty<string>(), false);
-        }
-
-        var keys = new List<string>();
-        if (portalId is { Length: > 0 })
-        {
-            keys.Add("id:" + portalId);
-        }
-
-        foreach (var named in new[] { item.Name, portalName })
-        {
-            if (NameKey(item.GetBaseItemKind().ToString(), named, item.ProductionYear) is { } name && !keys.Contains(name))
-            {
-                keys.Add(name);
-            }
-        }
-
-        return (keys, inLibrary);
+        static bool Numbered(BaseItemDto item) => item is { ParentIndexNumber: not null, IndexNumber: not null };
+        var portal = episodes.Where(e => !e.Show.Local && e.Show.Keys.Count > 0 && Numbered(e.Item)).ToList();
+        var twins = episodes
+            .Where(e => e.Show.Local && Numbered(e.Item)
+                        && !(e.Item.UserData is { } data && (data.Played || data.PlaybackPositionTicks > 0))
+                        && portal.Any(p => p.Item.ParentIndexNumber == e.Item.ParentIndexNumber && p.Item.IndexNumber == e.Item.IndexNumber && TitleKeys.Same(e.Show, p.Show)))
+            .Select(e => e.Item.Id)
+            .ToHashSet();
+        return twins.Count == 0 ? kept : kept.Where(dto => !twins.Contains(dto.Id)).ToList();
     }
 
     /// <summary>
@@ -162,18 +132,23 @@ public sealed class SearchDedupFilter : IAsyncActionFilter
     }
 
     /// <summary>
-    /// The results with each title once, in their order (a title where its first copy was): copies share a key, directly
-    /// or through another copy. The copy kept is the one with the person's progress, else a library copy, else the first.
+    /// The results with each title once, in their order (a title where its first copy was): the portal's copies share a
+    /// key, directly or through another copy. A local copy joins the portal title it shares a key with, and nothing
+    /// else: two local copies of a title the portal lacks both stay, and a local copy's many names never make one title
+    /// of two of the portal's. The copy kept is the one with the person's progress, else a library copy, else the
+    /// channel's, else the first.
     /// </summary>
     internal static IReadOnlyList<BaseItemDto> Keep(IReadOnlyList<Entry> entries)
     {
-        // Union-find over the results, joined by any key they share.
+        // Union-find over the portal's results, joined by any key they share.
         var parent = Enumerable.Range(0, entries.Count).ToArray();
         int Find(int i) => parent[i] == i ? i : parent[i] = Find(parent[i]);
         var owner = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var i = 0; i < entries.Count; i++)
         {
-            foreach (var key in entries[i].Keys)
+            // A TMDB key only tells a local copy from the portal's: two portal entries with one TMDB id (a show and its
+            // dubbed twin, a wrong guess) stay two titles, as they were before local copies were told apart.
+            foreach (var key in entries[i].Local ? Enumerable.Empty<string>() : entries[i].Keys.Where(k => !k.StartsWith("tmdb:", StringComparison.Ordinal)))
             {
                 if (owner.TryGetValue(key, out var other))
                 {
@@ -186,7 +161,26 @@ public sealed class SearchDedupFilter : IAsyncActionFilter
             }
         }
 
-        static int Score(Entry e) => (HasProgress(e.Item) ? 2 : 0) + (e.InLibrary ? 1 : 0);
+        for (var i = 0; i < entries.Count; i++)
+        {
+            if (!entries[i].Local)
+            {
+                continue;
+            }
+
+            var local = new TitleKeys.Title(entries[i].Keys, Local: true);
+            for (var j = 0; j < entries.Count; j++)
+            {
+                if (!entries[j].Local && TitleKeys.Same(local, new TitleKeys.Title(entries[j].Keys)))
+                {
+                    parent[i] = Find(j);
+                    break;
+                }
+            }
+        }
+
+        // Progress first; then the portal's copy in a library, the channel's item, and a local copy last.
+        static int Score(Entry e) => (HasProgress(e.Item) ? 4 : 0) + (e.InLibrary ? 2 : e.Local ? 0 : 1);
         var best = new Dictionary<int, int>();
         for (var i = 0; i < entries.Count; i++)
         {
@@ -212,6 +206,6 @@ public sealed class SearchDedupFilter : IAsyncActionFilter
 
     // A series counts by its share played (a channel show, with no episodes stored, would read as "played"); a movie by
     // its resume point or being played.
-    private static bool HasProgress(BaseItemDto item)
+    internal static bool HasProgress(BaseItemDto item)
         => item.UserData is { } data && (item.IsFolder == true ? data.PlayedPercentage > 0 : data.PlaybackPositionTicks > 0 || data.Played);
 }
