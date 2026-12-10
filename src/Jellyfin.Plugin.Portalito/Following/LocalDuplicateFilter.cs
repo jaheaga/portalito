@@ -28,11 +28,13 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
         var action = context.ActionDescriptor as ControllerActionDescriptor;
-        var scope = IsListed(action) && Plugin.Instance?.Configuration is { } config
-                    && LocalFillTask.Names(config.LocalDuplicateLibraries).Count > 0 && !OneSeries(context.ActionArguments)
+        // With local libraries named: every list. With watched marks shared between copies (<c>ShareWatchState</c>):
+        // "Next Up", where a show someone is partway through would otherwise come up once per library that holds it.
+        var scope = IsListed(action) && Plugin.Instance?.Configuration is { } config && !OneSeries(context.ActionArguments)
+                    && (LocalFillTask.Names(config.LocalDuplicateLibraries).Count > 0 || (config.ShareWatchState && IsNextUp(action)))
             ? _titles.Scope(config)
             : null;
-        if (scope?.Local is null)
+        if (scope is null)
         {
             await next().ConfigureAwait(false);
             return;
@@ -68,7 +70,7 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
 
         var items = result.Items;
         var kept = items.Count > 1
-            ? Keep(items.Select(dto => (dto, scope.Of(TitleOf(dto)))).ToList(), IsLatestFirst(action), IsResume(action))
+            ? Keep(items.Select(dto => (dto, scope.Of(TitleOf(dto)))).ToList(), IsLatestFirst(action), IsResume(action), portalOnce: Plugin.Instance?.Configuration is { ShareWatchState: true })
             : items;
         var dropped = items.Count - kept.Count;
         if (page is { } cut)
@@ -121,9 +123,28 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
     internal static bool IsLatestFirst(ControllerActionDescriptor? action)
         => action is { ControllerName: "TvShows", ActionName: "GetNextUp" } or { ControllerName: "Items", ActionName: "GetResumeItems" or "GetResumeItemsLegacy" };
 
+    /// <summary>"Next Up".</summary>
+    internal static bool IsNextUp(ControllerActionDescriptor? action) => action is { ControllerName: "TvShows", ActionName: "GetNextUp" };
+
     /// <summary>"Continue watching": every item is something the person is in the middle of.</summary>
     internal static bool IsResume(ControllerActionDescriptor? action)
         => action is { ControllerName: "Items", ActionName: "GetResumeItems" or "GetResumeItemsLegacy" };
+
+    /// <summary>
+    /// Whether two of the portal's copies are one title: they share its portal id or its name and year. Not the TMDB
+    /// id alone: two portal entries with one TMDB id (a show and its dubbed twin) are two titles.
+    /// </summary>
+    internal static bool SamePortalTitle(TitleKeys.Title one, TitleKeys.Title other)
+    {
+        // Both known by a portal id: that alone says it (in a library both carry TMDB's name, the same for a show and
+        // its twin). Else the name and year.
+        static List<string> Ids(TitleKeys.Title title) => title.Keys.Where(k => k.StartsWith("id:", StringComparison.Ordinal)).ToList();
+        var mine = Ids(one);
+        var theirs = Ids(other);
+        return mine.Count > 0 && theirs.Count > 0
+            ? mine.Any(theirs.Contains)
+            : one.Keys.Any(k => !k.StartsWith("tmdb:", StringComparison.Ordinal) && other.Keys.Contains(k));
+    }
 
     /// <summary>The title an item belongs to: its series for an episode or a season, else itself.</summary>
     internal static Guid TitleOf(BaseItemDto dto)
@@ -135,9 +156,11 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
     /// episode are the same place in the show, and the portal's stays, where the local one was; at different episodes
     /// the one listed first stays (it is the one watched last). "Continue watching" (<paramref name="sameEpisodeOnly"/>):
     /// only the same episode or movie counts, the one listed first stays, and two different episodes of a show both
-    /// stay: each is something the person is in the middle of. Two copies of the same kind are never touched.
+    /// stay: each is something the person is in the middle of. Two local copies are never touched; two of the portal's
+    /// copies of one title are shown once in "Next Up" only (the first listed), and only with
+    /// <paramref name="portalOnce"/> (watched marks shared between copies: without that each copy has its own place).
     /// </summary>
-    internal static IReadOnlyList<BaseItemDto> Keep(IReadOnlyList<(BaseItemDto Item, TitleKeys.Title Title)> items, bool latestFirst, bool sameEpisodeOnly = false)
+    internal static IReadOnlyList<BaseItemDto> Keep(IReadOnlyList<(BaseItemDto Item, TitleKeys.Title Title)> items, bool latestFirst, bool sameEpisodeOnly = false, bool portalOnce = false)
     {
         // The same episode: both numbered alike (two unnumbered specials aren't known to be the same one). Two movies
         // of one title are the same movie.
@@ -146,7 +169,6 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
                 ? a.IndexNumber == b.IndexNumber && a.ParentIndexNumber == b.ParentIndexNumber
                 : a.IndexNumber is not null && a.IndexNumber == b.IndexNumber && a.ParentIndexNumber == b.ParentIndexNumber;
         var kept = new List<(BaseItemDto Item, TitleKeys.Title Title)>(items.Count);
-        var replaced = new List<(BaseItemDto Item, TitleKeys.Title Title)>();
         foreach (var (item, title) in items)
         {
             bool Other((BaseItemDto Item, TitleKeys.Title Title) other)
@@ -165,9 +187,10 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
                     kept.Add((item, title));
                 }
             }
-            else if (!title.Local && replaced.Any(r => TitleKeys.Same(r.Title, title) && SameNumbers(r.Item, item)))
+            else if (portalOnce && !sameEpisodeOnly && !title.Local && kept.Any(k => !k.Title.Local && SamePortalTitle(k.Title, title)))
             {
-                // Another copy of the portal's at the episode a local copy already gave its place for: one is enough.
+                // "Next Up": the portal's show is a series in every library that holds it, and what someone watched is
+                // marked on all of them (WatchShare): one of them is enough, the first listed.
             }
             else
             {
@@ -180,7 +203,6 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
                 }
                 else if (!sameEpisodeOnly && !title.Local && SameNumbers(kept[twin].Item, item))
                 {
-                    replaced.Add(kept[twin]);
                     kept[twin] = (item, title); // Next Up, both at the same episode: the portal's, in the local one's place
                 }
             }

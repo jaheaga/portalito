@@ -271,14 +271,45 @@ public sealed class LocalDuplicateTests
     }
 
     [Fact]
-    public void Next_up_shows_one_of_the_portals_copies_where_the_local_one_gave_its_place()
+    public void Next_up_shows_one_of_the_portals_copies_of_a_show()
     {
         var local = Next("Scrubs", true, 10, "tmdb:s:295778");
         var first = Next("Scrubs", false, 10, "id:A", "tmdb:s:295778");
         var second = Next("Scrubs", false, 10, "id:A", "tmdb:s:295778");
         var elsewhere = Next("Scrubs", false, 3, "id:A", "tmdb:s:295778");
+        var dubbed = Next("Scrubs", false, 2, "id:B", "tmdb:s:295778", "nm:Series|scrubs|2001");
 
-        Assert.Equal(new[] { first.Item, elsewhere.Item }, LocalDuplicateFilter.Keep(new[] { local, first, second, elsewhere }, latestFirst: true));
+        // One per portal title; another portal entry with the same TMDB id (and, in a library, the same name) is
+        // another title.
+        var all = new[] { local, first, second, elsewhere, dubbed };
+        Assert.Equal(new[] { first.Item, dubbed.Item }, LocalDuplicateFilter.Keep(all, latestFirst: true, portalOnce: true));
+
+        // Without watched marks shared, each of the portal's copies has its own place and stays.
+        Assert.Equal(new[] { first.Item, second.Item, elsewhere.Item, dubbed.Item }, LocalDuplicateFilter.Keep(all, latestFirst: true));
+    }
+
+    [Fact]
+    public void Two_portal_copies_are_one_title_by_their_id_or_without_one_by_name()
+    {
+        var a = new TitleKeys.Title(new[] { "id:A", "tmdb:s:1", "nm:Series|scrubs|2001" }, InLibrary: true);
+        var sameId = new TitleKeys.Title(new[] { "id:A", "nm:Series|scrubs medicos|2001" }, InLibrary: true);
+        var twin = new TitleKeys.Title(new[] { "id:B", "tmdb:s:1", "nm:Series|scrubs|2001" }, InLibrary: true);
+        var channel = new TitleKeys.Title(new[] { "nm:Series|scrubs|2001" });
+        var onlyTmdb = new TitleKeys.Title(new[] { "tmdb:s:1" });
+
+        Assert.True(LocalDuplicateFilter.SamePortalTitle(a, sameId));
+        Assert.False(LocalDuplicateFilter.SamePortalTitle(a, twin));
+        Assert.True(LocalDuplicateFilter.SamePortalTitle(a, channel));
+        Assert.False(LocalDuplicateFilter.SamePortalTitle(a, onlyTmdb));
+    }
+
+    [Fact]
+    public void Continue_watching_keeps_two_of_the_portals_copies()
+    {
+        var one = Next("Scrubs", false, 10, "id:A");
+        var two = Next("Scrubs", false, 10, "id:A");
+
+        Assert.Equal(new[] { one.Item, two.Item }, LocalDuplicateFilter.Keep(new[] { one, two }, latestFirst: true, sameEpisodeOnly: true, portalOnce: true));
     }
 
     [Fact]
@@ -341,20 +372,21 @@ public sealed class LocalDuplicateTests
     public void The_room_to_spare_is_the_stretch_again_and_at_least_ten(int limit, int expected)
         => Assert.Equal(expected, LocalDuplicateFilter.Spare(limit));
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Two_copies_of_the_same_kind_are_left_alone(bool latestFirst)
+    [Fact]
+    public void Two_copies_of_the_same_kind_are_left_alone_outside_next_up()
     {
         var one = Listed("El aro", false, "id:A");
         var two = Listed("El aro", false, "id:A");
         var localOne = Listed("The Matrix", true, "tmdb:m:603");
         var localTwo = Listed("The Matrix", true, "tmdb:m:603");
         var unknown = (new BaseItemDto { Id = Guid.NewGuid() }, TitleKeys.Title.None);
+        var all = new[] { one, two, localOne, localTwo, unknown };
 
-        Assert.Equal(
-            new[] { one.Item, two.Item, localOne.Item, localTwo.Item, unknown.Item1 },
-            LocalDuplicateFilter.Keep(new[] { one, two, localOne, localTwo, unknown }, latestFirst));
+        Assert.Equal(all.Select(a => a.Item1), LocalDuplicateFilter.Keep(all, latestFirst: false));
+        Assert.Equal(all.Select(a => a.Item1), LocalDuplicateFilter.Keep(all, latestFirst: true, sameEpisodeOnly: true));
+        Assert.Equal(all.Select(a => a.Item1), LocalDuplicateFilter.Keep(all, latestFirst: true));
+        // "Next Up" with watched marks shared: one of the portal's two; the two local ones both stay.
+        Assert.Equal(new[] { one.Item, localOne.Item, localTwo.Item, unknown.Item1 }, LocalDuplicateFilter.Keep(all, latestFirst: true, portalOnce: true));
     }
 
     [Fact]

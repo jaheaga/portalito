@@ -68,6 +68,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<Recent.BecauseYouWatched>();
         serviceCollection.AddSingleton<Following.LocalTitles>();
         serviceCollection.AddSingleton<Following.TitleKeys>();
+        serviceCollection.AddSingleton<Following.CopyIndex>();
+        serviceCollection.AddSingleton<Following.WatchShare>();
+        serviceCollection.AddHostedService(sp => sp.GetRequiredService<Following.WatchShare>());
         serviceCollection.AddSingleton<Users.UserSetup>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Users.UserSetup>());
         serviceCollection.AddScoped<MediaBrowser.Controller.Events.IEventConsumer<Jellyfin.Data.Events.Users.UserCreatedEventArgs>, Users.NewUserConsumer>();
