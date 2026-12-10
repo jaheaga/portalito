@@ -524,8 +524,9 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   local copy when the portal's is in the same answer.
 - **Watched everywhere** (`ShareWatchState`; `Following/WatchShare`, `CopyIndex`, `WatchShareTask`): Jellyfin keeps
   watch data per item; `WatchShare` listens to `UserDataSaved` and puts a watched (or unwatched) mark on the title's
-  other copies, found by `CopyIndex` (portal id, TMDB id, season and number). `WatchShareTask` is the pass over
-  everything already watched.
+  other copies, found by `CopyIndex` (portal id, TMDB id, season and number). `WatchShareTask` is a first pass over
+  everything already watched, then a daily pass over the change: items it didn't know (`watch-share.known`) and the saves left to share
+  (`WatchShare` keeps them in `watch-share.pending.json` across a restart).
 - **Direct HLS** (`DirectHlsUsers`, Wholphin only; `Following/DirectHlsFilter`, `KeyframeIndexes`,
   `Catalog/TsKeyframes`): a title's keyframes are indexed once from its TS packet headers -- the video PID from the
   PMT, a keyframe = a packet of it with `random_access_indicator`, its time the PES PTS (same 677/1,767/3,529 keyframes

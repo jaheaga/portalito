@@ -146,4 +146,38 @@ public sealed class WatchShareTests
         Assert.True(watched.Played);
         Assert.Equal(0, untouched.PlaybackPositionTicks);
     }
+
+    [Fact]
+    public void The_items_the_last_pass_knew_are_read_one_a_line()
+    {
+        var one = Guid.NewGuid();
+        var two = Guid.NewGuid();
+
+        var known = WatchShareTask.ParseKnown(one.ToString("N") + "\n\n  " + two.ToString("N") + "  \nbasura\n");
+
+        Assert.Equal(new HashSet<Guid> { one, two }, known);
+        Assert.Empty(WatchShareTask.ParseKnown(null));
+    }
+
+    [Fact]
+    public void What_arrived_is_what_the_last_pass_didnt_know()
+    {
+        var old = Guid.NewGuid();
+        var added = Guid.NewGuid();
+
+        Assert.Equal(new[] { added }, WatchShareTask.Arrived(new[] { old, added }, new HashSet<Guid> { old, Guid.NewGuid() }));
+    }
+
+    [Fact]
+    public void A_save_not_shared_yet_survives_a_restart_as_it_was()
+    {
+        var save = new WatchShare.Pending(Guid.NewGuid(), Guid.NewGuid(), UserDataSaveReason.TogglePlayed, true, Aired, 2, DateTime.UtcNow);
+
+        var back = System.Text.Json.JsonSerializer.Deserialize<List<WatchShare.Pending>>(System.Text.Json.JsonSerializer.Serialize(new[] { save }))!.Single();
+
+        Assert.Equal(save, back);
+        Assert.True(back.Saved.Played);
+        Assert.Equal(Aired, back.Saved.LastPlayedDate);
+        Assert.Equal(2, back.Saved.PlayCount);
+    }
 }

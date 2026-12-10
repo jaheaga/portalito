@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.3.0 — 2026-12-10
+
+### Changed
+
+- **"Unificar vistos Portalito" goes over everything only once.** The first pass marks the copies of every title each
+  person has watched (on the family server: over an hour). After it the task runs daily and looks only at the
+  change: the copies that arrived since the last pass -- a title added to another library, a local file -- get the
+  mark their other copies have (an arrival is an item the last pass didn't know, kept in
+  `portalito/watch-share.known`; not one with a recent date, since a library copy is dated by its premiere), and a
+  save that couldn't be shared is tried again. Seconds. Deleting `portalito/watch-share.done` starts over.
+
+### Fixed
+
+- **A watched mark saved just before a restart is no longer lost.** What was left to share is kept on disk when the
+  server stops and shared on the next start.
+
 ## 1.3.2.0 — 2026-12-10
 
 ### Added
