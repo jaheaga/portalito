@@ -31,10 +31,23 @@ public sealed class WatchShare : IHostedService
     private readonly MediaBrowser.Common.Configuration.IApplicationPaths _paths;
     private readonly MediaBrowser.Model.Tasks.ITaskManager _tasks;
     private readonly ILogger<WatchShare> _logger;
-    private readonly Channel<(Guid User, Guid Item, UserDataSaveReason Reason, UserItemData Saved)> _queue = Channel.CreateUnbounded<(Guid, Guid, UserDataSaveReason, UserItemData)>();
+    private readonly Channel<Pending> _queue = Channel.CreateUnbounded<Pending>();
+
+    // The saves not shared yet, by person and title (a later save of the same title replaces an earlier one): kept on
+    // disk across a restart (<see cref="PendingPath"/>) so none is lost, and retried by the daily pass if sharing failed.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid User, Guid Item), Pending> _pending = new();
     // Set on the thread that is saving a copy: Jellyfin raises the saved event inside the save, on that thread.
     [ThreadStatic]
     private static bool _sharing;
+
+    /// <summary>A save to share: who, which title, why, the mark as it was saved, and when.</summary>
+    internal sealed record Pending(Guid User, Guid Item, UserDataSaveReason Reason, bool Played, DateTime? LastPlayedDate, int PlayCount, DateTime At, int Attempts = 0)
+    {
+        public UserItemData Saved => new() { Key = string.Empty, Played = Played, LastPlayedDate = LastPlayedDate, PlayCount = PlayCount };
+    }
+
+    /// <summary>Where the saves not shared yet are kept while the server is down.</summary>
+    internal static string PendingPath(string dataPath) => Path.Combine(dataPath, "portalito", "watch-share.pending.json");
 
     private CancellationTokenSource? _stopping;
     private Task? _worker;
@@ -63,6 +76,16 @@ public sealed class WatchShare : IHostedService
         var token = _stopping.Token;
         _worker = Task.Run(() => WorkAsync(token), CancellationToken.None);
         _userData.UserDataSaved += OnUserDataSaved;
+
+        // What was left to share when the server stopped, in the order it was saved (dropped with the setting off).
+        foreach (var left in LoadPending())
+        {
+            if (Plugin.Instance?.Configuration is { ShareWatchState: true })
+            {
+                _pending[(left.User, left.Item)] = left;
+                _queue.Writer.TryWrite(left);
+            }
+        }
 
         // The first start with the setting, or the setting turned on: the pass over everything, once the server is up.
         FirstPass(TimeSpan.FromMinutes(3), token);
@@ -99,16 +122,22 @@ public sealed class WatchShare : IHostedService
             CancellationToken.None);
     }
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
         _userData.UserDataSaved -= OnUserDataSaved;
+
+        // The worker stops first, so what is kept is what is really left.
+        _stopping?.Cancel();
+        if (_worker is { } worker)
+        {
+            await Task.WhenAny(worker, Task.Delay(TimeSpan.FromSeconds(5), CancellationToken.None)).ConfigureAwait(false);
+        }
+
+        SavePending();
         if (Plugin.Instance is { } plugin)
         {
             plugin.ConfigurationChanged -= OnConfigurationChanged;
         }
-
-        _stopping?.Cancel();
-        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -135,7 +164,7 @@ public sealed class WatchShare : IHostedService
         {
             // What was saved, as it was: by the time it is shared, a later save may have changed the title again (marked
             // on one copy and unmarked on another a moment later), and the saves are shared in the order they were made.
-            _queue.Writer.TryWrite((e.UserId, e.Item.Id, e.SaveReason, Snapshot(e.UserData)));
+            Enqueue(new Pending(e.UserId, e.Item.Id, e.SaveReason, e.UserData.Played, e.UserData.LastPlayedDate, e.UserData.PlayCount, DateTime.UtcNow));
         }
     }
 
@@ -143,23 +172,115 @@ public sealed class WatchShare : IHostedService
     {
         try
         {
-            await foreach (var (userId, itemId, reason, saved) in _queue.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            await foreach (var next in _queue.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
+                // A later decision on the same title is waiting (marked, then unmarked): this one is out of date. A
+                // later save of anything else (a favourite) doesn't make a mark out of date.
+                if (_pending.TryGetValue((next.User, next.Item), out var latest) && latest != next && Decided(latest.Reason) && latest.At >= next.At)
+                {
+                    continue;
+                }
+
+                if (Plugin.Instance?.Configuration is not { ShareWatchState: true })
+                {
+                    _pending.TryRemove(new KeyValuePair<(Guid, Guid), Pending>((next.User, next.Item), next));
+                    continue;
+                }
+
                 try
                 {
-                    if (_users.GetUserById(userId) is { } user && _library.GetItemById(itemId) is { } item)
+                    if (_users.GetUserById(next.User) is { } user && _library.GetItemById(next.Item) is { } item)
                     {
-                        Share(user, item, ByHand(reason), cancellationToken, saved: saved, decided: Decided(reason));
+                        // A save shared late (retried, or left from before a restart) doesn't override copies touched since.
+                        var fresh = DateTime.UtcNow - next.At < TimeSpan.FromMinutes(5);
+                        Share(user, item, ByHand(next.Reason), cancellationToken, saved: next.Saved, decided: fresh && Decided(next.Reason));
                     }
+
+                    // Done (or gone: a user or title that no longer exists) -- unless a later save of it is waiting.
+                    _pending.TryRemove(new KeyValuePair<(Guid, Guid), Pending>((next.User, next.Item), next));
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _logger.LogWarning(ex, "Couldn't share the watched mark of {Item} with its copies", itemId);
+                    var again = next with { Attempts = next.Attempts + 1 };
+                    if (again.Attempts >= MaxAttempts)
+                    {
+                        _pending.TryRemove(new KeyValuePair<(Guid, Guid), Pending>((next.User, next.Item), next));
+                        _logger.LogWarning(ex, "Couldn't share the watched mark of {Item} with its copies after {Attempts} tries; giving up on it", next.Item, again.Attempts);
+                    }
+                    else
+                    {
+                        _pending.TryUpdate((next.User, next.Item), again, next);
+                        _logger.LogWarning(ex, "Couldn't share the watched mark of {Item} with its copies; trying again with the daily pass", next.Item);
+                    }
                 }
             }
         }
         catch (OperationCanceledException)
         {
+        }
+    }
+
+    /// <summary>How many times a save is tried before it is given up on.</summary>
+    internal const int MaxAttempts = 5;
+
+    private void Enqueue(Pending save)
+    {
+        _pending[(save.User, save.Item)] = save;
+        _queue.Writer.TryWrite(save);
+    }
+
+    /// <summary>Queues again what couldn't be shared (the daily pass); how many.</summary>
+    public int RetryPending()
+    {
+        var left = _pending.Values.Where(p => DateTime.UtcNow - p.At > TimeSpan.FromMinutes(5)).OrderBy(p => p.At).ToList();
+        foreach (var save in left)
+        {
+            _queue.Writer.TryWrite(save);
+        }
+
+        return left.Count;
+    }
+
+    private void SavePending()
+    {
+        var path = PendingPath(_paths.DataPath);
+        try
+        {
+            var left = _pending.Values.OrderBy(p => p.At).ToList();
+            if (left.Count == 0)
+            {
+                File.Delete(path);
+                return;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(left));
+            _logger.LogInformation("Watched marks: {Count} not shared yet, kept for the next start", left.Count);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Watched marks: couldn't keep the {Count} not shared yet ({Reason})", _pending.Count, ex.Message);
+        }
+    }
+
+    private IReadOnlyList<Pending> LoadPending()
+    {
+        var path = PendingPath(_paths.DataPath);
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return Array.Empty<Pending>();
+            }
+
+            var left = System.Text.Json.JsonSerializer.Deserialize<List<Pending>>(File.ReadAllText(path)) ?? new List<Pending>();
+            File.Delete(path);
+            return left.OrderBy(p => p.At).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            _logger.LogWarning("Watched marks: couldn't read what was left to share ({Reason})", ex.Message);
+            return Array.Empty<Pending>();
         }
     }
 
@@ -229,6 +350,34 @@ public sealed class WatchShare : IHostedService
         }
 
         return changed;
+    }
+
+    /// <summary>
+    /// Gives <paramref name="item"/> (a copy that arrived late: a title added to another library, a local file) the
+    /// watched mark its other copies have for <paramref name="user"/>: the latest one watched; whether it changed. Left
+    /// alone if it is watched already or someone touched it since (<see cref="Untouched"/>).
+    /// </summary>
+    public bool Pull(Jellyfin.Database.Implementations.Entities.User user, BaseItem item, IReadOnlyList<BaseItem> copies, CancellationToken cancellationToken)
+    {
+        var watched = copies
+            .Select(c => _userData.GetUserData(user, c))
+            .Where(d => d is { Played: true })
+            .MaxBy(d => d!.LastPlayedDate ?? DateTime.MinValue);
+        if (watched is null || _userData.GetUserData(user, item) is not { } data || !Untouched(data, watched) || !Apply(watched, data, unmark: false))
+        {
+            return false;
+        }
+
+        _sharing = true;
+        try
+        {
+            _userData.SaveUserData(user, item, data, UserDataSaveReason.Import, cancellationToken);
+            return true;
+        }
+        finally
+        {
+            _sharing = false;
+        }
     }
 
     /// <summary>
