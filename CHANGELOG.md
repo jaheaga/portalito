@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.1.1 — 2026-12-10
+
+### Fixed
+
+- **A show in a local library and in the portal no longer shows twice in "Next Up" on a home row.** The home row asks
+  for the first 24, and a list cut by its limit was left as it came -- so someone with more next episodes than that
+  kept both copies. A page is now cut from the list after the copies are taken out, so it stays full and later pages
+  don't repeat. And when both copies are at the same episode, the one shown is the portal's (it was whichever
+  Jellyfin listed first); at different episodes it is still the one watched last.
+
 ## 1.3.1.0 — 2026-12-10
 
 ### Added

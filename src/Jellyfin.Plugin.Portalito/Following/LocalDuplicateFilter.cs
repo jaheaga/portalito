@@ -11,12 +11,12 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// Shows a title once where Jellyfin lists a person's next episodes, what they are in the middle of and what is similar
 /// to a title: when an answer holds a local copy (<c>LocalDuplicateLibraries</c>) and the portal's copy of the same
 /// title, one is left out -- someone who watched a show in both would otherwise get it twice in "Next Up". In "Next Up"
-/// and "Continue watching", which Jellyfin lists latest first, the one kept is the one watched last (in "Continue
-/// watching" only the same episode or movie counts: two episodes someone is in the middle of both stay); in "More like
-/// this" and the suggestions, the portal's. An episode played from the channel's own folders carries no show, so it
+/// the portal's stays when both copies are at the same episode, else the one watched last (Jellyfin lists it first);
+/// in "Continue watching" only the same episode or movie counts and the one watched last stays (two episodes someone
+/// is in the middle of both stay); in "More like this" and the suggestions, the portal's. An episode played from the channel's own folders carries no show, so it
 /// isn't told from a local copy. A local copy that is alone in the
-/// answer stays. Of "Next Up" and "Continue watching", which apps page through, only a whole answer is touched
-/// (<see cref="SearchDedupFilter.WholeAnswer"/>); the other two are a handful of titles asked once. Search has its own
+/// answer stays. A page is cut from the list without its copies (the list is asked for from its start), so pages
+/// stay full and don't repeat. Search has its own
 /// filter (<see cref="SearchDedupFilter"/>). Does nothing while the setting is empty.
 /// </summary>
 public sealed class LocalDuplicateFilter : IAsyncActionFilter
@@ -27,21 +27,88 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
-        var done = await next().ConfigureAwait(false);
         var action = context.ActionDescriptor as ControllerActionDescriptor;
-        if (IsListed(action)
-            && Plugin.Instance?.Configuration is { } config
-            && done.Result is ObjectResult { Value: QueryResult<BaseItemDto> { Items.Count: > 1 } result } answer
-            && (!IsLatestFirst(action) || SearchDedupFilter.WholeAnswer(context, result))
-            && _titles.Scope(config) is { Local: not null } scope)
+        var scope = IsListed(action) && Plugin.Instance?.Configuration is { } config
+                    && LocalFillTask.Names(config.LocalDuplicateLibraries).Count > 0 && !OneSeries(context.ActionArguments)
+            ? _titles.Scope(config)
+            : null;
+        if (scope?.Local is null)
         {
-            var kept = Keep(result.Items.Select(dto => (dto, scope.Of(TitleOf(dto)))).ToList(), IsLatestFirst(action), IsResume(action));
-            if (kept.Count < result.Items.Count)
-            {
-                answer.Value = new QueryResult<BaseItemDto>(result.StartIndex, Math.Max(kept.Count, result.TotalRecordCount - (result.Items.Count - kept.Count)), kept);
-            }
+            await next().ConfigureAwait(false);
+            return;
+        }
+
+        // A page is cut from the list without its copies, not from Jellyfin's: the list is asked for from its start,
+        // past the page and with room to spare, the copies are taken out, and the page is what is left at its place.
+        // (A home row asks for 24 of someone's 70 next episodes: touched as it came it would be short, which reads as
+        // the whole list; and a second page would repeat what the first one pulled up.) A page too far down to ask
+        // the whole way for is left as it is.
+        // Not every page can be cut that way: one too far down to ask the whole way for, and a later page of a list
+        // that isn't latest first (which copy stays there depends on how much of the list is seen). Those are left as
+        // they come unless they are the whole answer (<see cref="SearchDedupFilter.WholeAnswer"/>), as before.
+        var page = Page(context.ActionArguments);
+        var window = 0;
+        if (page is { } asked && (asked.Start + (long)asked.Limit > MaxWindow || (asked.Start > 0 && !IsLatestFirst(action))))
+        {
+            page = null;
+        }
+        else if (page is { } cutFrom)
+        {
+            window = cutFrom.Start + cutFrom.Limit + Spare(cutFrom.Start + cutFrom.Limit);
+            context.ActionArguments["startIndex"] = 0;
+            context.ActionArguments["limit"] = window;
+        }
+
+        var done = await next().ConfigureAwait(false);
+        if (done.Result is not ObjectResult { Value: QueryResult<BaseItemDto> result } answer
+            || (page is null && !SearchDedupFilter.WholeAnswer(context, result)))
+        {
+            return;
+        }
+
+        var items = result.Items;
+        var kept = items.Count > 1
+            ? Keep(items.Select(dto => (dto, scope.Of(TitleOf(dto)))).ToList(), IsLatestFirst(action), IsResume(action))
+            : items;
+        var dropped = items.Count - kept.Count;
+        if (page is { } cut)
+        {
+            kept = kept.Skip(cut.Start).Take(cut.Limit).ToList();
+        }
+
+        if (page is not null || dropped > 0)
+        {
+            var start = page?.Start ?? result.StartIndex;
+            var uncounted = page is not null && items.Count >= window && result.TotalRecordCount == items.Count;
+            answer.Value = new QueryResult<BaseItemDto>(start, Total(result.TotalRecordCount, dropped, start, kept.Count, uncounted), kept);
         }
     }
+
+    /// <summary>
+    /// The total to report: Jellyfin's less the copies taken out. None when Jellyfin gave none (the app asked not to
+    /// count); and where its "total" is just how many it returned -- a full stretch that says it is all there is
+    /// (<paramref name="uncounted"/>: "More like this") -- how many are returned now.
+    /// </summary>
+    internal static int Total(int reported, int dropped, int start, int returned, bool uncounted)
+        => reported == 0 ? 0
+            : uncounted ? start + returned
+            : Math.Max(start + returned, reported - dropped);
+
+    /// <summary>The longest stretch of a list (page start + page size) that is asked for whole to cut a page from.</summary>
+    internal const int MaxWindow = 500;
+
+    /// <summary>The page a request asks for, or null when it has no limit (the whole list).</summary>
+    internal static (int Start, int Limit)? Page(IDictionary<string, object?> arguments)
+        => arguments.TryGetValue("limit", out var l) && l is int limit and > 0
+            ? (arguments.TryGetValue("startIndex", out var s) && s is int start and > 0 ? start : 0, limit)
+            : null;
+
+    /// <summary>Whether the request is about one series (the next episode of the show someone is watching): nothing to tell apart.</summary>
+    internal static bool OneSeries(IDictionary<string, object?> arguments)
+        => arguments.TryGetValue("seriesId", out var series) && series is Guid id && id != Guid.Empty;
+
+    /// <summary>How many more items than the page a list is asked for: as many again (every one could have a copy), at least ten.</summary>
+    internal static int Spare(int size) => Math.Max(10, size);
 
     /// <summary>"Next Up", "Continue watching", "More like this" and the suggestions.</summary>
     internal static bool IsListed(ControllerActionDescriptor? action)
@@ -63,27 +130,59 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
         => dto.Type is BaseItemKind.Episode or BaseItemKind.Season && dto.SeriesId is { } series ? series : dto.Id;
 
     /// <summary>
-    /// The items with a title that is there as a local copy and as the portal's shown once, in their order. Latest
-    /// first: the copy listed first stays (it is the one watched last). Otherwise the portal's stays. Two copies of the
-    /// same kind are never touched, and in "Continue watching" (<paramref name="sameEpisodeOnly"/>) neither are two
-    /// different episodes of a show: each is something the person is in the middle of.
+    /// The items with a title that is there as a local copy and as the portal's shown once, in their order.
+    /// "More like this" and the suggestions: the portal's stays. "Next Up" (latest first): the two copies at the same
+    /// episode are the same place in the show, and the portal's stays, where the local one was; at different episodes
+    /// the one listed first stays (it is the one watched last). "Continue watching" (<paramref name="sameEpisodeOnly"/>):
+    /// only the same episode or movie counts, the one listed first stays, and two different episodes of a show both
+    /// stay: each is something the person is in the middle of. Two copies of the same kind are never touched.
     /// </summary>
     internal static IReadOnlyList<BaseItemDto> Keep(IReadOnlyList<(BaseItemDto Item, TitleKeys.Title Title)> items, bool latestFirst, bool sameEpisodeOnly = false)
     {
+        // The same episode: both numbered alike (two unnumbered specials aren't known to be the same one). Two movies
+        // of one title are the same movie.
+        static bool SameNumbers(BaseItemDto a, BaseItemDto b)
+            => a.Type is not BaseItemKind.Episode && b.Type is not BaseItemKind.Episode
+                ? a.IndexNumber == b.IndexNumber && a.ParentIndexNumber == b.ParentIndexNumber
+                : a.IndexNumber is not null && a.IndexNumber == b.IndexNumber && a.ParentIndexNumber == b.ParentIndexNumber;
         var kept = new List<(BaseItemDto Item, TitleKeys.Title Title)>(items.Count);
+        var replaced = new List<(BaseItemDto Item, TitleKeys.Title Title)>();
         foreach (var (item, title) in items)
         {
             bool Other((BaseItemDto Item, TitleKeys.Title Title) other)
                 => other.Title.Local != title.Local
                    && (title.Local ? TitleKeys.Same(title, other.Title) : TitleKeys.Same(other.Title, title))
-                   && (!sameEpisodeOnly || (other.Item.ParentIndexNumber == item.ParentIndexNumber && other.Item.IndexNumber == item.IndexNumber));
+                   && (!sameEpisodeOnly || SameNumbers(other.Item, item));
 
-            // Latest first: against the ones kept so far only -- a copy already left out doesn't take the kept copy's
-            // later episodes with it.
-            var dropped = title.Keys.Count > 0 && (latestFirst ? kept.Any(Other) : title.Local && items.Any(Other));
-            if (!dropped)
+            if (title.Keys.Count == 0)
             {
                 kept.Add((item, title));
+            }
+            else if (!latestFirst)
+            {
+                if (!(title.Local && items.Any(Other)))
+                {
+                    kept.Add((item, title));
+                }
+            }
+            else if (!title.Local && replaced.Any(r => TitleKeys.Same(r.Title, title) && SameNumbers(r.Item, item)))
+            {
+                // Another copy of the portal's at the episode a local copy already gave its place for: one is enough.
+            }
+            else
+            {
+                // Against the ones kept so far only: a copy already left out doesn't take the kept copy's later
+                // episodes with it.
+                var twin = kept.FindIndex(Other);
+                if (twin < 0)
+                {
+                    kept.Add((item, title));
+                }
+                else if (!sameEpisodeOnly && !title.Local && SameNumbers(kept[twin].Item, item))
+                {
+                    replaced.Add(kept[twin]);
+                    kept[twin] = (item, title); // Next Up, both at the same episode: the portal's, in the local one's place
+                }
             }
         }
 
