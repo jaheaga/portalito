@@ -49,8 +49,14 @@ public static class WholphinHome
     /// The home for a user whose libraries, in their order, are <paramref name="libraries"/>; with
     /// <paramref name="featured"/>, it opens on "Destacados": their first "Para ti" titles as wide cards ("Para ti"'s size), so the
     /// app's header shows the first one's backdrop, logo and synopsis like a banner.
+    /// <paramref name="hideWatched"/>: a library's row leaves out what the person has watched -- a movie watched, a
+    /// series finished (one under way stays, as in "Continue watching"; a movie watched before and being watched again
+    /// is out too, and is in "Continue watching"). Wholphin's own library row ("ByParent") can't
+    /// filter, so such a row is read as a plain item list of the library, newest first, unwatched only: what the web
+    /// client's "Recently added" rows already do (Jellyfin's "hide watched in latest", on for everyone). "Top 10 de hoy"
+    /// is a ranking and keeps every title.
     /// </summary>
-    public static string Build(IReadOnlyList<HomeLibrary> libraries, bool featured = false, IReadOnlyList<string>? because = null)
+    public static string Build(IReadOnlyList<HomeLibrary> libraries, bool featured = false, IReadOnlyList<string>? because = null, bool hideWatched = false)
     {
         because ??= Array.Empty<string>();
 
@@ -122,6 +128,18 @@ public static class WholphinHome
                 case HomeRowKind.Live:
                     rows.Add(ByParent(library.Id, Options(110, "SQUARE", "PRIMARY", titles: true, scale: "FIT")));
                     break;
+                case HomeRowKind.Library when hideWatched:
+                    var unwatched = Row("CustomEndpoint", Options(172, "TALL", "PRIMARY"));
+                    unwatched["title"] = library.Title ?? string.Empty;
+                    unwatched["endpoint"] = "Items";
+                    unwatched["query"] = Query(
+                        ("parentId", library.Id.ToString("N", CultureInfo.InvariantCulture)),
+                        ("sortBy", "DateCreated"),
+                        ("sortOrder", "Descending"),
+                        ("isPlayed", "false"),
+                        ("limit", "60"));
+                    rows.Add(unwatched);
+                    break;
                 case HomeRowKind.Library:
                     rows.Add(ByParent(library.Id, Options(172, "TALL", "PRIMARY")));
                     break;
@@ -162,7 +180,16 @@ public static class WholphinHome
         var now = DateTime.UtcNow;
         if (Classified.TryGetValue(library.Id, out var known) && now - known.At < TimeSpan.FromMinutes(1))
         {
-            return known.Kind with { Title = known.Kind.Kind == HomeRowKind.ForYou ? library.PhysicalLocations.Select(ForYou.TitleFor).FirstOrDefault() : known.Kind.Title };
+            // The title as it is now (a library renamed within the minute), not as it was kept.
+            return known.Kind with
+            {
+                Title = known.Kind.Kind switch
+                {
+                    HomeRowKind.ForYou => library.PhysicalLocations.Select(ForYou.TitleFor).FirstOrDefault(),
+                    HomeRowKind.Library or HomeRowKind.Wide => library.Name,
+                    _ => known.Kind.Title,
+                },
+            };
         }
 
         var kind = ClassifyNow(library);
@@ -197,7 +224,7 @@ public static class WholphinHome
 
         return library.CollectionType switch
         {
-            CollectionType.movies or CollectionType.tvshows or CollectionType.homevideos or null => new HomeLibrary(library.Id, HomeRowKind.Library, IsNew: Has("portalito-novedades-*.txt")),
+            CollectionType.movies or CollectionType.tvshows or CollectionType.homevideos or null => new HomeLibrary(library.Id, HomeRowKind.Library, library.Name, IsNew: Has("portalito-novedades-*.txt")),
             _ => new HomeLibrary(library.Id, HomeRowKind.Skip),
         };
     }

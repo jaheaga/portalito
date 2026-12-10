@@ -222,7 +222,7 @@ public sealed partial class HomeTitlesMiddleware
 
                 // Only rows already worked out: the home answers at once, new ones show the next time it's opened.
                 var titles = config.BecauseYouWatchedRows ? because.RowsIfReady(user).Select(r => r.Title).ToList() : new List<string>();
-                return Task.FromResult(WholphinHome.Build(WholphinHome.Libraries(user, views), config.FeaturedRow, titles));
+                return Task.FromResult(WholphinHome.Build(WholphinHome.Libraries(user, views), config.FeaturedRow, titles, config.HideWatchedInRows));
             }).ConfigureAwait(false);
             return;
         }
