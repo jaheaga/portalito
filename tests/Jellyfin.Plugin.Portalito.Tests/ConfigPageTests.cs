@@ -323,6 +323,87 @@ public class ConfigPageTests
     }
 
     [Fact]
+    public void Picked_names_are_written_as_the_server_reads_them()
+    {
+        var engine = Pure();
+
+        // ',' or ';' between names, as LocalFillTask.Names and StreamSubtitlesFilter.Includes split them.
+        Assert.Equal("Ana|Luis|*", engine.Evaluate("PortalitoConfig.names(' Ana; Luis ,, * ').join('|')").AsString());
+        Assert.Equal("Ana, Luis, Eva", engine.Evaluate("PortalitoConfig.toggleName('Ana, Luis', 'Eva', true)").AsString());
+        // Names compare in any case, the others keep their order, and none is listed twice.
+        Assert.Equal("Luis", engine.Evaluate("PortalitoConfig.toggleName('Ana, Luis', 'ANA', false)").AsString());
+        Assert.Equal("Luis, ana", engine.Evaluate("PortalitoConfig.toggleName('Ana, Luis', 'ana', true)").AsString());
+        // "Everyone" is the name '*': on or off, the people picked one by one stay in the list.
+        Assert.Equal("Ana, Luis, *", engine.Evaluate("PortalitoConfig.toggleName('Ana; Luis', '*', true)").AsString());
+        Assert.Equal("Ana, Luis", engine.Evaluate("PortalitoConfig.toggleName('Ana, *, Luis', '*', false)").AsString());
+        Assert.Equal(string.Empty, engine.Evaluate("PortalitoConfig.toggleName('Ana', 'Ana', false)").AsString());
+    }
+
+    [Fact]
+    public void The_search_wants_every_word_in_any_case_and_without_accents()
+    {
+        var engine = Pure();
+
+        Assert.True(engine.Evaluate("PortalitoConfig.matches('Películas de anime: up to 150 titles', 'ANIME peliculas')").AsBoolean());
+        Assert.False(engine.Evaluate("PortalitoConfig.matches('Películas de anime', 'anime series')").AsBoolean());
+        Assert.True(engine.Evaluate("PortalitoConfig.matches('Direct playback DirectHlsUsers', 'directhls')").AsBoolean());
+    }
+
+    /// <summary>The values of <paramref name="attribute"/> on the page's markup.</summary>
+    private static string[] Tagged(string attribute)
+        => Regex.Matches(Html.Value, $@"<\w+[^>]*\s{attribute}=""(\w+)""").Select(m => m.Groups[1].Value).ToArray();
+
+    [Fact]
+    public void A_setting_that_waits_on_another_names_a_switch_or_a_key_on_the_page()
+    {
+        var registry = Registry().ToDictionary(f => f.Id, f => f.Type);
+
+        Assert.NotEmpty(Tagged("data-needs"));
+        Assert.All(Tagged("data-needs"), id => Assert.Equal("bool", registry.GetValueOrDefault(id)));
+        Assert.NotEmpty(Tagged("data-needs-key"));
+        Assert.All(Tagged("data-needs-key"), id => Assert.Equal("text", registry.GetValueOrDefault(id)));
+        // The script marks the cards of the libraries TMDB builds with the same key.
+        Assert.Contains("desc.setAttribute('data-needs-key', 'TmdbApiKey')", Html.Value);
+    }
+
+    [Fact]
+    public void Pickers_are_on_text_settings_and_offer_everyone_only_where_the_server_reads_it()
+    {
+        var registry = Registry().ToDictionary(f => f.Id, f => f.Type);
+        var pickers = Regex.Matches(Html.Value, @"<input\s+id=""(\w+)""\s+type=""text""[^>]*\sdata-pick=""(\w+)""([^>]*)>")
+            .Select(m => (Id: m.Groups[1].Value, Kind: m.Groups[2].Value, Everyone: m.Groups[3].Value.Contains("data-everyone", StringComparison.Ordinal)))
+            .ToArray();
+
+        Assert.Equal(Tagged("data-pick").Length, pickers.Length); // each one is a text input, id and type first
+        Assert.All(pickers, p => Assert.Equal("text", registry.GetValueOrDefault(p.Id)));
+        Assert.Equal(
+            new[] { nameof(PluginConfiguration.DirectHlsUsers), nameof(PluginConfiguration.LiveFirstUsers), nameof(PluginConfiguration.StreamSubtitlesUsers) },
+            pickers.Where(p => p.Kind == "users").Select(p => p.Id).Order());
+        Assert.Equal(
+            new[] { nameof(PluginConfiguration.LocalDuplicateLibraries), nameof(PluginConfiguration.LocalFillLibraries) },
+            pickers.Where(p => p.Kind == "libraries").Select(p => p.Id).Order());
+        // "*" means everyone to StreamSubtitlesFilter.Includes, which reads these two; the live-first list is plain names.
+        Assert.Equal(
+            new[] { nameof(PluginConfiguration.DirectHlsUsers), nameof(PluginConfiguration.StreamSubtitlesUsers) },
+            pickers.Where(p => p.Everyone).Select(p => p.Id).Order());
+    }
+
+    [Fact]
+    public void Every_visible_setting_is_a_row_the_search_can_find()
+    {
+        // The search and the card layout go by the ptl-setting class on a control's container (inputContainer,
+        // checkboxContainer, selectContainer). The hidden inputs and the catalog pickers are placed by the script.
+        var hidden = Controls().Where(c => c.Value == "hidden").Select(c => c.Key).ToHashSet();
+        var scripted = ScriptedSelects().ToHashSet();
+        foreach (var (id, _) in Registry().Where(f => !hidden.Contains(f.Id) && !scripted.Contains(f.Id)))
+        {
+            var at = Regex.Match(Html.Value, $@"<(input|select|textarea)\s+id=""{id}""").Index;
+            var container = Regex.Match(Html.Value[..at], @"<div class=""([^""]*Container[^""]*)""", RegexOptions.RightToLeft);
+            Assert.True(container.Success && container.Groups[1].Value.Split(' ').Contains("ptl-setting"), $"{id} is not inside a ptl-setting container");
+        }
+    }
+
+    [Fact]
     public void Playback_source_options_are_the_modes()
     {
         var select = Regex.Match(Html.Value, @"<select id=""PlaybackSource"".*?</select>", RegexOptions.Singleline).Value;
