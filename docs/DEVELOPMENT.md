@@ -66,10 +66,17 @@ Test data must be synthetic (neutral hosts like `host-a.test`, keys like `Portal
 
 1. `Configuration/PluginConfiguration.cs` — the property, `= string.Empty` (never a real default), with a doc
    comment.
-2. `Configuration/configPage.html` — a control in the right tab (`<input id="X" type="text|password|url|checkbox" ...>`
+2. `Configuration/configPage.html` — a control in the card it belongs to (`<input id="X" type="text|password|url|checkbox" ...>`
    with `id` first, `type="password"` for secrets; `<textarea>` for a list), and `['X', 'text|bool|select|list']` in the
    script's field registry (`var fields = [...]`), which load, save, import, export and the unsaved-changes check all
-   walk. `ConfigPageTests` fails if either is missing or they disagree on the kind.
+   walk. `ConfigPageTests` fails if either is missing or they disagree on the kind. On the page:
+   - the control's container carries `ptl-setting` (the search and the card layout go by it);
+   - the description's first sentence says what the setting does; the rest goes in `<span class="ptl-extra">`
+     (opened with "More");
+   - `data-needs="OtherSwitch"` on the container when it does nothing while that switch is off, `data-needs-key="TmdbApiKey"`
+     when it needs that key;
+   - `data-pick="users"` or `data-pick="libraries"` on a text input that lists names (`data-everyone="true"` when `*`
+     means everyone): the page then offers the server's own to tick.
 3. `PortalitoRuntime.Fingerprint` — add the field, or saving it won't take effect until a restart.
 4. If the portal client needs it: `Portal/PortalOptions.cs` (record property + `FromConfiguration`).
 5. `.env.example` — a blank `PORTALITO_*` key (the import box matches keys loosely, so the derived name works).

@@ -1,10 +1,16 @@
 # Configuration reference
 
 All settings live on **Dashboard → Plugins → Portalito** and are persisted by Jellyfin in the plugin's
-config XML. The page has five tabs -- **Connection** (portal, account, device; protocol details folded under
-*Advanced* sections), **Home & libraries**, **Channel** (TMDB, Destacado, guide), **IPTV** and **Maintenance**
-(import/export, network, signing secret) -- a status strip at the top (last connection test, libraries on, library
-sync) and a Save bar that stays at the bottom and says when there are unsaved changes. Nothing service-specific is baked into the build: every field defaults to empty (or `false`) — the one
+config XML. The page has seven tabs -- **Connection** (portal, account, device, the TMDB and fanart.tv keys; protocol
+details folded under *Advanced*), **Home screen** (order and look of the rows, Wholphin), **Libraries** (which
+home-screen libraries exist, this server's own libraries, watched marks), **Playback**, **Channel** (Destacado, channel
+image, guide), **IPTV** and **Users & server** (users, import/export, network, signing secret). Each tab is a few cards,
+one subject each; a description shows its first sentence and opens the rest with **More**. Above the tabs: **Find a
+setting** (searches every tab by name, explanation or setting id), a status strip (last connection test, a missing TMDB
+key, libraries on, library sync) and, while a new server still lacks something, the steps left to set it up. Settings
+that list people or libraries show the server's own as buttons to tick (**Type names instead** brings the text box
+back); a setting that depends on another one, or on the TMDB key, says so while that is off or missing. The Save bar
+stays at the bottom, counts the unsaved changes and can discard them. Nothing service-specific is baked into the build: every field defaults to empty (or `false`) — the one
 exceptions are `FeaturedRows`, whose default is a set of generic TMDB lists, and `LiveLibraryFolders` (`Colombia; Deportes`) — and the plugin is inert until
 the required ones are set. Saving takes effect immediately — no restart.
 
@@ -51,7 +57,7 @@ through the plugin, so the credentials never reach a client.
 | `XtreamBaseUrl` | `PORTALITO_XTREAM_BASE_URL` | The Xtream panel URL, scheme and port included, e.g. `http://host:8080`. No trailing slash. |
 | `XtreamUsername`, `XtreamPassword` | `PORTALITO_XTREAM_USERNAME`, `…_PASSWORD` | The IPTV account credentials. |
 | `PlaybackSource` | `PORTALITO_PLAYBACK_SOURCE` | Which source a title plays from — decided here, never at playback. One of `PortalOnly` (default), `IptvOnly`, `PortalThenIptv`, `IptvThenPortal`, `Auto`. The two "Then" modes serve the primary and fall back to the backup only if the primary can't be resolved; `Auto` lets the source-health task pick the primary from whichever source is reachable. |
-| `IptvLiveLibraryFolders` | `PORTALITO_IPTV_LIVE_LIBRARY_FOLDERS` | Empty by default. The account's **live categories** kept as home-screen libraries, one each ("En vivo · Name"), after the portal's own live ones: for channels the portal doesn't carry. `;`-separated category names, matched in any case with accents and the symbols panels decorate names with optional, each optionally `Category = Name to show` (without one, the category's own name minus its symbols). On the page (**Home & libraries**) the account's categories are checkboxes with their channel counts, and a ticked one has a box for its row's name. Works like `LiveLibraryFolders` below — one copy of each channel first, logo cards, never in "Continue watching" — with the channel names cleaned of country, quality and operator tags. Independent of `PlaybackSource` and of the "TV IPTV" tab. A category the account doesn't list is skipped (its library is kept as it was); one that would be named like another library isn't built. |
+| `IptvLiveLibraryFolders` | `PORTALITO_IPTV_LIVE_LIBRARY_FOLDERS` | Empty by default. The account's **live categories** kept as home-screen libraries, one each ("En vivo · Name"), after the portal's own live ones: for channels the portal doesn't carry. `;`-separated category names, matched in any case with accents and the symbols panels decorate names with optional, each optionally `Category = Name to show` (without one, the category's own name minus its symbols). On the page (**Libraries**) the account's categories are checkboxes with their channel counts, and a ticked one has a box for its row's name. Works like `LiveLibraryFolders` below — one copy of each channel first, logo cards, never in "Continue watching" — with the channel names cleaned of country, quality and operator tags. Independent of `PlaybackSource` and of the "TV IPTV" tab. A category the account doesn't list is skipped (its library is kept as it was); one that would be named like another library isn't built. |
 
 Every person watching an IPTV live channel shares **one** of the account's connections per channel, however many
 they are: three channels being watched use three connections. The connection test's **IPTV source** line shows how
@@ -107,7 +113,7 @@ plugin. A wrong value only shows up as live streams that won't play (VOD doesn't
 
 ## Home-screen libraries
 
-On the page: **Home & libraries** tab. Jellyfin's **Recently added** home rows, like Next Up, are built per library and
+On the page: **Libraries** tab (the order and look of their rows: **Home screen**). Jellyfin's **Recently added** home rows, like Next Up, are built per library and
 never read channels, so Portalito keeps small visible libraries of its own (.strm links, .nfo files and artwork, no
 video). They're grouped into **Para ti**, **Novedades**, **Movie genres**, **Series** and **Streaming platforms**, one checkbox each
 (plus one per group); every library is **on by default**. Saving applies the change right away: a library switched off
@@ -216,11 +222,11 @@ history, or whose titles TMDB mostly didn't answer for, are listed with a note a
 | `ProxyBaseUrl` | `PORTALITO_PROXY_BASE_URL` | How Jellyfin's own ffmpeg reaches this server's proxy, e.g. `http://127.0.0.1:8096`. Empty = this server on loopback (`127.0.0.1`, with its port, HTTPS and base path), which survives a container restart changing its IP. Must be `http(s)://`. |
 | `EpgTimeZone` | `PORTALITO_EPG_TIME_ZONE` | IANA zone the portal's guide times are in (they carry none), e.g. `America/Bogota`. Empty = the server's zone. |
 | `SkipPortalTlsVerification` | `PORTALITO_SKIP_PORTAL_TLS_VERIFICATION` | Off by default. Turn on only if the portal hosts present invalid certificates — without verification, anyone on the network path can capture the login. |
-| `ProxySigningSecret` | — | Generated and saved on first use; signs the proxy URLs (including the Siguiendo library's .strm files). Not editable on the page; **Maintenance → Rotate signing secret** replaces it, revoking every URL handed out, and rewrites the Siguiendo files right away. |
+| `ProxySigningSecret` | — | Generated and saved on first use; signs the proxy URLs (including the Siguiendo library's .strm files). Not editable on the page; **Users & server → Rotate signing secret** replaces it, revoking every URL handed out, and rewrites the Siguiendo files right away. |
 
 ## Import / export
 
-The **Import / export** box (Maintenance tab) runs entirely in the browser:
+The **Import and export** box (Users & server tab) runs entirely in the browser:
 
 - **Import into form** — paste `.env` lines (`PORTALITO_*=value`, `#` comments ignored, split on the first
   `=`) or a JSON object; every recognized key fills its field. Keys are matched loosely (case, the

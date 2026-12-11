@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.3.5.0 — 2026-12-10
+
+### Changed
+
+- **The settings page, reorganised.** "Home & libraries" had grown to 27 settings in one list. The page now has seven
+  tabs -- Connection, Home screen, Libraries, Playback, Channel, IPTV, Users & server -- each made of cards about one
+  subject ("Order of the rows", "This server's own libraries", "By app"...). No setting was added, removed or renamed
+  in the configuration: `.env` files and saved configurations work as before.
+- **Find a setting.** A search box above the tabs shows every setting whose name, explanation or id has the words,
+  from every tab.
+- **People and libraries are picked, not typed.** "Live TV first for", "Direct playback in Wholphin for", "Subtitles
+  inside the stream for" and the two settings that name this server's own libraries show the server's users or
+  libraries as buttons to tick, with "Everyone" where the setting has it. A name saved that the server doesn't have is
+  kept and marked; "Type names instead" brings the text box back.
+- **Shorter explanations.** Each setting shows one sentence; "More" opens the rest.
+- **Settings say what they wait on.** One that needs another switch ("Arrange everyone's home rows", "Wholphin home
+  built per person") is dimmed and says which while that is off; one that needs the TMDB key links to it while the key
+  is missing. The TMDB and fanart.tv keys moved to the Connection tab, and the status strip says when there is no TMDB
+  key.
+- **Setup steps for a new server**: connect to the portal, add a TMDB key, choose libraries -- shown until done.
+- **The Save bar counts the unsaved changes and can discard them.** The long lists of live folders and IPTV categories
+  open showing only the ticked ones.
+
 ## 1.3.4.0 — 2026-12-10
 
 ### Changed
