@@ -94,7 +94,10 @@ public static class WholphinHome
             rows.Add(top);
         }
 
-        rows.Add(Row("ContinueWatchingCombined", Options(160, "WIDE", "THUMB", titles: true)));
+        // What someone is in the middle of, then the next episode of each show: two rows (owner, 2026-12-11), not one
+        // mixed row, so the next one to start isn't read as something already begun.
+        rows.Add(Row("ContinueWatching", Options(160, "WIDE", "THUMB", titles: true)));
+        rows.Add(Row("NextUp", Options(160, "WIDE", "THUMB", titles: true)));
         for (var at = 0; at < libraries.Count; at++)
         {
             var library = libraries[at];

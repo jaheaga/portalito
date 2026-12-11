@@ -476,4 +476,24 @@ public sealed class LocalDuplicateTests
         Assert.Empty(names);
         Assert.Null(year);
     }
+
+    [Fact]
+    public void Next_up_asked_without_resumable_drops_an_episode_in_progress_on_another_copy()
+    {
+        var started = new BaseItemDto { Id = Guid.NewGuid(), Type = BaseItemKind.Episode, Name = "Episode 1094" };
+        var fresh = new BaseItemDto { Id = Guid.NewGuid(), Type = BaseItemKind.Episode, Name = "Episode 5" };
+        var movie = new BaseItemDto { Id = Guid.NewGuid(), Type = BaseItemKind.Movie, Name = "A movie" };
+
+        var kept = LocalDuplicateFilter.WithoutInProgress(new[] { started, fresh, movie }, dto => dto.Id == started.Id || dto.Id == movie.Id);
+
+        Assert.Equal(new[] { fresh, movie }, kept);
+    }
+
+    [Fact]
+    public void Only_next_up_asked_without_resumable_is_touched()
+    {
+        Assert.True(LocalDuplicateFilter.WithoutResumable(new Dictionary<string, object?> { ["enableResumable"] = false }));
+        Assert.False(LocalDuplicateFilter.WithoutResumable(new Dictionary<string, object?> { ["enableResumable"] = true }));
+        Assert.False(LocalDuplicateFilter.WithoutResumable(new Dictionary<string, object?>()));
+    }
 }

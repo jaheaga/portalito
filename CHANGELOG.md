@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.5.1 — 2026-12-11
+
+### Changed
+
+- **Wholphin's home has "Continue watching" and "Next Up" as two rows** (`WholphinHome`), not one mixed row: what you
+  are in the middle of first, then the next episode of each show you follow.
+
+### Fixed
+
+- **An episode in progress no longer also comes up as not started in "Next Up".** A portal show in two home-screen
+  libraries is two copies, and a resume point stays on the copy it was made on (`ShareWatchState`): the other copy
+  offered the same episode from the start, so it was listed twice. "Next Up" asked without what is in progress (as
+  Wholphin asks) now leaves out an episode in progress on any copy.
+
 ## 1.3.5.0 — 2026-12-10
 
 ### Changed

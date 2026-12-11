@@ -1,4 +1,6 @@
 using Jellyfin.Data.Enums;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Dto;
 using MediaBrowser.Model.Querying;
 using Microsoft.AspNetCore.Mvc;
@@ -18,12 +20,25 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// answer stays. A page is cut from the list without its copies (the list is asked for from its start), so pages
 /// stay full and don't repeat. Search has its own
 /// filter (<see cref="SearchDedupFilter"/>). Does nothing while the setting is empty.
+/// With watched marks shared between copies, "Next Up" asked without what the person is in the middle of (as apps that
+/// show "Continue watching" next to it, or mixed into one row, ask) also leaves out an episode that is in progress on
+/// another copy: the resume point stays on the copy it was made on, so the show's copy in another library offered the
+/// same episode as not started, and it was listed twice.
 /// </summary>
 public sealed class LocalDuplicateFilter : IAsyncActionFilter
 {
     private readonly TitleKeys _titles;
+    private readonly CopyIndex _copies;
+    private readonly ILibraryManager _library;
+    private readonly IUserManager _users;
 
-    public LocalDuplicateFilter(TitleKeys titles) => _titles = titles;
+    public LocalDuplicateFilter(TitleKeys titles, CopyIndex copies, ILibraryManager library, IUserManager users)
+    {
+        _titles = titles;
+        _copies = copies;
+        _library = library;
+        _users = users;
+    }
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
@@ -69,9 +84,18 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
         }
 
         var items = result.Items;
-        var kept = items.Count > 1
-            ? Keep(items.Select(dto => (dto, scope.Of(TitleOf(dto)))).ToList(), IsLatestFirst(action), IsResume(action), portalOnce: Plugin.Instance?.Configuration is { ShareWatchState: true })
-            : items;
+        // Before the copies of a title are told apart, so the copy kept is one that is really next.
+        var candidates = items;
+        if (IsNextUp(action) && Plugin.Instance?.Configuration is { ShareWatchState: true } && WithoutResumable(context.ActionArguments)
+            && FollowPlaybackFilter.Caller(context, _users) is { } user)
+        {
+            var inProgress = InProgressCopies(user);
+            candidates = WithoutInProgress(items, dto => inProgress.Contains(dto.Id));
+        }
+
+        var kept = candidates.Count > 1
+            ? Keep(candidates.Select(dto => (dto, scope.Of(TitleOf(dto)))).ToList(), IsLatestFirst(action), IsResume(action), portalOnce: Plugin.Instance?.Configuration is { ShareWatchState: true })
+            : candidates;
         var dropped = items.Count - kept.Count;
         if (page is { } cut)
         {
@@ -85,6 +109,34 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
             answer.Value = new QueryResult<BaseItemDto>(start, Total(result.TotalRecordCount, dropped, start, kept.Count, uncounted), kept);
         }
     }
+
+    /// <summary>Whether "Next Up" was asked without what the person is in the middle of (<c>enableResumable=false</c>).</summary>
+    internal static bool WithoutResumable(IDictionary<string, object?> arguments)
+        => arguments.TryGetValue("enableResumable", out var resumable) && resumable is false;
+
+    /// <summary>The items, less the episodes <paramref name="inProgressOnACopy"/> says the person is in the middle of on another copy.</summary>
+    internal static IReadOnlyList<BaseItemDto> WithoutInProgress(IReadOnlyList<BaseItemDto> items, Func<BaseItemDto, bool> inProgressOnACopy)
+        => items.Where(dto => dto.Type is not BaseItemKind.Episode || !inProgressOnACopy(dto)).ToList();
+
+    /// <summary>
+    /// The other copies of the episodes the person is in the middle of -- the ones their "Continue watching" lists (a
+    /// copy they can open, started and not finished). Asked once per request: that list is short, "Next Up" is not.
+    /// </summary>
+    private HashSet<Guid> InProgressCopies(Jellyfin.Database.Implementations.Entities.User user)
+    {
+        var started = _library.GetItemList(new InternalItemsQuery(user)
+        {
+            IncludeItemTypes = new[] { BaseItemKind.Episode },
+            IsResumable = true,
+            Recursive = true,
+            OrderBy = new[] { (ItemSortBy.DatePlayed, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
+            Limit = InProgressLooked,
+        });
+        return started.SelectMany(_copies.Of).Select(copy => copy.Id).ToHashSet();
+    }
+
+    /// <summary>How many of the person's latest episodes in progress are looked at (more than any "Continue watching" row shows).</summary>
+    internal const int InProgressLooked = 100;
 
     /// <summary>
     /// The total to report: Jellyfin's less the copies taken out. None when Jellyfin gave none (the app asked not to
