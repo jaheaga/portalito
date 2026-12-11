@@ -187,21 +187,22 @@ public class HomeLayoutTests
 
         Assert.Equal(1, home["version"]!.GetValue<int>());
         var rows = home["rows"]!.AsArray();
-        Assert.Equal(new[] { "ContinueWatchingCombined", "CustomEndpoint", "ByParent", "ByParent" }, rows.Select(r => r!["type"]!.GetValue<string>()));
+        Assert.Equal(new[] { "ContinueWatching", "NextUp", "CustomEndpoint", "ByParent", "ByParent" }, rows.Select(r => r!["type"]!.GetValue<string>()));
 
         Assert.Equal(160, rows[0]!["viewOptions"]!["heightDp"]!.GetValue<int>());
         Assert.True(rows[0]!["viewOptions"]!["showTitles"]!.GetValue<bool>());
+        Assert.Equal(160, rows[1]!["viewOptions"]!["heightDp"]!.GetValue<int>());
 
-        Assert.Equal("Populares para empezar", rows[1]!["title"]!.GetValue<string>());
-        Assert.Equal("Portalito/ForYou", rows[1]!["endpoint"]!.GetValue<string>());
-        Assert.Equal("WIDE", rows[1]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
+        Assert.Equal("Populares para empezar", rows[2]!["title"]!.GetValue<string>());
+        Assert.Equal("Portalito/ForYou", rows[2]!["endpoint"]!.GetValue<string>());
+        Assert.Equal("WIDE", rows[2]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
 
-        Assert.Equal(nuevas, Guid.Parse(rows[2]!["parentId"]!.GetValue<string>()));
-        Assert.Equal("TALL", rows[2]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
-        Assert.Equal("DateCreated", rows[2]!["sort"]!["sort"]!.GetValue<string>());
+        Assert.Equal(nuevas, Guid.Parse(rows[3]!["parentId"]!.GetValue<string>()));
+        Assert.Equal("TALL", rows[3]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
+        Assert.Equal("DateCreated", rows[3]!["sort"]!["sort"]!.GetValue<string>());
 
-        Assert.Equal("SQUARE", rows[3]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
-        Assert.Equal("FIT", rows[3]!["viewOptions"]!["contentScale"]!.GetValue<string>());
+        Assert.Equal("SQUARE", rows[4]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
+        Assert.Equal("FIT", rows[4]!["viewOptions"]!["contentScale"]!.GetValue<string>());
     }
 
     [Fact]
@@ -235,7 +236,7 @@ public class HomeLayoutTests
         var rows = JsonNode.Parse(WholphinHome.Build(libraries, hideWatched: true))!["rows"]!.AsArray();
         static Dictionary<string, string> Query(JsonNode row) => row["query"]!.AsArray().ToDictionary(q => q!["key"]!.GetValue<string>(), q => q!["value"]!.GetValue<string>());
 
-        var row = rows[2]!;
+        var row = rows[3]!;
         Assert.Equal("CustomEndpoint", row["type"]!.GetValue<string>());
         Assert.Equal("Comedia", row["title"]!.GetValue<string>());
         Assert.Equal("Items", row["endpoint"]!.GetValue<string>());
@@ -246,11 +247,11 @@ public class HomeLayoutTests
         Assert.Equal("TALL", row["viewOptions"]!["aspectRatio"]!.GetValue<string>());
         Assert.Equal(172, row["viewOptions"]!["heightDp"]!.GetValue<int>());
 
-        Assert.False(Query(rows[1]!).ContainsKey("isPlayed")); // "Top 10 de hoy": a ranking, every title
-        Assert.Equal("ByParent", rows[3]!["type"]!.GetValue<string>()); // live channels: as they were
+        Assert.False(Query(rows[2]!).ContainsKey("isPlayed")); // "Top 10 de hoy": a ranking, every title
+        Assert.Equal("ByParent", rows[4]!["type"]!.GetValue<string>()); // live channels: as they were
 
         // Off: the library row is Wholphin's own, as before.
-        Assert.Equal("ByParent", JsonNode.Parse(WholphinHome.Build(libraries))!["rows"]![2]!["type"]!.GetValue<string>());
+        Assert.Equal("ByParent", JsonNode.Parse(WholphinHome.Build(libraries))!["rows"]![3]!["type"]!.GetValue<string>());
     }
 
     [Fact]
@@ -258,8 +259,8 @@ public class HomeLayoutTests
     {
         var rows = JsonNode.Parse(WholphinHome.Build(new[] { new HomeLibrary(Guid.NewGuid(), HomeRowKind.Wide) }))!["rows"]!.AsArray();
 
-        Assert.Equal("WIDE", rows[1]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
-        Assert.Equal("THUMB", rows[1]!["viewOptions"]!["imageType"]!.GetValue<string>());
+        Assert.Equal("WIDE", rows[2]!["viewOptions"]!["aspectRatio"]!.GetValue<string>());
+        Assert.Equal("THUMB", rows[2]!["viewOptions"]!["imageType"]!.GetValue<string>());
     }
 
     [Fact]
@@ -271,12 +272,14 @@ public class HomeLayoutTests
         Assert.Equal(200, rows[0]!["viewOptions"]!["heightDp"]!.GetValue<int>()); // "Para ti"'s size
         Assert.Equal("limit", rows[0]!["query"]![0]!["key"]!.GetValue<string>());
         Assert.Equal("6", rows[0]!["query"]![0]!["value"]!.GetValue<string>());
-        Assert.Equal("ContinueWatchingCombined", rows[1]!["type"]!.GetValue<string>());
-        Assert.Equal("startIndex", rows[2]!["query"]![0]!["key"]!.GetValue<string>());
+        Assert.Equal("ContinueWatching", rows[1]!["type"]!.GetValue<string>());
+        Assert.Equal("NextUp", rows[2]!["type"]!.GetValue<string>());
+        Assert.Equal("startIndex", rows[3]!["query"]![0]!["key"]!.GetValue<string>());
 
         // Without a "Para ti" there's nothing to feature.
         var plain = JsonNode.Parse(WholphinHome.Build(new[] { new HomeLibrary(Guid.NewGuid(), HomeRowKind.Library) }, featured: true))!["rows"]!.AsArray();
-        Assert.Equal("ContinueWatchingCombined", plain[0]!["type"]!.GetValue<string>());
+        Assert.Equal("ContinueWatching", plain[0]!["type"]!.GetValue<string>());
+        Assert.Equal("NextUp", plain[1]!["type"]!.GetValue<string>());
     }
 
     [Fact]
