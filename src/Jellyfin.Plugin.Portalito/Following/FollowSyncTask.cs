@@ -103,7 +103,7 @@ public sealed class FollowSyncTask : IScheduledTask
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[]
     {
         new TaskTriggerInfo { Type = TaskTriggerInfoType.StartupTrigger },
-        new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromMinutes(30).Ticks },
+        new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromHours(2).Ticks },
     };
 
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
@@ -441,7 +441,7 @@ public sealed class FollowSyncTask : IScheduledTask
         foreach (var episode in pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            prepared += await _preparer.PrepareAsync(episode, cancellationToken).ConfigureAwait(false) ? 1 : 0;
+            prepared += await _preparer.PrepareAsync(episode, TrackScanTask.ReadAtMost, cancellationToken).ConfigureAwait(false) ? 1 : 0;
         }
 
         return prepared;

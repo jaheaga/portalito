@@ -42,9 +42,35 @@ public sealed class VodCacheTrigger : IHostedService
         return Task.CompletedTask;
     }
 
-    private void OnStart(object? sender, PlaybackProgressEventArgs e) => Queue(ref _lastStartTicks);
+    private void OnStart(object? sender, PlaybackProgressEventArgs e)
+    {
+        if (IsPortalTitle(e.Item))
+        {
+            Queue(ref _lastStartTicks);
+        }
+    }
 
-    private void OnStop(object? sender, PlaybackStopEventArgs e) => Queue(ref _lastStopTicks);
+    private void OnStop(object? sender, PlaybackStopEventArgs e)
+    {
+        if (IsPortalTitle(e.Item))
+        {
+            Queue(ref _lastStopTicks);
+        }
+    }
+
+    /// <summary>Whether what was played is a portal movie or episode: a live channel or a local file changes nothing the cache keeps.</summary>
+    private static bool IsPortalTitle(MediaBrowser.Controller.Entities.BaseItem? item)
+    {
+        try
+        {
+            return item is not null
+                && (Following.PlaybackWarmUp.PortalIds(item, mirrored: true) ?? Following.PlaybackWarmUp.PortalIds(item, mirrored: false)) is not null;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// How long after a start or stop the run is queued: reading what people are watching is seconds of database

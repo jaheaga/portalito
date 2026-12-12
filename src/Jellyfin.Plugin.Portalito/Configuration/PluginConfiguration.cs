@@ -524,14 +524,14 @@ public class PluginConfiguration : BasePluginConfiguration
     public int VodCacheActiveDays { get; set; } = 30;
 
     /// <summary>
-    /// Gets or sets a value indicating whether the tracks (audio languages, subtitles) of library titles nobody has
-    /// opened are read ahead, a number a night (<see cref="Following.TrackScanTask"/>). Off by default: each title is
-    /// a portal call.
+    /// Gets or sets a value indicating whether the tracks (audio languages, subtitles) of the library movies and of
+    /// one episode per season nobody has opened are read ahead, a few a night (<see cref="Following.TrackScanTask"/>).
+    /// Off by default: each title is a portal call.
     /// </summary>
     public bool TrackScan { get; set; }
 
     /// <summary>Gets or sets how many titles one nightly run reads at most.</summary>
-    public int TrackScanPerRun { get; set; } = 3000;
+    public int TrackScanPerRun { get; set; } = 300;
 
     /// <summary>
     /// Gets or sets a value indicating whether a user created on the server gets the access the home screen needs, once,

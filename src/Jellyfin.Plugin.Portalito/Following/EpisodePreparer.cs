@@ -45,6 +45,26 @@ public sealed class EpisodePreparer
         => !NeedsPreparing(episode.Path, episode.GetMediaStreams())
             || await _flights.RunAsync(episode.Id.ToString("N"), () => RunAsync(episode), cancellationToken).ConfigureAwait(false);
 
+    /// <summary>
+    /// <see cref="PrepareAsync(BaseItem, CancellationToken)"/>, waiting <paramref name="atMost"/>: a preparation that
+    /// a silent CDN holds up is given up on (false) -- it goes on by itself -- so a task reading many titles can't hang
+    /// on one.
+    /// </summary>
+    public async Task<bool> PrepareAsync(BaseItem episode, TimeSpan atMost, CancellationToken cancellationToken)
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        wait.CancelAfter(atMost);
+        try
+        {
+            return await PrepareAsync(episode, wait.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning("Siguiendo: getting {Episode} ready took over {Seconds:0} s; left to finish by itself", episode.Path, atMost.TotalSeconds);
+            return false;
+        }
+    }
+
     private async Task<bool> RunAsync(BaseItem episode)
     {
         await _subtitles.EnsureAsync(episode.Path, CancellationToken.None).ConfigureAwait(false);

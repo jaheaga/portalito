@@ -14,21 +14,28 @@ namespace Jellyfin.Plugin.Portalito.Following;
 public sealed record TrackScanTitle(string ContentId, string SeriesId, int Season, int Number, IReadOnlyList<Guid> Copies);
 
 /// <summary>
-/// Reads the audio and subtitle tracks of the libraries' titles nobody has opened yet (setting <c>TrackScan</c>), a
-/// number of them a night, so a title's page shows its languages before anyone plays it. A title's tracks are
-/// otherwise only read when its page is opened or it is about to be someone's next episode
-/// (<see cref="EpisodePreparer"/>), and each reading is a portal call plus seconds of its CDN -- which is why the
-/// whole catalog is not read at once. Movies and each season's first episode go first (a season's episodes nearly
-/// always carry the same tracks), then the rest. It waits while anybody is watching, and stops for the night when
-/// several movies or series in a row can't be read (the portal is down or refusing).
+/// Reads the audio and subtitle tracks of library titles nobody has opened yet (setting <c>TrackScan</c>), a few a
+/// night, so a movie's or a season's page shows its languages before anyone plays it. A title's tracks are otherwise
+/// only read when its page is opened or it is about to be someone's next episode (<see cref="EpisodePreparer"/>).
+/// Each reading is a portal call plus seconds of its CDN, so this is kept small and slow on purpose: only the movies
+/// and ONE episode of each season that has none read yet (a season's episodes nearly always carry the same tracks;
+/// the others are read when opened), with a pause between titles, for a short while each night. It waits while
+/// anybody is watching and while the video cache is downloading, and stops for the night when several movies or
+/// series in a row can't be read (the portal is down or refusing).
 /// </summary>
 public sealed class TrackScanTask : IScheduledTask
 {
     /// <summary>A run stops after this many movies or series in a row couldn't be read: the portal is down or refusing.</summary>
     internal const int GiveUpAfter = 5;
 
-    /// <summary>A run never lasts longer than this, waiting included.</summary>
-    internal static readonly TimeSpan Longest = TimeSpan.FromHours(6);
+    /// <summary>A run never lasts longer than this, waiting included: from 1:30 it ends before the 4:00 library sync.</summary>
+    internal static readonly TimeSpan Longest = TimeSpan.FromMinutes(140);
+
+    /// <summary>The rest between two titles, so the portal sees a slow trickle and not a crawl.</summary>
+    internal static readonly TimeSpan Pause = TimeSpan.FromSeconds(20);
+
+    /// <summary>How long one copy's reading is waited for (a silent CDN must not hold the night up).</summary>
+    internal static readonly TimeSpan ReadAtMost = TimeSpan.FromSeconds(90);
 
     /// <summary>A title that couldn't be read is left alone this long.</summary>
     internal static readonly TimeSpan RetryAfter = TimeSpan.FromDays(7);
@@ -40,9 +47,11 @@ public sealed class TrackScanTask : IScheduledTask
     private readonly ISessionManager _sessions;
     private readonly IApplicationPaths _paths;
     private readonly ILogger<TrackScanTask> _logger;
+    private readonly ITaskManager _tasks;
 
-    public TrackScanTask(ILibraryManager library, EpisodePreparer preparer, ISessionManager sessions, IApplicationPaths paths, ILogger<TrackScanTask> logger)
+    public TrackScanTask(ILibraryManager library, EpisodePreparer preparer, ISessionManager sessions, IApplicationPaths paths, ITaskManager tasks, ILogger<TrackScanTask> logger)
     {
+        _tasks = tasks;
         _library = library;
         _preparer = preparer;
         _sessions = sessions;
@@ -54,7 +63,7 @@ public sealed class TrackScanTask : IScheduledTask
 
     public string Key => "PortalitoTrackScan";
 
-    public string Description => "Lee los idiomas de audio y los subtítulos de los títulos que nadie ha abierto todavía, unos cuantos cada noche.";
+    public string Description => "Lee los idiomas de audio y los subtítulos de las películas y de un episodio por temporada que nadie ha abierto todavía, unos pocos cada noche.";
 
     public string Category => "Portalito";
 
@@ -84,7 +93,8 @@ public sealed class TrackScanTask : IScheduledTask
         }
 
         var failed = ReadFailed(FailedPath(_paths.DataPath));
-        var pending = Order(Pending(cancellationToken).Where(title => !(failed.TryGetValue(title.ContentId, out var at) && started - at < RetryAfter)));
+        var (unread, seasonsRead) = Pending(cancellationToken);
+        var pending = Chosen(unread.Where(title => !(failed.TryGetValue(title.ContentId, out var at) && started - at < RetryAfter)), seasonsRead);
         var limit = Math.Max(1, config.TrackScanPerRun);
         int read = 0, missed = 0, inARow = 0, done = 0;
 
@@ -95,7 +105,17 @@ public sealed class TrackScanTask : IScheduledTask
         {
             foreach (var title in pending)
             {
-                if (done >= limit || !await WaitUntilQuietAsync(started, cancellationToken).ConfigureAwait(false))
+                if (done >= limit)
+                {
+                    break;
+                }
+
+                if (done > 0)
+                {
+                    await Task.Delay(Pause, cancellationToken).ConfigureAwait(false);
+                }
+
+                if (!await WaitUntilQuietAsync(started, cancellationToken).ConfigureAwait(false))
                 {
                     break;
                 }
@@ -167,7 +187,7 @@ public sealed class TrackScanTask : IScheduledTask
 
             try
             {
-                ready = (ready ?? false) | await _preparer.PrepareAsync(copy, cancellationToken).ConfigureAwait(false);
+                ready = (ready ?? false) | await _preparer.PrepareAsync(copy, ReadAtMost, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
             {
@@ -186,7 +206,7 @@ public sealed class TrackScanTask : IScheduledTask
         return ready;
     }
 
-    /// <summary>True once nobody is watching; false when the run's time is up first.</summary>
+    /// <summary>True once nobody is watching and the video cache isn't downloading; false when the run's time is up first.</summary>
     private async Task<bool> WaitUntilQuietAsync(DateTimeOffset started, CancellationToken cancellationToken)
     {
         while (true)
@@ -196,7 +216,8 @@ public sealed class TrackScanTask : IScheduledTask
                 return false;
             }
 
-            if (!_sessions.Sessions.Any(session => session.NowPlayingItem is not null))
+            if (!_sessions.Sessions.Any(session => session.NowPlayingItem is not null)
+                && !_tasks.ScheduledTasks.Any(task => task.ScheduledTask is Cache.VodCacheTask && task.State == TaskState.Running))
             {
                 return true;
             }
@@ -205,10 +226,14 @@ public sealed class TrackScanTask : IScheduledTask
         }
     }
 
-    /// <summary>The libraries' portal titles with a copy that has no audio track known, each with those copies.</summary>
-    private List<TrackScanTitle> Pending(CancellationToken cancellationToken)
+    /// <summary>
+    /// The libraries' portal titles with a copy that has no audio track known, each with those copies; and the
+    /// seasons (series id, season) of which some episode has its tracks already.
+    /// </summary>
+    private (List<TrackScanTitle> Unread, HashSet<(string SeriesId, int Season)> SeasonsRead) Pending(CancellationToken cancellationToken)
     {
         var titles = new Dictionary<string, (string SeriesId, int Season, int Number, HashSet<Guid> Copies)>(StringComparer.Ordinal);
+        var seasonsRead = new HashSet<(string, int)>();
         const int Page = 2000;
         for (var start = 0; ; start += Page)
         {
@@ -225,18 +250,29 @@ public sealed class TrackScanTask : IScheduledTask
             });
             foreach (var item in items)
             {
-                if (item.Path is { } path && path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase)
-                    && EpisodePreparer.NeedsPreparing(path, item.GetMediaStreams())
-                    && PlaybackWarmUp.PortalIds(item, mirrored: true) is { } ids)
+                if (item.Path is not { } path || !path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase)
+                    || PlaybackWarmUp.PortalIds(item, mirrored: true) is not { } ids)
                 {
-                    if (!titles.TryGetValue(ids.ContentId, out var title))
+                    continue;
+                }
+
+                var episode = item as Episode;
+                if (!EpisodePreparer.NeedsPreparing(path, item.GetMediaStreams()))
+                {
+                    if (episode is not null && ids.SeriesId.Length > 0)
                     {
-                        var episode = item as Episode;
-                        titles[ids.ContentId] = title = (ids.SeriesId, episode?.ParentIndexNumber ?? 0, episode?.IndexNumber ?? 0, new HashSet<Guid>());
+                        seasonsRead.Add((ids.SeriesId, episode.ParentIndexNumber ?? 0));
                     }
 
-                    title.Copies.Add(item.Id);
+                    continue;
                 }
+
+                if (!titles.TryGetValue(ids.ContentId, out var title))
+                {
+                    titles[ids.ContentId] = title = (ids.SeriesId, episode?.ParentIndexNumber ?? 0, episode?.IndexNumber ?? 0, new HashSet<Guid>());
+                }
+
+                title.Copies.Add(item.Id);
             }
 
             if (items.Count < Page)
@@ -245,26 +281,22 @@ public sealed class TrackScanTask : IScheduledTask
             }
         }
 
-        return titles.Select(pair => new TrackScanTitle(pair.Key, pair.Value.SeriesId, pair.Value.Season, pair.Value.Number, pair.Value.Copies.ToList())).ToList();
+        return (titles.Select(pair => new TrackScanTitle(pair.Key, pair.Value.SeriesId, pair.Value.Season, pair.Value.Number, pair.Value.Copies.ToList())).ToList(), seasonsRead);
     }
 
     /// <summary>
-    /// The order they are read in: movies, then the first episode still unread of each season (one tells what the
-    /// season carries), then everything else, series by series.
+    /// What is read, in order: the movies, then one episode -- the first unread -- of each season of which no episode
+    /// has been read (<paramref name="seasonsRead"/>). The other episodes are left for when somebody opens them.
     /// </summary>
-    internal static List<TrackScanTitle> Order(IEnumerable<TrackScanTitle> titles)
+    internal static List<TrackScanTitle> Chosen(IEnumerable<TrackScanTitle> unread, IReadOnlySet<(string SeriesId, int Season)> seasonsRead)
     {
-        var all = titles.ToList();
-        var movies = all.Where(t => t.SeriesId.Length == 0).OrderBy(t => t.ContentId, StringComparer.Ordinal).ToList();
-        var bySeason = all.Where(t => t.SeriesId.Length > 0)
+        var all = unread.ToList();
+        var movies = all.Where(t => t.SeriesId.Length == 0).OrderBy(t => t.ContentId, StringComparer.Ordinal);
+        var episodes = all.Where(t => t.SeriesId.Length > 0 && !seasonsRead.Contains((t.SeriesId, t.Season)))
             .GroupBy(t => (t.SeriesId, t.Season))
             .OrderBy(g => g.Key.SeriesId, StringComparer.Ordinal).ThenBy(g => g.Key.Season)
-            .Select(g => g.OrderBy(t => t.Number).ToList())
-            .ToList();
-        return movies
-            .Concat(bySeason.Select(season => season[0]))
-            .Concat(bySeason.SelectMany(season => season.Skip(1)))
-            .ToList();
+            .Select(g => g.MinBy(t => t.Number)!);
+        return movies.Concat(episodes).ToList();
     }
 
     internal static Dictionary<string, DateTimeOffset> ReadFailed(string path)

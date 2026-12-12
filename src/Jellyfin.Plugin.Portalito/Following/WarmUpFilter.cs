@@ -34,8 +34,15 @@ public sealed class WarmUpFilter : IAsyncActionFilter
 
     private readonly KeyframeIndexes? _keyframes;
 
-    public WarmUpFilter(ILibraryManager library, IUserManager users, IApplicationPaths paths, PlaybackWarmUp warmUp, ILogger<WarmUpFilter> logger, KeyframeIndexes? keyframes = null)
+    private readonly Cache.VodCacheStore? _vodCache;
+    private readonly IPortalitoServicesProvider? _services;
+    private readonly Channels.SubtitleFileCache? _subtitles;
+
+    public WarmUpFilter(ILibraryManager library, IUserManager users, IApplicationPaths paths, PlaybackWarmUp warmUp, ILogger<WarmUpFilter> logger, KeyframeIndexes? keyframes = null, Cache.VodCacheStore? vodCache = null, IPortalitoServicesProvider? services = null, Channels.SubtitleFileCache? subtitles = null)
     {
+        _vodCache = vodCache;
+        _services = services;
+        _subtitles = subtitles;
         _keyframes = keyframes;
         _library = library;
         _users = users;
@@ -147,7 +154,30 @@ public sealed class WarmUpFilter : IAsyncActionFilter
             if (indexKeyframes && _keyframes is not null && wholphin && StreamSubtitlesFilter.Includes(config.DirectHlsUsers, user.Username)
                 && (mirrored || Configuration.PlaybackSourceModeExtensions.PlaybackSourceMode(config) == Configuration.PlaybackSourceMode.PortalOnly))
             {
-                _keyframes.Ensure(ids.ContentId, ids.SeriesId);
+                if (_vodCache is { Enabled: true } cache && _services is not null && _keyframes.Get(ids.ContentId) is null)
+                {
+                    // With the video cache on, the next episode is fetched once: saved to disk first (it is the
+                    // cache's most pressing title anyway), then indexed from there. Indexed from the CDN as before
+                    // when it couldn't be saved.
+                    var keyframes = _keyframes;
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await Cache.VodCacheTask.SaveAsync(cache, _services.Get(), _subtitles, new Cache.WantedVod(ids.ContentId, ids.SeriesId, Cache.VodCachePlan.After), CancellationToken.None).ConfigureAwait(false);
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            _logger.LogDebug("Warm-up: couldn't save {Content} ahead ({Reason})", ids.ContentId, ex.Message);
+                        }
+
+                        keyframes.Ensure(ids.ContentId, ids.SeriesId);
+                    });
+                }
+                else
+                {
+                    _keyframes.Ensure(ids.ContentId, ids.SeriesId);
+                }
             }
         }
     }

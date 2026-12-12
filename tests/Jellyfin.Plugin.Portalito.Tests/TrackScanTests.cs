@@ -20,16 +20,25 @@ public sealed class TrackScanTests : IDisposable
     private static TrackScanTitle T(string id, string series = "", int season = 0, int number = 0) => new(id, series, season, number, [Guid.NewGuid()]);
 
     [Fact]
-    public void Movies_go_first_then_one_episode_of_each_season_then_the_rest()
+    public void Movies_and_one_episode_of_each_season_not_read_yet_are_chosen()
     {
-        var order = TrackScanTask.Order(
-        [
-            T("a3", "showA", 1, 3), T("a2", "showA", 1, 2), T("b1", "showB", 2, 1), T("m1"),
-            T("a21", "showA", 2, 1), T("b2", "showB", 2, 2), T("a22", "showA", 2, 2),
-        ]);
+        var chosen = TrackScanTask.Chosen(
+            [
+                T("a3", "showA", 1, 3), T("a2", "showA", 1, 2), T("b1", "showB", 2, 1), T("m1"),
+                T("a21", "showA", 2, 1), T("b2", "showB", 2, 2), T("a22", "showA", 2, 2), T("c5", "showC", 1, 5),
+            ],
+            new HashSet<(string, int)> { ("showC", 1) });
 
-        // showA's first episode was read already: the lowest one left stands for the season.
-        Assert.Equal(["m1", "a2", "a21", "b1", "a3", "a22", "b2"], order.Select(t => t.ContentId));
+        // One per season, the lowest unread; showC's season has an episode read already, so nothing of it.
+        Assert.Equal(["m1", "a2", "a21", "b1"], chosen.Select(t => t.ContentId));
+    }
+
+    [Fact]
+    public void A_season_read_last_night_is_not_read_again_through_its_next_episode()
+    {
+        var chosen = TrackScanTask.Chosen([T("a2", "showA", 1, 2), T("a3", "showA", 1, 3)], new HashSet<(string, int)> { ("showA", 1) });
+
+        Assert.Empty(chosen);
     }
 
     [Fact]
