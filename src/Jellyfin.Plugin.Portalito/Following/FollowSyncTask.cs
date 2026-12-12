@@ -75,8 +75,11 @@ public sealed class FollowSyncTask : IScheduledTask
         FollowStore store,
         EpisodePreparer preparer,
         ITVSeriesManager tvSeries,
-        ILogger<FollowSyncTask> logger)
+        ILogger<FollowSyncTask> logger,
+        ImageStore? images = null)
     {
+        // Asked for so it exists before the first image is wanted (the writers reach it through ImageStore.Shared).
+        _ = images;
         _channels = channels;
         _library = library;
         _users = users;

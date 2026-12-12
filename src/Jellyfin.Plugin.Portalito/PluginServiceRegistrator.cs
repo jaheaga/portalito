@@ -44,6 +44,11 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // Each title's probed tracks, kept across restarts. Data path: Jellyfin's cache cleanup empties CachePath.
         serviceCollection.AddSingleton(sp => new TrackStore(
             Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "tracks")));
+        // The libraries' images, kept once by address. Built with the first service that needs the paths, and shared
+        // through a static: the writers that use it are made by hand, per run.
+        serviceCollection.AddSingleton(sp => Following.ImageStore.Shared = new Following.ImageStore(
+            Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "images"),
+            sp.GetRequiredService<ILoggerFactory>().CreateLogger<Following.ImageStore>()));
         serviceCollection.AddSingleton(sp => new SubtitleFileCache(
             Path.Combine(sp.GetRequiredService<IApplicationPaths>().CachePath, "portalito-subtitles"),
             new HttpClient { Timeout = SubtitleFileCache.DownloadTimeout }));

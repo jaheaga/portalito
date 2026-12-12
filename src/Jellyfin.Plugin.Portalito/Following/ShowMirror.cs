@@ -324,8 +324,17 @@ public sealed class ShowMirror
     private static bool IsTmdbFailure(Exception ex, CancellationToken cancellationToken)
         => ex is HttpRequestException or System.Text.Json.JsonException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested);
 
-    /// <summary>Fetches an image through the plugin's proxy (the portal CDN needs its headers); null when it answers an error.</summary>
-    public static async Task<byte[]?> DownloadAsync(PortalitoServices services, string url, CancellationToken cancellationToken)
+    /// <summary>
+    /// An image for a library folder: from the images kept on disk (<see cref="ImageStore"/>) when it was downloaded
+    /// before, for this or any other folder; else through the plugin's proxy (the portal CDN needs its headers). Null
+    /// when it answers an error.
+    /// </summary>
+    public static Task<byte[]?> DownloadAsync(PortalitoServices services, string url, CancellationToken cancellationToken)
+        => ImageStore.Shared is { } store
+            ? store.GetAsync(url, ct => FetchAsync(services, url, ct), cancellationToken)
+            : FetchAsync(services, url, cancellationToken);
+
+    private static async Task<byte[]?> FetchAsync(PortalitoServices services, string url, CancellationToken cancellationToken)
     {
         using var response = await services.Proxy.OpenImageAsync(new Uri(url), cancellationToken).ConfigureAwait(false);
         return response.IsSuccessStatusCode ? await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false) : null;
