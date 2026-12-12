@@ -276,7 +276,7 @@ public class PortalitoProxyController : ControllerBase
                 minRate.MinDataRate = null;
             }
 
-            return PhysicalFile(kept.Path, MpegTs, enableRangeProcessing: true);
+            return PhysicalFile(kept.Path, kept.Container == "mp4" ? "video/mp4" : MpegTs, enableRangeProcessing: true);
         }
 
         var method = HttpMethods.IsHead(Request.Method) ? HttpMethod.Head : HttpMethod.Get;

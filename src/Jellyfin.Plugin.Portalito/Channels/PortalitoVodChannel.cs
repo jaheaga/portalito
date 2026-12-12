@@ -451,26 +451,14 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
             // A file kept without what the portal says about it gets it now, for its next start.
             _vodCache?.Tell(contentId, stream);
         }
-        else if (kept is { } note && DateTimeOffset.UtcNow - (note.ToldAt ?? note.SavedAt) >= KeptNoteFor)
+        else if (kept is not null)
         {
-            // The portal may list subtitles it didn't have when the file was saved: asked again in the background,
-            // for the next start. This one doesn't wait for it.
-            _ = Task.Run(
-                async () =>
-                {
-                    try
-                    {
-                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
-                        var told = await services.Portal.ResolveVodAsync(contentId, seriesId, timeout.Token).ConfigureAwait(false);
-                        _vodCache?.Tell(contentId, told);
-                        await _subtitles.LocalCopiesAsync(told.Subtitles ?? Array.Empty<SubtitleFile>(), timeout.Token).ConfigureAwait(false);
-                    }
-                    catch (Exception ex) when (ex is not OutOfMemoryException)
-                    {
-                        _logger.LogDebug("Video cache: couldn't ask the portal about {Content} again ({Reason})", contentId, ex.Message);
-                    }
-                },
-                CancellationToken.None);
+            // The portal may list subtitles it didn't have when the file was saved: asked again in the background
+            // once the note is a day old, for the next start. This one doesn't wait for it.
+            _vodCache?.AskAgain(
+                kept,
+                ct => services.Portal.ResolveVodAsync(contentId, seriesId, ct),
+                (told, ct) => _subtitles.LocalCopiesAsync(told.Subtitles ?? Array.Empty<SubtitleFile>(), ct));
         }
 
         var url = item.Kind == VodItemKind.Movie
@@ -537,9 +525,6 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
 
         return new[] { source };
     }
-
-    /// <summary>How long what the portal said about a kept title is used before it is asked again (in the background).</summary>
-    internal static readonly TimeSpan KeptNoteFor = TimeSpan.FromHours(24);
 
     private static readonly HashSet<string> KnownContainers = new(StringComparer.Ordinal) { "mp4", "ts" };
 

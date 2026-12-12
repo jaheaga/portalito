@@ -34,7 +34,7 @@ public sealed class VodCacheTask : IScheduledTask
     internal const int GiveUpAfter = 3;
 
     /// <summary>A title that couldn't be saved is left alone this long, so the same few don't hold up every run.</summary>
-    internal static readonly TimeSpan RetryAfter = TimeSpan.FromHours(2);
+    internal static readonly TimeSpan RetryAfter = TimeSpan.FromHours(1);
 
     // Since the server started: content id to when it may be tried again.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> NotBefore = new(StringComparer.Ordinal);
@@ -84,7 +84,13 @@ public sealed class VodCacheTask : IScheduledTask
         var saved = 0;
         var dropped = _store.Prune();
         var misses = 0;
-        while (misses < GiveUpAfter)
+        var noRoom = 0;
+        foreach (var lapsed in NotBefore.Where(pair => pair.Value <= DateTimeOffset.UtcNow).ToList())
+        {
+            NotBefore.TryRemove(lapsed);
+        }
+
+        while (misses < GiveUpAfter && noRoom < GiveUpAfter)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (Wanted(DateTimeOffset.UtcNow) is not { } all)
@@ -136,17 +142,26 @@ public sealed class VodCacheTask : IScheduledTask
             {
                 saved++;
                 misses = 0;
+                noRoom = 0;
                 NotBefore.TryRemove(next.ContentId, out _);
             }
             else
             {
                 // Not again this run: the next one tries it (a part file carries on from where it stopped). One that
                 // doesn't fit doesn't stop the rest: a smaller title after it may.
+                // A stopped run isn't a failure of the title.
+                cancellationToken.ThrowIfCancellationRequested();
                 failed.Add(next.ContentId);
-                NotBefore[next.ContentId] = DateTimeOffset.UtcNow + RetryAfter;
-
-                // Only what looks like the portal or CDN being down ends the run early.
-                misses += result == VodSaveResult.Failed ? 1 : 0;
+                if (result == VodSaveResult.NoRoom)
+                {
+                    // Room may come back any minute: tried again next run. A few in a row and the cache is simply full.
+                    noRoom++;
+                }
+                else
+                {
+                    NotBefore[next.ContentId] = DateTimeOffset.UtcNow + RetryAfter;
+                    misses++;
+                }
             }
 
             progress.Report(100.0 * (wanted.Count(w => kept.Contains(w.ContentId)) + (result == VodSaveResult.Saved ? 1 : 0)) / Math.Max(1, wanted.Count));

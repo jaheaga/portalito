@@ -400,6 +400,9 @@ public sealed class VodCacheStoreTests : IDisposable
 
         _clock.Now += TimeSpan.FromHours(1);
         store.Tell("bare", new Portal.VodStream("M", "h", "a", "l", null, null, [new Portal.SubtitleFile("en", "http://subs.test/b.vtt", "vtt")]));
+
+        // The file's container is noted once, and an answer without subtitles doesn't erase the ones known.
+        store.Tell("bare", new Portal.VodStream("M", "h", "a", "l", null, "ts"));
         store.Tell("not-kept", new Portal.VodStream("M", "h", "a", "l", null, "ts"));
 
         var kept = Store().Find("bare")!;
@@ -419,13 +422,42 @@ public sealed class VodCacheStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task A_note_that_cannot_be_read_does_not_cost_the_file()
+    public async Task A_note_cut_short_is_deleted_with_its_file()
     {
         await Store().SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None);
         File.WriteAllText(Path.Combine(_root, "abc123.json"), "{ not json");
 
         Assert.Empty(Store().Entries());
-        Assert.True(File.Exists(Path.Combine(_root, "abc123.ts")));
+        Assert.Empty(Directory.GetFiles(_root));
+    }
+
+    [Fact]
+    public async Task A_kept_title_is_asked_about_again_once_a_day_and_not_more_than_hourly()
+    {
+        var told = new Portal.VodStream("M", "h", "a", "l", null, "ts");
+        await Store().SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None, () => told);
+        var store = Store();
+        var asked = 0;
+        Func<CancellationToken, Task<Portal.VodStream>> resolve = _ =>
+        {
+            asked++;
+            return Task.FromResult(new Portal.VodStream("M", "h", "a", "l", null, "ts", [new Portal.SubtitleFile("es", "http://subs.test/a.srt", "srt")]));
+        };
+
+        Assert.Null(store.AskAgain(store.Find("abc123")!, resolve));
+
+        _clock.Now += TimeSpan.FromHours(25);
+        await store.AskAgain(store.Find("abc123")!, resolve)!;
+        Assert.Single(store.Find("abc123")!.Subtitles);
+        Assert.Null(store.AskAgain(store.Find("abc123")!, resolve));
+
+        // A portal that is down is asked once an hour, not at every start.
+        _clock.Now += TimeSpan.FromHours(25);
+        await store.AskAgain(store.Find("abc123")!, _ => throw new HttpRequestException("down"))!;
+        Assert.Null(store.AskAgain(store.Find("abc123")!, resolve));
+        _clock.Now += TimeSpan.FromMinutes(61);
+        await store.AskAgain(store.Find("abc123")!, resolve)!;
+        Assert.Equal(2, asked);
     }
 
     [Fact]

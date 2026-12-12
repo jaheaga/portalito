@@ -180,7 +180,6 @@ public sealed class VodCacheStore
     public void MarkWanted(IReadOnlyDictionary<string, string> wanted)
     {
         var now = _clock.GetUtcNow();
-        var changed = new List<CachedVod>();
         lock (_gate)
         {
             var entries = Load();
@@ -190,12 +189,10 @@ public sealed class VodCacheStore
                     && (now - entry.WantedAt >= TouchEvery || !string.Equals(entry.Reason, reason, StringComparison.Ordinal)))
                 {
                     entries[contentId] = entry = entry with { WantedAt = now, Reason = reason };
-                    changed.Add(entry);
+                    TryWriteMeta(entry);
                 }
             }
         }
-
-        changed.ForEach(TryWriteMeta);
     }
 
     /// <summary>
@@ -204,15 +201,70 @@ public sealed class VodCacheStore
     /// </summary>
     public void Tell(string contentId, Portal.VodStream told)
     {
+        if (!Enabled || !IsSafeId(contentId))
+        {
+            return;
+        }
+
         lock (_gate)
         {
             var entries = Load();
             if (entries.TryGetValue(contentId, out var entry))
             {
-                entries[contentId] = entry = entry with { Container = ContainerOf(told), Subtitles = told.Subtitles ?? [], ToldAt = _clock.GetUtcNow() };
+                // The container is the file's, noted once. A list that comes back empty doesn't erase one that was
+                // there: an answer without subtitles is more often a poor answer than subtitles withdrawn.
+                entries[contentId] = entry = entry with
+                {
+                    Container = entry.Container ?? ContainerOf(told),
+                    Subtitles = told.Subtitles is { Count: > 0 } files ? files : entry.Subtitles,
+                    ToldAt = _clock.GetUtcNow(),
+                };
                 TryWriteMeta(entry);
             }
         }
+    }
+
+    /// <summary>How long what the portal said about a kept title is used before it is asked again.</summary>
+    internal static readonly TimeSpan NoteFor = TimeSpan.FromHours(24);
+
+    /// <summary>How long after asking again -- answered or not -- before the next try.</summary>
+    internal static readonly TimeSpan AskAgainAfter = TimeSpan.FromHours(1);
+
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _asked = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Asks the portal about a kept title again when its note is older than <see cref="NoteFor"/> -- it may list
+    /// subtitles it didn't have when the file was saved -- in the background, for the next start. One try per title
+    /// per <see cref="AskAgainAfter"/>, whatever the answer. Returns the background work (tests), or null when there
+    /// was nothing to do.
+    /// </summary>
+    public Task? AskAgain(CachedVod kept, Func<CancellationToken, Task<Portal.VodStream>> resolve, Func<Portal.VodStream, CancellationToken, Task>? then = null)
+    {
+        var now = _clock.GetUtcNow();
+        if (now - (kept.ToldAt ?? kept.SavedAt) < NoteFor
+            || (_asked.TryGetValue(kept.ContentId, out var at) && now - at < AskAgainAfter))
+        {
+            return null;
+        }
+
+        _asked[kept.ContentId] = now;
+        return Task.Run(async () =>
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                var told = await resolve(timeout.Token).ConfigureAwait(false);
+                Tell(kept.ContentId, told);
+                if (then is not null)
+                {
+                    await then(told, timeout.Token).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogDebug("Video cache: couldn't ask the portal about {Content} again ({Reason})", kept.ContentId, ex.Message);
+            }
+        });
     }
 
     private static string ContainerOf(Portal.VodStream told) => told.VideoFormat == "ts" ? "ts" : "mp4";
@@ -467,10 +519,10 @@ public sealed class VodCacheStore
             Subtitles = told?.Subtitles ?? [],
             ToldAt = told is null ? null : now,
         };
-        TryWriteMeta(entry);
         lock (_gate)
         {
             Load()[contentId] = entry;
+            TryWriteMeta(entry);
         }
 
         _logger.LogInformation(
@@ -561,13 +613,31 @@ public sealed class VodCacheStore
                 {
                     try
                     {
-                        if (JsonSerializer.Deserialize<CachedVod>(File.ReadAllText(meta)) is { } saved && IsSafeId(saved.ContentId))
+                        var text = File.ReadAllText(meta);
+                        CachedVod? saved = null;
+                        try
+                        {
+                            saved = JsonSerializer.Deserialize<CachedVod>(text);
+                        }
+                        catch (JsonException)
+                        {
+                        }
+
+                        var name = System.IO.Path.GetFileNameWithoutExtension(meta);
+                        if (saved is not null && string.Equals(saved.ContentId, name, StringComparison.Ordinal) && IsSafeId(name))
                         {
                             // The folder may have been moved: the file is the one beside its note.
-                            entries[saved.ContentId] = saved with { Path = System.IO.Path.Combine(root, saved.ContentId + ".ts") };
+                            entries[name] = saved with { Path = System.IO.Path.Combine(root, name + ".ts") };
+                        }
+                        else
+                        {
+                            // Read, and not a note (cut short by a crash): its file can't be told whole.
+                            _logger.LogWarning("Video cache: {File} is not a note; it and its file are deleted", meta);
+                            TryDelete(System.IO.Path.ChangeExtension(meta, ".ts"));
+                            TryDelete(meta);
                         }
                     }
-                    catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         readAll = false;
                         _logger.LogWarning("Video cache: couldn't read {File} ({Reason})", meta, ex.Message);
@@ -598,6 +668,13 @@ public sealed class VodCacheStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _logger.LogWarning("Video cache: couldn't tidy {Root} ({Reason})", root, ex.Message);
+        }
+
+        if (!readAll)
+        {
+            // Not kept as the list: read again at the next call, when the folder may answer.
+            _entries = null;
+            return entries;
         }
 
         _entries = entries;
