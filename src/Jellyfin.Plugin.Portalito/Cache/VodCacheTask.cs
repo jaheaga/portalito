@@ -27,15 +27,20 @@ public sealed class VodCacheTask : IScheduledTask
     /// <summary>How many next episodes count per person.</summary>
     internal const int NextPerUser = 10;
 
+    // Read per person before the limits above: titles that aren't the portal's (local files) don't use them up.
+    private const int Looked = 60;
+
     private readonly VodCacheStore _store;
     private readonly ILibraryManager _library;
     private readonly IUserManager _users;
     private readonly ITVSeriesManager _tvSeries;
     private readonly IPortalitoServicesProvider _services;
     private readonly ILogger<VodCacheTask> _logger;
+    private readonly MediaBrowser.Controller.Session.ISessionManager _sessions;
 
-    public VodCacheTask(VodCacheStore store, ILibraryManager library, IUserManager users, ITVSeriesManager tvSeries, IPortalitoServicesProvider services, ILogger<VodCacheTask> logger)
+    public VodCacheTask(VodCacheStore store, ILibraryManager library, IUserManager users, ITVSeriesManager tvSeries, IPortalitoServicesProvider services, MediaBrowser.Controller.Session.ISessionManager sessions, ILogger<VodCacheTask> logger)
     {
+        _sessions = sessions;
         _store = store;
         _library = library;
         _users = users;
@@ -66,7 +71,7 @@ public sealed class VodCacheTask : IScheduledTask
 
         var failed = new HashSet<string>(StringComparer.Ordinal);
         var saved = 0;
-        var dropped = 0;
+        var dropped = _store.Prune();
         while (true)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -78,6 +83,12 @@ public sealed class VodCacheTask : IScheduledTask
                 dropped += _store.Remove(old.ContentId) ? 1 : 0;
             }
 
+            // A download left half-way of a title nobody has a use for any more.
+            foreach (var part in _store.Parts().Where(part => !ids.Contains(part.ContentId) && DateTimeOffset.UtcNow - part.At >= VodCachePlan.KeepUnwanted))
+            {
+                _store.Remove(part.ContentId);
+            }
+
             var kept = _store.Entries().Select(e => e.ContentId).ToHashSet(StringComparer.Ordinal);
             if (wanted.FirstOrDefault(w => !kept.Contains(w.ContentId) && !failed.Contains(w.ContentId)) is not { } next)
             {
@@ -85,6 +96,11 @@ public sealed class VodCacheTask : IScheduledTask
             }
 
             var result = await SaveAsync(next, cancellationToken).ConfigureAwait(false);
+            if (result == VodSaveResult.NoRoom && _store.Parts().Where(part => !ids.Contains(part.ContentId)).Count(part => _store.Remove(part.ContentId)) > 0)
+            {
+                result = await SaveAsync(next, cancellationToken).ConfigureAwait(false);
+            }
+
             while (result == VodSaveResult.NoRoom && VodCachePlan.Victim(_store.Entries(), ids) is { } victim && _store.Remove(victim.ContentId))
             {
                 dropped++;
@@ -102,16 +118,12 @@ public sealed class VodCacheTask : IScheduledTask
             }
             else
             {
-                // Not again this run: the next one tries it (a part file carries on from where it stopped).
+                // Not again this run: the next one tries it (a part file carries on from where it stopped). One that
+                // doesn't fit doesn't stop the rest: a smaller title after it may.
                 failed.Add(next.ContentId);
-                if (result == VodSaveResult.NoRoom)
-                {
-                    // Everything kept is wanted, and the list is most pressing first: nothing after it fits either.
-                    break;
-                }
             }
 
-            progress.Report(100.0 * (wanted.Count - wanted.Count(w => !kept.Contains(w.ContentId)) + saved) / Math.Max(1, wanted.Count));
+            progress.Report(100.0 * (wanted.Count(w => kept.Contains(w.ContentId)) + (result == VodSaveResult.Saved ? 1 : 0)) / Math.Max(1, wanted.Count));
         }
 
         if (saved > 0 || dropped > 0 || failed.Count > 0)
@@ -143,7 +155,17 @@ public sealed class VodCacheTask : IScheduledTask
         try
         {
             var since = now.UtcDateTime - TimeSpan.FromDays(Math.Max(1, Plugin.Instance?.Configuration.VodCacheActiveDays ?? 30));
-            var inProgress = new List<(BaseItem Item, DateTime Played)>();
+            // What is playing this minute first: an episode just started has no resume point yet, and the one after
+            // it should be on disk before it ends.
+            var playing = _sessions.Sessions
+                .Select(session => session.NowPlayingItem?.Id)
+                .OfType<Guid>()
+                .Distinct()
+                .Select(id => _library.GetItemById(id))
+                .Where(item => item is not null && Want(item, VodCachePlan.InProgress) is not null)
+                .Select(item => (Item: item!, Played: DateTime.MaxValue))
+                .ToList();
+            var inProgress = new List<(BaseItem Item, DateTime Played)>(playing);
             var next = new List<BaseItem>();
             foreach (var user in FollowLibrary.AllUsers(_users).Where(user => IsActive(user.LastActivityDate, since)))
             {
@@ -153,15 +175,20 @@ public sealed class VodCacheTask : IScheduledTask
                     IsResumable = true,
                     Recursive = true,
                     OrderBy = new[] { (ItemSortBy.DatePlayed, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
-                    Limit = InProgressPerUser,
+                    Limit = Looked,
                 });
-                inProgress.AddRange(resumable.Select(item => (item, user.LastActivityDate ?? since)));
+                inProgress.AddRange(resumable
+                    .Where(item => Want(item, VodCachePlan.InProgress) is not null)
+                    .Take(InProgressPerUser)
+                    .Select(item => (item, user.LastActivityDate ?? since)));
                 next.AddRange(_tvSeries.GetNextUp(
-                    new NextUpQuery { User = user, Limit = NextPerUser, NextUpDateCutoff = since, EnableTotalRecordCount = false },
-                    new DtoOptions(false)).Items);
+                    new NextUpQuery { User = user, Limit = Looked, NextUpDateCutoff = since, EnableTotalRecordCount = false },
+                    new DtoOptions(false)).Items
+                    .Where(item => Want(item, VodCachePlan.Next) is not null)
+                    .Take(NextPerUser));
             }
 
-            // Whoever was here last comes first.
+            // What is playing, then whoever was here last.
             var progress = inProgress.OrderByDescending(p => p.Played).Select(p => p.Item).ToList();
             return VodCachePlan.Order(
                 progress.Select(item => Want(item, VodCachePlan.InProgress)).OfType<WantedVod>(),

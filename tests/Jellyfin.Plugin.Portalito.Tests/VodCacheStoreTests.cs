@@ -116,6 +116,7 @@ public sealed class VodCacheStoreTests : IDisposable
         var file = Bytes(5000);
         Directory.CreateDirectory(_root);
         File.WriteAllBytes(Path.Combine(_root, "abc123.part"), file);
+        File.WriteAllText(Path.Combine(_root, "abc123.size"), "5000");
 
         Assert.Equal(VodSaveResult.Saved, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(file, []), CancellationToken.None));
         Assert.Equal(file, File.ReadAllBytes(store.Find("abc123")!.Path));
@@ -128,6 +129,7 @@ public sealed class VodCacheStoreTests : IDisposable
         var file = Bytes(5000);
         Directory.CreateDirectory(_root);
         File.WriteAllBytes(Path.Combine(_root, "abc123.part"), new byte[1234]);
+        File.WriteAllText(Path.Combine(_root, "abc123.size"), "5000");
 
         var result = await store.SaveAsync(
             "abc123",
@@ -253,6 +255,78 @@ public sealed class VodCacheStoreTests : IDisposable
         var kept = Store().Entries().Single();
         Assert.Equal(_clock.Now, kept.WantedAt);
         Assert.Equal("progress", kept.Reason);
+    }
+
+    [Fact]
+    public async Task A_part_of_a_file_the_portal_has_since_replaced_is_started_over()
+    {
+        var store = Store();
+        var old = Bytes(900_000);
+        await store.SaveAsync("abc123", string.Empty, "asked", Cdn(old, [], cutAfter: 100_000), CancellationToken.None);
+        Assert.True(File.Exists(Path.Combine(_root, "abc123.part")));
+
+        var replaced = Enumerable.Repeat((byte)7, 950_000).ToArray();
+        var asked = new List<string>();
+        Assert.Equal(VodSaveResult.Saved, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(replaced, asked), CancellationToken.None));
+
+        Assert.Equal(["bytes=600000-", "bytes=0-"], asked);
+        Assert.Equal(replaced, File.ReadAllBytes(store.Find("abc123")!.Path));
+        Assert.False(File.Exists(Path.Combine(_root, "abc123.size")));
+    }
+
+    [Fact]
+    public async Task A_part_longer_than_the_file_now_served_is_started_over()
+    {
+        var store = Store();
+        Directory.CreateDirectory(_root);
+        File.WriteAllBytes(Path.Combine(_root, "abc123.part"), new byte[9000]);
+        File.WriteAllText(Path.Combine(_root, "abc123.size"), "9000");
+        var file = Bytes(5000);
+        var asked = new List<string>();
+
+        Assert.Equal(VodSaveResult.Saved, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(file, asked), CancellationToken.None));
+
+        Assert.Equal(["bytes=9000-", "bytes=0-"], asked);
+        Assert.Equal(file, File.ReadAllBytes(store.Find("abc123")!.Path));
+    }
+
+    [Fact]
+    public async Task A_part_with_no_note_of_its_size_is_not_trusted()
+    {
+        var store = Store();
+        Directory.CreateDirectory(_root);
+        File.WriteAllBytes(Path.Combine(_root, "abc123.part"), new byte[1234]);
+        var asked = new List<string>();
+
+        await store.SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(5000), asked), CancellationToken.None);
+
+        Assert.Equal(["bytes=0-"], asked);
+    }
+
+    [Fact]
+    public async Task Half_downloads_are_listed_and_a_kept_title_whose_file_is_gone_is_pruned()
+    {
+        var store = Store();
+        await store.SaveAsync("part1", string.Empty, "asked", Cdn(Bytes(900_000), [], cutAfter: 100_000), CancellationToken.None);
+        await store.SaveAsync("whole", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None);
+
+        Assert.Equal(["part1"], store.Parts().Select(p => p.ContentId));
+        Assert.Equal(0, store.Prune());
+
+        File.Delete(Path.Combine(_root, "whole.ts"));
+        Assert.Equal(1, store.Prune());
+        Assert.Empty(store.Entries());
+
+        Assert.True(store.Remove("part1"));
+        Assert.Empty(Directory.GetFiles(_root));
+    }
+
+    [Fact]
+    public void A_relative_folder_setting_becomes_a_full_path()
+    {
+        _config.VodCachePath = "video-cache";
+
+        Assert.True(Path.IsPathRooted(Store().Root));
     }
 
     [Fact]

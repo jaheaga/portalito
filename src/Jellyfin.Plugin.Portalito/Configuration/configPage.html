@@ -704,17 +704,17 @@
                                 </label>
                                 <div class="fieldDescription checkboxFieldDescription">What each person is part-way through, the episode after it and their next episodes are saved ahead, one at a time, and play from this server. <span class="ptl-extra">A file still downloading is never played; the title plays from the portal as usual. A kept title nobody needs any more is deleted after two days.</span></div>
                             </div>
-                            <div class="inputContainer ptl-setting">
+                            <div class="inputContainer ptl-setting" data-needs="VodCache">
                                 <label class="inputLabel inputLabelUnfocused" for="VodCacheMaxGb">Disk space, in GB</label>
                                 <input id="VodCacheMaxGb" type="number" min="1" max="4000" step="1" is="emby-input" aria-describedby="VodCacheMaxGb-desc" />
                                 <div class="fieldDescription" id="VodCacheMaxGb-desc">The most the kept titles may use. <span class="ptl-extra">Nothing is saved when the disk would be left with less than 50 GB free. Empty means the default, 150.</span></div>
                             </div>
-                            <div class="inputContainer ptl-setting">
+                            <div class="inputContainer ptl-setting" data-needs="VodCache">
                                 <label class="inputLabel inputLabelUnfocused" for="VodCacheActiveDays">People who count, in days</label>
                                 <input id="VodCacheActiveDays" type="number" min="1" max="365" step="1" is="emby-input" aria-describedby="VodCacheActiveDays-desc" />
                                 <div class="fieldDescription" id="VodCacheActiveDays-desc">Titles are kept for people who used the server in this many days. <span class="ptl-extra">Empty means the default, 30.</span></div>
                             </div>
-                            <div class="inputContainer ptl-setting">
+                            <div class="inputContainer ptl-setting" data-needs="VodCache">
                                 <label class="inputLabel inputLabelUnfocused" for="VodCachePath">Folder</label>
                                 <input id="VodCachePath" type="text" is="emby-input" aria-describedby="VodCachePath-desc" />
                                 <div class="fieldDescription" id="VodCachePath-desc">Where the files go, as the server sees it. <span class="ptl-extra">Empty means the plugin&rsquo;s own data folder.</span></div>

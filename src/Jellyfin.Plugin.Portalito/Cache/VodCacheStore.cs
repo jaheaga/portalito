@@ -79,7 +79,8 @@ public sealed class VodCacheStore
         get
         {
             var configured = _config().VodCachePath?.Trim();
-            return string.IsNullOrEmpty(configured) ? _defaultRoot : configured;
+            // Always absolute: a file is served by its full path, and a relative one would follow the working directory.
+            return System.IO.Path.GetFullPath(string.IsNullOrEmpty(configured) ? _defaultRoot : configured);
         }
     }
 
@@ -127,14 +128,21 @@ public sealed class VodCacheStore
         }
 
         var now = _clock.GetUtcNow();
-        if (now - entry.LastUsed >= TouchEvery)
+        if (now - entry.LastUsed < TouchEvery)
         {
-            entry = entry with { LastUsed = now };
-            lock (_gate)
+            return entry;
+        }
+
+        lock (_gate)
+        {
+            // Against what is there now: it may have been deleted or marked wanted meanwhile.
+            var entries = Load();
+            if (!entries.TryGetValue(contentId, out var current))
             {
-                Load()[contentId] = entry;
+                return null;
             }
 
+            entries[contentId] = entry = current with { LastUsed = now };
             TryWriteMeta(entry);
         }
 
@@ -164,6 +172,28 @@ public sealed class VodCacheStore
         }
 
         changed.ForEach(TryWriteMeta);
+    }
+
+    /// <summary>Forgets the kept titles whose file is gone (deleted by hand), so they can be saved again; returns how many.</summary>
+    public int Prune()
+        => Entries().Count(entry => !File.Exists(entry.Path) && Remove(entry.ContentId));
+
+    /// <summary>The titles with a download left half-way (not the ones downloading now), with when each last grew.</summary>
+    public IReadOnlyList<(string ContentId, DateTimeOffset At)> Parts()
+    {
+        try
+        {
+            return Directory.Exists(Root)
+                ? new DirectoryInfo(Root).EnumerateFiles("*.part")
+                    .Select(f => (ContentId: System.IO.Path.GetFileNameWithoutExtension(f.Name), At: new DateTimeOffset(f.LastWriteTimeUtc, TimeSpan.Zero)))
+                    .Where(part => !_saving.ContainsKey(part.ContentId))
+                    .ToList()
+                : [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
     }
 
     /// <summary>Every complete file, whatever the setting says (so a cache turned off can still be listed and emptied).</summary>
@@ -205,7 +235,7 @@ public sealed class VodCacheStore
 
         var root = Root;
         var deleted = false;
-        foreach (var name in new[] { contentId + ".ts", contentId + ".json", contentId + ".part" })
+        foreach (var name in new[] { contentId + ".ts", contentId + ".json", contentId + ".part", contentId + ".size" })
         {
             deleted |= TryDelete(System.IO.Path.Combine(root, name));
         }
@@ -283,8 +313,15 @@ public sealed class VodCacheStore
         var root = Root;
         Directory.CreateDirectory(root);
         var part = System.IO.Path.Combine(root, contentId + ".part");
+        var sizeNote = System.IO.Path.Combine(root, contentId + ".size");
         var started = _clock.GetUtcNow();
-        long? total = null;
+
+        // What an earlier run was told the whole file measures: a part is only carried on while that still holds.
+        long? total = File.Exists(part) && File.Exists(sizeNote) && long.TryParse(File.ReadAllText(sizeNote), out var noted) ? noted : null;
+        if (total is null)
+        {
+            TryDelete(part);
+        }
 
         for (var attempt = 0; attempt <= MaxReopens; attempt++)
         {
@@ -293,11 +330,17 @@ public sealed class VodCacheStore
             using var response = await open($"bytes={have}-", cancellationToken).ConfigureAwait(false);
 
             // Asking from the file's very end: the part was complete already.
-            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && have > 0
-                && response.Content.Headers.ContentRange?.Length == have)
+            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && have > 0)
             {
-                total = have;
-                break;
+                if (response.Content.Headers.ContentRange?.Length == have && total == have)
+                {
+                    break;
+                }
+
+                // The part is as long as the file or longer and nothing confirms it: start over.
+                TryDelete(part);
+                total = null;
+                continue;
             }
 
             var size = response.StatusCode switch
@@ -317,9 +360,13 @@ public sealed class VodCacheStore
             {
                 // The portal now serves another file under this id: what arrived belongs to the old one.
                 TryDelete(part);
-                have = 0;
-                total = size;
+                total = null;
                 continue;
+            }
+
+            if (total is null)
+            {
+                File.WriteAllText(sizeNote, size.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
 
             total = size;
@@ -354,6 +401,7 @@ public sealed class VodCacheStore
 
         var path = System.IO.Path.Combine(root, contentId + ".ts");
         File.Move(part, path, overwrite: true);
+        TryDelete(sizeNote);
         var now = _clock.GetUtcNow();
         var entry = new CachedVod(contentId, seriesId, path, total.Value, now, now, reason);
         TryWriteMeta(entry);

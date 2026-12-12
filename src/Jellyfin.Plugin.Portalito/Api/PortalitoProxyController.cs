@@ -269,7 +269,13 @@ public class PortalitoProxyController : ControllerBase
         if (_vodCache?.Find(contentId) is { } kept)
         {
             // The whole file is on this server's disk: no portal, no CDN. Ranges (seeking, the HLS parts) are served by
-            // the framework; the type is the CDN's own for these files.
+            // the framework; the type is the CDN's own for these files. ffmpeg reads in bursts and stops for minutes:
+            // Kestrel's minimum send rate would cut the file short (see RelayAsync).
+            if (HttpContext.Features.Get<IHttpMinResponseDataRateFeature>() is { } minRate)
+            {
+                minRate.MinDataRate = null;
+            }
+
             return PhysicalFile(kept.Path, MpegTs, enableRangeProcessing: true);
         }
 
