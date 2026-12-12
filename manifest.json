@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.3.6.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.6.0/Portalito_1.3.6.0.zip",
+        "checksum": "ee37364016fb1a94c66057998ca8ed58",
+        "changelog": "### Added Whole titles can be kept on the server's disk and played from there (VodCache, off by default). A title whose file is complete is read from the server's disk instead of the CDN, and its start doesn't ask the portal either: what the portal said about the title (container, subtitles) is\u2026",
+        "timestamp": "2026-12-12T11:52:13Z"
+      },
+      {
         "version": "1.3.5.2",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.5.2/Portalito_1.3.5.2.zip",
