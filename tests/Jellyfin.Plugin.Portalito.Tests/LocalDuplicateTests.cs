@@ -496,4 +496,35 @@ public sealed class LocalDuplicateTests
         Assert.False(LocalDuplicateFilter.WithoutResumable(new Dictionary<string, object?> { ["enableResumable"] = true }));
         Assert.False(LocalDuplicateFilter.WithoutResumable(new Dictionary<string, object?>()));
     }
+
+    [Fact]
+    public void Only_the_numbers_of_the_episodes_listed_are_worth_looking_up()
+    {
+        var numbers = LocalDuplicateFilter.Numbers(
+        [
+            new BaseItemDto { Type = BaseItemKind.Episode, ParentIndexNumber = 1, IndexNumber = 1094 },
+            new BaseItemDto { Type = BaseItemKind.Episode, ParentIndexNumber = 2, IndexNumber = 3 },
+            new BaseItemDto { Type = BaseItemKind.Episode, ParentIndexNumber = null, IndexNumber = 3 },
+            new BaseItemDto { Type = BaseItemKind.Movie, ParentIndexNumber = 9, IndexNumber = 9 },
+        ]);
+
+        Assert.Equal([(1, 1094), (2, 3)], numbers.OrderBy(n => n.Season));
+    }
+
+    [Fact]
+    public void An_episode_in_progress_is_looked_up_when_numbered_like_one_listed_or_when_it_has_no_plain_number()
+    {
+        var numbers = new HashSet<(int, int)> { (1, 1094) };
+
+        Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 1094 }, numbers));
+        Assert.False(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7 }, numbers));
+
+        Assert.True(LocalDuplicateFilter.IsNumbered(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7 }));
+        Assert.False(LocalDuplicateFilter.IsNumbered(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7, ChannelId = Guid.NewGuid() }));
+
+        // Found some other way than by number: looked up (the latest few).
+        Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = null, IndexNumber = 7 }, numbers));
+        Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7, IndexNumberEnd = 8 }, numbers));
+        Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7, ChannelId = Guid.NewGuid() }, numbers));
+    }
 }

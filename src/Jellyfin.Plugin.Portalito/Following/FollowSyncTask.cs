@@ -103,7 +103,7 @@ public sealed class FollowSyncTask : IScheduledTask
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[]
     {
         new TaskTriggerInfo { Type = TaskTriggerInfoType.StartupTrigger },
-        new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromMinutes(30).Ticks },
+        new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromHours(2).Ticks },
     };
 
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
@@ -404,6 +404,11 @@ public sealed class FollowSyncTask : IScheduledTask
     /// <summary>How many episodes one run gets ready, each a portal play call and a probe; the rest wait for the next run.</summary>
     private const int NextUpPerRun = 10;
 
+    // Episodes whose reading went unanswered, left alone for a while so one of them doesn't hold up every sync.
+    private static readonly TimeSpan UnansweredFor = TimeSpan.FromHours(6);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> Unanswered = new();
+
     /// <summary>
     /// Gets every user's Next Up episodes in the library ready before anyone clicks them (<see cref="EpisodePreparer"/>):
     /// from Next Up, an episode never played started with the default audio and no subtitles. The episode after each one
@@ -441,7 +446,19 @@ public sealed class FollowSyncTask : IScheduledTask
         foreach (var episode in pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            prepared += await _preparer.PrepareAsync(episode, cancellationToken).ConfigureAwait(false) ? 1 : 0;
+            if (Unanswered.TryGetValue(episode.Id, out var at) && DateTime.UtcNow - at < UnansweredFor)
+            {
+                continue;
+            }
+
+            if (await _preparer.PrepareAsync(episode, TrackScanTask.ReadAtMost, cancellationToken).ConfigureAwait(false) is not { } ready)
+            {
+                // The CDN isn't answering: the rest wait for the next sync, which starts past this one.
+                Unanswered[episode.Id] = DateTime.UtcNow;
+                break;
+            }
+
+            prepared += ready ? 1 : 0;
         }
 
         return prepared;

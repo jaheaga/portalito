@@ -89,7 +89,7 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
         if (IsNextUp(action) && Plugin.Instance?.Configuration is { ShareWatchState: true } && WithoutResumable(context.ActionArguments)
             && FollowPlaybackFilter.Caller(context, _users) is { } user)
         {
-            var inProgress = InProgressCopies(user);
+            var inProgress = InProgressCopies(user, items);
             candidates = WithoutInProgress(items, dto => inProgress.Contains(dto.Id));
         }
 
@@ -122,8 +122,15 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
     /// The other copies of the episodes the person is in the middle of -- the ones their "Continue watching" lists (a
     /// copy they can open, started and not finished). Asked once per request: that list is short, "Next Up" is not.
     /// </summary>
-    private HashSet<Guid> InProgressCopies(Jellyfin.Database.Implementations.Entities.User user)
+    /// <remarks>
+    /// Only for the episodes in progress numbered like one of <paramref name="listed"/>: a copy of an episode carries
+    /// its season and number, and finding an episode's copies reads its show's whole layout and every copy's (seconds
+    /// for a long show; a home screen waited 6-18 s on this row, measured 2026-12-12). Usually none qualifies.
+    /// </remarks>
+    private HashSet<Guid> InProgressCopies(Jellyfin.Database.Implementations.Entities.User user, IReadOnlyList<BaseItemDto> listed)
     {
+        var numbers = Numbers(listed);
+
         var started = _library.GetItemList(new InternalItemsQuery(user)
         {
             IncludeItemTypes = new[] { BaseItemKind.Episode },
@@ -132,8 +139,38 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
             OrderBy = new[] { (ItemSortBy.DatePlayed, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
             Limit = InProgressLooked,
         });
-        return started.SelectMany(_copies.Of).Select(copy => copy.Id).ToHashSet();
+        // Latest first. The ones that can't be told by number are few in a "Continue watching" row; older ones aren't
+        // worth a lookup each.
+        var byNumber = started.Where(item => IsNumbered(item)).Where(item => MayBeListed(item, numbers));
+        var otherwise = started.Where(item => !IsNumbered(item)).Take(UnnumberedLooked);
+        return byNumber.Concat(otherwise)
+            .SelectMany(_copies.Of)
+            .Select(copy => copy.Id)
+            .ToHashSet();
     }
+
+    /// <summary>
+    /// Whether an episode in progress could be a copy of one listed: a library episode with a show and numbers only
+    /// when one listed has them too; anything found some other way (the channel's own item, by its portal id; an
+    /// episode with no number, or a file of two) always.
+    /// </summary>
+    internal static bool MayBeListed(BaseItem item, IReadOnlySet<(int Season, int Number)> numbers)
+        => !IsNumbered(item)
+            || (item is MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber: { } season, IndexNumber: { } number } && numbers.Contains((season, number)));
+
+    /// <summary>A library episode with a season and a single number: its copies are found by them.</summary>
+    internal static bool IsNumbered(BaseItem item)
+        => item is MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber: not null, IndexNumber: not null, IndexNumberEnd: null } episode
+            && episode.ChannelId.Equals(Guid.Empty);
+
+    /// <summary>How many of the latest episodes in progress that can't be told by number are looked up.</summary>
+    internal const int UnnumberedLooked = 5;
+
+    /// <summary>The season and number of each episode listed.</summary>
+    internal static HashSet<(int Season, int Number)> Numbers(IReadOnlyList<BaseItemDto> listed)
+        => listed.Where(dto => dto.Type is BaseItemKind.Episode && dto.ParentIndexNumber is not null && dto.IndexNumber is not null)
+            .Select(dto => (dto.ParentIndexNumber!.Value, dto.IndexNumber!.Value))
+            .ToHashSet();
 
     /// <summary>How many of the person's latest episodes in progress are looked at (more than any "Continue watching" row shows).</summary>
     internal const int InProgressLooked = 100;

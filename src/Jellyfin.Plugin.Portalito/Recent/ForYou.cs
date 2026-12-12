@@ -42,6 +42,9 @@ public enum ForYouModel
     Legacy,
 }
 
+/// <summary>A title a "Para ti" library holds, since when, and whether it came from the recommendations (not the trending fill).</summary>
+public sealed record ForYouHeld(TmdbEntry Entry, DateTime Since, bool Recommended = true);
+
 /// <summary>
 /// What a user's "Para ti" library recommends, from what they watched: TMDB's recommendations for their recent and
 /// favorite titles, merged and ranked, the movie/series mix following theirs. Pure: no TMDB, portal or Jellyfin calls.
@@ -336,6 +339,91 @@ public static class ForYou
     /// <summary>Where a user's shown record is kept: <c>portalito/parati/shown-&lt;user id&gt;.json</c> in Jellyfin's data folder.</summary>
     public static string ShownPath(string dataPath, Guid user)
         => Path.Combine(dataPath, "portalito", "parati", "shown-" + user.ToString("N", CultureInfo.InvariantCulture) + ".json");
+
+    // ---- titles held ----
+
+    /// <summary>
+    /// How long a title that made it into a "Para ti" library is kept there whatever the next runs rank (unless it is
+    /// watched meanwhile). The library is rebuilt whenever its owner finishes something, and the recommendation lists
+    /// it is ranked from are not identical from one hour to the next: without this a title near the cut entered and
+    /// left over and over, and each time its whole show was deleted and written again (one show removed nine times
+    /// in two days, measured 2026-12-12).
+    /// </summary>
+    public static readonly TimeSpan HoldFor = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// How many titles are held at most (the ones that came in last): the rest of the library stays open to what ranks
+    /// best now, so a library whose titles all came in together -- a new user's, or the first run with this -- doesn't
+    /// stand still for a day.
+    /// </summary>
+    public const int HeldAtMost = Cap / 3;
+
+    /// <summary>
+    /// The candidates to look for in the portal: the titles held first, so they are found before the list is full,
+    /// then the ranked ones. Held: a recommendation (never the trending fill) in the library since less than
+    /// <see cref="HoldFor"/> and not in <paramref name="exclude"/>; the <see cref="HeldAtMost"/> that came in last.
+    /// </summary>
+    public static IReadOnlyList<TmdbEntry> WithHeld(IReadOnlyList<TmdbEntry> ranked, IEnumerable<ForYouHeld> held, IReadOnlySet<string> exclude, DateTime now)
+        => held.Where(h => h.Recommended && now - h.Since < HoldFor && !exclude.Contains(Key(h.Entry.IsSeries, h.Entry.Id)))
+            .OrderByDescending(h => h.Since)
+            .Take(HeldAtMost)
+            .Select(h => h.Entry)
+            .Concat(ranked)
+            .DistinctBy(e => Key(e.IsSeries, e.Id), StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>The place of each ranked title, to put what the portal had back in rank order (a held title no longer ranked goes last).</summary>
+    public static int Place(IReadOnlyList<TmdbEntry> ranked, TmdbEntry? entry)
+    {
+        if (entry is null)
+        {
+            return int.MaxValue;
+        }
+
+        for (var i = 0; i < ranked.Count; i++)
+        {
+            if (ranked[i].IsSeries == entry.IsSeries && string.Equals(ranked[i].Id, entry.Id, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        return int.MaxValue;
+    }
+
+    /// <summary>
+    /// What the library holds after a run: each title with when it came in (kept from <paramref name="known"/> when it
+    /// was there already) and whether it is one of <paramref name="recommended"/> (or was, when it is held).
+    /// </summary>
+    public static List<ForYouHeld> UpdateHeld(IEnumerable<ForYouHeld> known, IEnumerable<TmdbEntry> now, IReadOnlySet<string> recommended, DateTime at)
+    {
+        var before = known.GroupBy(h => Key(h.Entry.IsSeries, h.Entry.Id), StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        return now.DistinctBy(e => Key(e.IsSeries, e.Id), StringComparer.Ordinal)
+            .Select(e =>
+            {
+                var key = Key(e.IsSeries, e.Id);
+                var was = before.GetValueOrDefault(key);
+                return new ForYouHeld(e, was?.Since ?? at, recommended.Contains(key) || (was?.Recommended ?? false));
+            })
+            .ToList();
+    }
+
+    /// <summary>The held record from its file's text; empty when it is missing or unreadable.</summary>
+    public static List<ForYouHeld> ParseHeld(string? json)
+    {
+        try
+        {
+            return string.IsNullOrWhiteSpace(json) ? new() : JsonSerializer.Deserialize<List<ForYouHeld>>(json) ?? new();
+        }
+        catch (JsonException)
+        {
+            return new();
+        }
+    }
+
+    /// <summary>Where a user's held record is kept: <c>portalito/parati/held-&lt;user id&gt;.json</c> in Jellyfin's data folder.</summary>
+    public static string HeldPath(string dataPath, Guid user)
+        => Path.Combine(dataPath, "portalito", "parati", "held-" + user.ToString("N", CultureInfo.InvariantCulture) + ".json");
 
     // ---- offline check ----
 

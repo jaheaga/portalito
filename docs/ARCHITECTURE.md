@@ -289,7 +289,7 @@ library, hidden from every user's menus. Code in `Following/`.
   would keep a removed show's episodes listed.
 - **Progress** (`WatchState`): a user's newer play of a channel episode is copied onto its library copy (that's what
   puts the show in Next Up), and the channel copy's resume point is cleared so Continue Watching doesn't list it twice.
-- **When**: `FollowSyncTask` ("Sincronizar Portalito · Siguiendo") at startup and every 30 minutes, and
+- **When**: `FollowSyncTask` ("Sincronizar Portalito · Siguiendo") at startup and every 2 hours, and
   `FollowTrigger` queues it whenever someone stops a channel episode.
 
 ### Signing secret
@@ -664,7 +664,7 @@ TMDB never decides what plays: everything played is the portal's.
 
 | Task | Schedule | What it does |
 |---|---|---|
-| Sincronizar Portalito · Siguiendo | at startup, every 30 min, and after a channel episode stops | mirrors followed series into the hidden Next Up library (see above) |
+| Sincronizar Portalito · Siguiendo | at startup, every 2 h, and after a channel episode stops | mirrors followed series into the hidden Next Up library (see above) |
 | Actualizar Portalito · Para ti | when someone finishes a movie or episode, or marks a title watched, unwatched or a favorite (at most every 30 min); after a new user is set up | rebuilds only the per-user "Para ti" libraries (see above) |
 | Sincronizar Portalito · Novedades | daily 04:00 | keeps the visible "Novedades" and category libraries (best-rated recent releases; Netflix, genres...) for the home's Recently added rows (see above) |
 | Logo del canal Portalito | at startup, Sundays 03:20 | gives the channel whichever of its images (logo, banner, backdrop) it lacks; Jellyfin only asks a channel for images when it first creates it. Hand-set images are kept |
