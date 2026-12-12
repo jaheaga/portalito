@@ -22,11 +22,12 @@ public static class VodCachePlan
     public static readonly TimeSpan KeepUnwanted = TimeSpan.FromHours(48);
 
     /// <summary>
-    /// One list, most pressing first: what is in progress, then the episode after each of those, then what is up
-    /// next. A title appears once, under its most pressing reason.
+    /// One list from <paramref name="groups"/>, most pressing group first: the episode after what is playing now, what
+    /// is in progress, the episode after each of those, what is up next. A title appears once, under its most pressing
+    /// reason.
     /// </summary>
-    public static IReadOnlyList<WantedVod> Order(IEnumerable<WantedVod> inProgress, IEnumerable<WantedVod> after, IEnumerable<WantedVod> next)
-        => inProgress.Concat(after).Concat(next).DistinctBy(w => w.ContentId, StringComparer.Ordinal).ToList();
+    public static IReadOnlyList<WantedVod> Order(params IEnumerable<WantedVod>[] groups)
+        => groups.SelectMany(group => group).DistinctBy(w => w.ContentId, StringComparer.Ordinal).ToList();
 
     /// <summary>The kept titles nobody has had a use for in <see cref="KeepUnwanted"/>.</summary>
     public static IReadOnlyList<CachedVod> Expired(IEnumerable<CachedVod> kept, IReadOnlyCollection<string> wanted, DateTimeOffset now)

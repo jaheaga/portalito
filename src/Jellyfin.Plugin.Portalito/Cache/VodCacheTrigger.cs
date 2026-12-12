@@ -11,13 +11,13 @@ namespace Jellyfin.Plugin.Portalito.Cache;
 /// </summary>
 public sealed class VodCacheTrigger : IHostedService
 {
-    /// <summary>Starts and stops within this long of a queued run don't queue another.</summary>
-    internal static readonly TimeSpan Debounce = TimeSpan.FromMinutes(1);
-
     private readonly ISessionManager _sessions;
     private readonly ITaskManager _tasks;
     private readonly VodCacheStore _store;
-    private long _lastQueuedTicks;
+    // One stamp each (a minute, FollowTrigger.Debounce): the start that follows a stop by seconds -- the next episode
+    // playing on its own -- must still queue a run, for the episode after it.
+    private long _lastStartTicks;
+    private long _lastStopTicks;
 
     public VodCacheTrigger(ISessionManager sessions, ITaskManager tasks, VodCacheStore store)
     {
@@ -28,21 +28,25 @@ public sealed class VodCacheTrigger : IHostedService
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _sessions.PlaybackStart += OnPlayback;
-        _sessions.PlaybackStopped += OnPlayback;
+        _sessions.PlaybackStart += OnStart;
+        _sessions.PlaybackStopped += OnStop;
         return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        _sessions.PlaybackStart -= OnPlayback;
-        _sessions.PlaybackStopped -= OnPlayback;
+        _sessions.PlaybackStart -= OnStart;
+        _sessions.PlaybackStopped -= OnStop;
         return Task.CompletedTask;
     }
 
-    private void OnPlayback(object? sender, PlaybackProgressEventArgs e)
+    private void OnStart(object? sender, PlaybackProgressEventArgs e) => Queue(ref _lastStartTicks);
+
+    private void OnStop(object? sender, PlaybackStopEventArgs e) => Queue(ref _lastStopTicks);
+
+    private void Queue(ref long stamp)
     {
-        if (_store.Enabled && Following.FollowTrigger.ShouldQueue(ref _lastQueuedTicks, DateTime.UtcNow.Ticks))
+        if (_store.Enabled && Following.FollowTrigger.ShouldQueue(ref stamp, DateTime.UtcNow.Ticks))
         {
             _tasks.QueueScheduledTask<VodCacheTask>();
         }

@@ -13,7 +13,7 @@ public class VodCachePlanTests
     private static WantedVod W(string id, string reason) => new(id, string.Empty, reason);
 
     [Fact]
-    public void In_progress_comes_first_then_the_episode_after_then_next_up_each_title_once()
+    public void Groups_keep_their_order_and_a_title_appears_once_under_its_first_reason()
     {
         var order = VodCachePlan.Order(
             [W("a", VodCachePlan.InProgress), W("b", VodCachePlan.InProgress)],

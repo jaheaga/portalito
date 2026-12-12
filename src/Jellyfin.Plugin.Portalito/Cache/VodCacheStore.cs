@@ -46,6 +46,12 @@ public sealed class VodCacheStore
     /// <summary>How many times a broken download reopens the file from its next byte before it gives up for now.</summary>
     internal const int MaxReopens = 5;
 
+    /// <summary>Nothing smaller is taken for a title's file: an error page answered as if it were one.</summary>
+    internal long MinFileBytes { get; set; } = 1024 * 1024;
+
+    // The first byte of every MPEG-TS packet, which is what these files are.
+    private const byte TsSync = 0x47;
+
     // A "last used" stamp is rewritten at most this often: a player asks for hundreds of ranges of one file.
     private static readonly TimeSpan TouchEvery = TimeSpan.FromMinutes(10);
 
@@ -60,6 +66,7 @@ public sealed class VodCacheStore
     private readonly object _gate = new();
     private Dictionary<string, CachedVod>? _entries;
     private string? _loadedRoot;
+    private bool _loadedFolder;
 
     public VodCacheStore(string defaultRoot, Func<PluginConfiguration> config, ILogger<VodCacheStore> logger, TimeProvider? clock = null, Func<string, long>? freeBytes = null)
     {
@@ -70,17 +77,22 @@ public sealed class VodCacheStore
         _freeBytes = freeBytes ?? (path => new DriveInfo(System.IO.Path.GetFullPath(path)).AvailableFreeSpace);
     }
 
+    /// <summary>The cache's own folder inside a <c>VodCachePath</c>.</summary>
+    internal const string OwnFolder = "portalito-video-cache";
+
     /// <summary>Whether the setting is on.</summary>
     public bool Enabled => _config().VodCache;
 
-    /// <summary>The folder the files live in: the <c>VodCachePath</c> setting, or the plugin's own folder.</summary>
+    /// <summary>The folder the files live in: <see cref="OwnFolder"/> inside the <c>VodCachePath</c> setting, or the plugin's own folder.</summary>
     public string Root
     {
         get
         {
             var configured = _config().VodCachePath?.Trim();
             // Always absolute: a file is served by its full path, and a relative one would follow the working directory.
-            return System.IO.Path.GetFullPath(string.IsNullOrEmpty(configured) ? _defaultRoot : configured);
+            // A folder of its own inside the one chosen: files it doesn't know are deleted there, and the one chosen
+            // may hold other things.
+            return System.IO.Path.GetFullPath(string.IsNullOrEmpty(configured) ? _defaultRoot : System.IO.Path.Combine(configured, OwnFolder));
         }
     }
 
@@ -350,7 +362,14 @@ public sealed class VodCacheStore
                 HttpStatusCode.OK when response.Content.Headers.ContentLength is { } length => length,
                 _ => (long?)null,
             };
-            if (size is null or <= 0)
+            var type = response.Content.Headers.ContentType?.MediaType;
+            if (size < MinFileBytes || (type is not null && (type.StartsWith("text/", StringComparison.OrdinalIgnoreCase) || type.EndsWith("json", StringComparison.OrdinalIgnoreCase))))
+            {
+                // An error page with a good status: not the file, and no reason to doubt the part.
+                size = null;
+            }
+
+            if (size is null)
             {
                 _logger.LogInformation("Video cache: the CDN answered {Status} for {Content}; not saved now", (int)response.StatusCode, contentId);
                 return VodSaveResult.Failed;
@@ -441,6 +460,11 @@ public sealed class VodCacheStore
                             return true;
                         }
 
+                        if (file.Position == 0 && buffer[0] != TsSync)
+                        {
+                            throw new InvalidDataException("what the CDN sent is not a video file");
+                        }
+
                         await file.WriteAsync(buffer.AsMemory(0, n), cancellationToken).ConfigureAwait(false);
                     }
                 }
@@ -473,7 +497,8 @@ public sealed class VodCacheStore
     private Dictionary<string, CachedVod> Load()
     {
         var root = Root;
-        if (_entries is not null && string.Equals(_loadedRoot, root, StringComparison.Ordinal))
+        // Read again while the folder isn't there: a disk mounted late would leave the list empty for good.
+        if (_entries is not null && string.Equals(_loadedRoot, root, StringComparison.Ordinal) && (_loadedFolder || !Directory.Exists(root)))
         {
             return _entries;
         }
@@ -505,8 +530,27 @@ public sealed class VodCacheStore
             _logger.LogWarning("Video cache: couldn't read {Root} ({Reason})", root, ex.Message);
         }
 
+        var folder = false;
+        try
+        {
+            folder = Directory.Exists(root);
+            if (folder)
+            {
+                // A file whose note was never written (a full disk, a stop at the wrong moment) can't be told whole.
+                foreach (var orphan in Directory.EnumerateFiles(root, "*.ts").Where(f => !entries.ContainsKey(System.IO.Path.GetFileNameWithoutExtension(f))))
+                {
+                    TryDelete(orphan);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Video cache: couldn't tidy {Root} ({Reason})", root, ex.Message);
+        }
+
         _entries = entries;
         _loadedRoot = root;
+        _loadedFolder = folder;
         return entries;
     }
 

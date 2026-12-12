@@ -24,9 +24,10 @@ public sealed class VodCacheStoreTests : IDisposable
         }
     }
 
-    private VodCacheStore Store() => new(_root, () => _config, NullLogger<VodCacheStore>.Instance, _clock, _ => _free);
+    private VodCacheStore Store() => new(_root, () => _config, NullLogger<VodCacheStore>.Instance, _clock, _ => _free) { MinFileBytes = 1 };
 
-    private static byte[] Bytes(int length) => Enumerable.Range(0, length).Select(i => (byte)(i % 251)).ToArray();
+    // Starts like a video file does (the MPEG-TS sync byte).
+    private static byte[] Bytes(int length) => Enumerable.Range(0, length).Select(i => i == 0 ? (byte)0x47 : (byte)(i % 251)).ToArray();
 
     /// <summary>A CDN serving <paramref name="file"/> with ranges; each answer's body stops after <paramref name="cutAfter"/> bytes when given.</summary>
     private static Func<string, CancellationToken, Task<HttpResponseMessage>> Cdn(byte[] file, List<string> asked, int? cutAfter = null)
@@ -265,7 +266,7 @@ public sealed class VodCacheStoreTests : IDisposable
         await store.SaveAsync("abc123", string.Empty, "asked", Cdn(old, [], cutAfter: 100_000), CancellationToken.None);
         Assert.True(File.Exists(Path.Combine(_root, "abc123.part")));
 
-        var replaced = Enumerable.Repeat((byte)7, 950_000).ToArray();
+        var replaced = Enumerable.Repeat((byte)0x47, 950_000).ToArray();
         var asked = new List<string>();
         Assert.Equal(VodSaveResult.Saved, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(replaced, asked), CancellationToken.None));
 
@@ -327,6 +328,54 @@ public sealed class VodCacheStoreTests : IDisposable
         _config.VodCachePath = "video-cache";
 
         Assert.True(Path.IsPathRooted(Store().Root));
+        Assert.EndsWith(Path.Combine("video-cache", VodCacheStore.OwnFolder), Store().Root);
+    }
+
+    [Fact]
+    public async Task An_error_page_answered_as_ok_is_not_kept_and_does_not_cost_the_part()
+    {
+        var store = Store();
+        await store.SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(900_000), [], cutAfter: 100_000), CancellationToken.None);
+        var part = new FileInfo(Path.Combine(_root, "abc123.part")).Length;
+
+        HttpResponseMessage Page(string type, byte[] body)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue(type);
+            return response;
+        }
+
+        Assert.Equal(VodSaveResult.Failed, await store.SaveAsync("abc123", string.Empty, "asked", (_, _) => Task.FromResult(Page("text/html", new byte[5000])), CancellationToken.None));
+        Assert.Equal(part, new FileInfo(Path.Combine(_root, "abc123.part")).Length);
+
+        // No type to go by: what arrives doesn't start like a video file.
+        Assert.Equal(VodSaveResult.Failed, await store.SaveAsync("other", string.Empty, "asked", (_, _) => Task.FromResult(Page("application/octet-stream", new byte[5000])), CancellationToken.None));
+        Assert.Null(store.Find("other"));
+
+        var real = Store();
+        real.MinFileBytes = 1024 * 1024;
+        Assert.Equal(VodSaveResult.Failed, await real.SaveAsync("small", string.Empty, "asked", Cdn(Bytes(5000), []), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_file_left_without_its_note_is_deleted_on_the_next_start()
+    {
+        await Store().SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None);
+        File.Delete(Path.Combine(_root, "abc123.json"));
+
+        Assert.Empty(Store().Entries());
+        Assert.Empty(Directory.GetFiles(_root));
+    }
+
+    [Fact]
+    public async Task A_folder_that_appears_later_is_read_then()
+    {
+        var store = Store();
+        Assert.Empty(store.Entries());
+
+        await Store().SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None);
+
+        Assert.Single(store.Entries());
     }
 
     [Fact]

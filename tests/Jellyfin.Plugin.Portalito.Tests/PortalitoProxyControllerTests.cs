@@ -513,8 +513,9 @@ public class PortalitoProxyControllerTests
         try
         {
             var config = new Configuration.PluginConfiguration { VodCache = true };
-            var store = new Cache.VodCacheStore(root, () => config, NullLogger<Cache.VodCacheStore>.Instance, _clock, _ => long.MaxValue);
+            var store = new Cache.VodCacheStore(root, () => config, NullLogger<Cache.VodCacheStore>.Instance, _clock, _ => long.MaxValue) { MinFileBytes = 1 };
             var file = new byte[5000];
+            file[0] = 0x47;
             await store.SaveAsync(
                 "CONTENT1",
                 string.Empty,
