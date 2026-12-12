@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.3.6.1",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.6.1/Portalito_1.3.6.1.zip",
+        "checksum": "65e2a3f95f77a83196cc17a3a9ff9737",
+        "changelog": "### Fixed Filling the video cache no longer keeps the server busy between downloads (VodCache). What people are watching was read again before every title saved -- about 2 s of database work per active person on a large server, half a minute between downloads. It is now read once every five\u2026",
+        "timestamp": "2026-12-12T12:21:03Z"
+      },
+      {
         "version": "1.3.6.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.6.0/Portalito_1.3.6.0.zip",
