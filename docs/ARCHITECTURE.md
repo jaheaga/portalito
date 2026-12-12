@@ -182,6 +182,8 @@ plugin's own proxy** (`/Portalito/...`), which fetches from the CDN with the rig
     (`FreshVod`) instead of calling the portal;
   - `get_slb`'s VOD route is reused across titles for 5 minutes (`PortalClient.VodRouteTtl`), and forgotten when the
     CDN rejects a session;
+  - `Following/ImageStore`: the libraries' images kept once by address (`portalito/images/`), behind
+    `ShowMirror.DownloadAsync`, which every library writer fetches its images through.
   - `Channels/TrackStore`: each channel title's probed tracks on disk (`portalito/tracks/`), so a restart doesn't
     cost a probe. `Following/TrackScanTask` (setting `TrackScan`) reads ahead the tracks of library `.strm` titles
     through `EpisodePreparer`, one portal call per content id.

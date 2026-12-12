@@ -76,8 +76,11 @@ public sealed class RecentSyncTask : IScheduledTask
         ILogger<RecentSyncTask> logger,
         ITaskManager tasks,
         ChannelLogoStore? channelLogos = null,
-        Metadata.CommunityLogoResolver? logoResolver = null)
+        Metadata.CommunityLogoResolver? logoResolver = null,
+        Following.ImageStore? images = null)
     {
+        // Asked for so it exists before the first image is wanted (the writers reach it through ImageStore.Shared).
+        _ = images;
         _channelLogos = channelLogos;
         _logoResolver = logoResolver;
         _tasks = tasks;
