@@ -229,7 +229,11 @@ public sealed class VodCacheTask : IScheduledTask
             wanted.ContentId,
             wanted.SeriesId,
             wanted.Reason,
-            (range, ct) => services.Proxy.OpenVodAsync(wanted.ContentId, wanted.SeriesId, HttpMethod.Get, range, null, ct),
+            async (range, ct) =>
+            {
+                using var asking = Portal.PortalMeter.As("cache");
+                return await services.Proxy.OpenVodAsync(wanted.ContentId, wanted.SeriesId, HttpMethod.Get, range, null, ct).ConfigureAwait(false);
+            },
             cancellationToken,
             () =>
             {

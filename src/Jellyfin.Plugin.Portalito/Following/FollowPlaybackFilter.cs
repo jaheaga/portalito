@@ -163,6 +163,7 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
         wait.CancelAfter(PageWait);
         try
         {
+            using var asking = Portal.PortalMeter.As("page-or-start");
             await _preparer.PrepareAsync(item, wait.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!requestAborted.IsCancellationRequested)

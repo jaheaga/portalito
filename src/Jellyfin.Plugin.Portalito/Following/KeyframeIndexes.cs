@@ -49,6 +49,10 @@ public sealed class KeyframeIndexes
         _services = services;
         _logger = logger;
         _http = http ?? new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+        if (http is null)
+        {
+            _http.DefaultRequestHeaders.UserAgent.ParseAdd(Portal.PortalMeter.IndexAgent + "/1");
+        }
     }
 
     /// <summary>The title's index when it is built (from memory or its file); null otherwise.</summary>

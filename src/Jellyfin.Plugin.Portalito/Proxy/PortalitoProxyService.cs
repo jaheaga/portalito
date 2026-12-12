@@ -1069,7 +1069,8 @@ public sealed partial class PortalitoProxyService
         HttpMethod method,
         string? range,
         string? ifRange,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? reader = null)
     {
         RequireSafeId(contentId);
         var key = contentId + "|" + seriesId;
@@ -1096,6 +1097,8 @@ public sealed partial class PortalitoProxyService
             HttpResponseMessage response;
             try
             {
+                // Every request that goes out, whatever its method and whether or not it is the one returned.
+                PortalMeter.Add(PortalMeter.CdnRequests, PortalMeter.Feature ?? reader);
                 response = await SendForHeadersAsync(request, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (IsConnectFailure(ex, cancellationToken) && ++connectFailures < VodConnectAttempts)

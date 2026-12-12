@@ -101,6 +101,7 @@ public sealed class FollowSubtitles
                 var stream = services.Proxy.FreshVod(ids.ContentId, ids.SeriesId);
                 if (stream is null)
                 {
+                    using var asking = Portal.PortalMeter.Feature is null ? Portal.PortalMeter.As("prepare") : null;
                     stream = await services.Portal.ResolveVodAsync(ids.ContentId, ids.SeriesId, cancellationToken).ConfigureAwait(false);
 
                     // Jellyfin's re-probe of the .strm and then ffmpeg open it through the proxy next: no second portal

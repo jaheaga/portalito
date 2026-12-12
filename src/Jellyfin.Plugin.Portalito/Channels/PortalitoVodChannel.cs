@@ -427,6 +427,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         try
         {
             // A session the warm-up (page opened) or an earlier start left with the proxy is used as is: no portal wait.
+            using var asking = Portal.PortalMeter.As("start");
             stream = kept is not null
                 ? null
                 : services.Proxy.FreshVod(contentId, seriesId)
