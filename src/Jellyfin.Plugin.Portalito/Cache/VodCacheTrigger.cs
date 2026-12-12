@@ -44,11 +44,25 @@ public sealed class VodCacheTrigger : IHostedService
 
     private void OnStop(object? sender, PlaybackStopEventArgs e) => Queue(ref _lastStopTicks);
 
+    /// <summary>
+    /// How long after a start or stop the run is queued: reading what people are watching is seconds of database
+    /// work, kept out of the moment a title is starting.
+    /// </summary>
+    internal static readonly TimeSpan Delay = TimeSpan.FromSeconds(45);
+
     private void Queue(ref long stamp)
     {
         if (_store.Enabled && Following.FollowTrigger.ShouldQueue(ref stamp, DateTime.UtcNow.Ticks))
         {
-            _tasks.QueueScheduledTask<VodCacheTask>();
+            _ = Task.Delay(Delay).ContinueWith(
+                _ =>
+                {
+                    if (_store.Enabled)
+                    {
+                        _tasks.QueueScheduledTask<VodCacheTask>();
+                    }
+                },
+                TaskScheduler.Default);
         }
     }
 }

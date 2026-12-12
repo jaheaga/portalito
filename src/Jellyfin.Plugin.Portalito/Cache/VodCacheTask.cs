@@ -33,6 +33,13 @@ public sealed class VodCacheTask : IScheduledTask
     /// <summary>A run ends after this many titles in a row failed: the portal or the CDN is down.</summary>
     internal const int GiveUpAfter = 3;
 
+    /// <summary>
+    /// How long one reading of what people are watching serves a run. Reading it costs seconds of the database for
+    /// each person (measured on a 130 000-title server: about 2 s a person), so it is not read again for every title
+    /// saved; a long run still picks up an episode somebody just started within this long.
+    /// </summary>
+    internal static readonly TimeSpan WantedFor = TimeSpan.FromMinutes(5);
+
     /// <summary>A run asks the portal for at most this many titles that then didn't fit.</summary>
     internal const int NoRoomPerRun = 5;
 
@@ -92,6 +99,8 @@ public sealed class VodCacheTask : IScheduledTask
         var dropped = _store.Prune();
         var misses = 0;
         var noRoom = 0;
+        IReadOnlyList<WantedVod>? read = null;
+        var readAt = DateTimeOffset.MinValue;
         foreach (var lapsed in NotBefore.Where(pair => pair.Value <= DateTimeOffset.UtcNow).ToList())
         {
             NotBefore.TryRemove(lapsed);
@@ -100,7 +109,13 @@ public sealed class VodCacheTask : IScheduledTask
         while (misses < GiveUpAfter && noRoom < NoRoomPerRun)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Wanted(DateTimeOffset.UtcNow) is not { } all)
+            if (read is null || DateTimeOffset.UtcNow - readAt >= WantedFor)
+            {
+                read = Wanted(DateTimeOffset.UtcNow);
+                readAt = DateTimeOffset.UtcNow;
+            }
+
+            if (read is not { } all)
             {
                 // Not known is not "nobody wants anything": nothing is deleted or left to age on a run that can't tell.
                 break;

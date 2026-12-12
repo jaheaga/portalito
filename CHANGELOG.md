@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.6.1 — 2026-12-12
+
+### Fixed
+
+- **Filling the video cache no longer keeps the server busy between downloads** (`VodCache`). What people are watching
+  was read again before every title saved -- about 2 s of database work per active person on a large server, half a
+  minute between downloads. It is now read once every five minutes during a run, and a run started by somebody
+  pressing play waits 45 seconds, so that work stays out of the start itself.
+
 ## 1.3.6.0 — 2026-12-12
 
 ### Added
