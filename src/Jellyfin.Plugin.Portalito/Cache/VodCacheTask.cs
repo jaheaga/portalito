@@ -30,11 +30,17 @@ public sealed class VodCacheTask : IScheduledTask
     // Read per person before the limits above: titles that aren't the portal's (local files) don't use them up.
     private const int Looked = 60;
 
-    /// <summary>A run ends after this many titles in a row weren't saved: the portal is down, or nothing fits.</summary>
+    /// <summary>A run ends after this many titles in a row failed: the portal or the CDN is down.</summary>
     internal const int GiveUpAfter = 3;
 
-    /// <summary>A title that couldn't be saved is left alone this long, so the same few don't hold up every run.</summary>
+    /// <summary>A run asks the portal for at most this many titles that then didn't fit.</summary>
+    internal const int NoRoomPerRun = 5;
+
+    /// <summary>A title that failed is left alone this long, so the same few don't hold up every run.</summary>
     internal static readonly TimeSpan RetryAfter = TimeSpan.FromHours(1);
+
+    /// <summary>A title that didn't fit is left alone this long: the runs after go on to the ones behind it, which may.</summary>
+    internal static readonly TimeSpan RetryRoomAfter = TimeSpan.FromMinutes(45);
 
     // Since the server started: content id to when it may be tried again.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> NotBefore = new(StringComparer.Ordinal);
@@ -90,7 +96,7 @@ public sealed class VodCacheTask : IScheduledTask
             NotBefore.TryRemove(lapsed);
         }
 
-        while (misses < GiveUpAfter && noRoom < GiveUpAfter)
+        while (misses < GiveUpAfter && noRoom < NoRoomPerRun)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (Wanted(DateTimeOffset.UtcNow) is not { } all)
@@ -142,19 +148,18 @@ public sealed class VodCacheTask : IScheduledTask
             {
                 saved++;
                 misses = 0;
-                noRoom = 0;
                 NotBefore.TryRemove(next.ContentId, out _);
             }
             else
             {
-                // Not again this run: the next one tries it (a part file carries on from where it stopped). One that
-                // doesn't fit doesn't stop the rest: a smaller title after it may.
+                // Not again this run, nor for a while (a part file carries on from where it stopped). One that doesn't
+                // fit doesn't stop the rest -- a smaller title after it may -- up to a few per run.
                 // A stopped run isn't a failure of the title.
                 cancellationToken.ThrowIfCancellationRequested();
                 failed.Add(next.ContentId);
                 if (result == VodSaveResult.NoRoom)
                 {
-                    // Room may come back any minute: tried again next run. A few in a row and the cache is simply full.
+                    NotBefore[next.ContentId] = DateTimeOffset.UtcNow + RetryRoomAfter;
                     noRoom++;
                 }
                 else

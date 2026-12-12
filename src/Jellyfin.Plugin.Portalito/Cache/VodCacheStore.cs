@@ -211,12 +211,12 @@ public sealed class VodCacheStore
             var entries = Load();
             if (entries.TryGetValue(contentId, out var entry))
             {
-                // The container is the file's, noted once. A list that comes back empty doesn't erase one that was
-                // there: an answer without subtitles is more often a poor answer than subtitles withdrawn.
+                // The container is the file's, noted once. The subtitle list is the portal's of today -- one it
+                // withdrew goes -- unless the answer carried none at all.
                 entries[contentId] = entry = entry with
                 {
                     Container = entry.Container ?? ContainerOf(told),
-                    Subtitles = told.Subtitles is { Count: > 0 } files ? files : entry.Subtitles,
+                    Subtitles = told.Subtitles ?? entry.Subtitles,
                     ToldAt = _clock.GetUtcNow(),
                 };
                 TryWriteMeta(entry);
@@ -241,13 +241,19 @@ public sealed class VodCacheStore
     public Task? AskAgain(CachedVod kept, Func<CancellationToken, Task<Portal.VodStream>> resolve, Func<Portal.VodStream, CancellationToken, Task>? then = null)
     {
         var now = _clock.GetUtcNow();
-        if (now - (kept.ToldAt ?? kept.SavedAt) < NoteFor
-            || (_asked.TryGetValue(kept.ContentId, out var at) && now - at < AskAgainAfter))
+        if (now - (kept.ToldAt ?? kept.SavedAt) < NoteFor)
         {
             return null;
         }
 
-        _asked[kept.ContentId] = now;
+        // One caller wins when two starts arrive together.
+        if (_asked.TryGetValue(kept.ContentId, out var at)
+            ? now - at < AskAgainAfter || !_asked.TryUpdate(kept.ContentId, now, at)
+            : !_asked.TryAdd(kept.ContentId, now))
+        {
+            return null;
+        }
+
         return Task.Run(async () =>
         {
             try
@@ -327,6 +333,8 @@ public sealed class VodCacheStore
         {
             known = Load().Remove(contentId);
         }
+
+        _asked.TryRemove(contentId, out _);
 
         var root = Root;
         var deleted = false;
@@ -510,8 +518,6 @@ public sealed class VodCacheStore
         }
 
         var path = System.IO.Path.Combine(root, contentId + ".ts");
-        File.Move(part, path, overwrite: true);
-        TryDelete(sizeNote);
         var now = _clock.GetUtcNow();
         var entry = new CachedVod(contentId, seriesId, path, total.Value, now, now, reason)
         {
@@ -521,8 +527,11 @@ public sealed class VodCacheStore
         };
         lock (_gate)
         {
-            Load()[contentId] = entry;
+            // The note first: the file only gets its final name once it is whole and described.
             TryWriteMeta(entry);
+            File.Move(part, path, overwrite: true);
+            TryDelete(sizeNote);
+            Load()[contentId] = entry;
         }
 
         _logger.LogInformation(
@@ -593,93 +602,93 @@ public sealed class VodCacheStore
         }
     }
 
-    // Under _gate. Reads the folder once, and again when the folder setting changes.
+    // How soon the folder is read again after part of it couldn't be read.
+    private static readonly TimeSpan ReadAgainAfter = TimeSpan.FromMinutes(5);
+
+    private DateTimeOffset? _readAgainAt;
+
+    /// <summary>
+    /// Under _gate. Reads the folder once; again when the folder setting changes, while the folder isn't there (a disk
+    /// mounted late), and <see cref="ReadAgainAfter"/> after a read that couldn't see everything. A <c>.ts</c> is only
+    /// ever a whole file (a download is renamed to it once complete), so one whose note is missing or isn't a note is
+    /// kept, with a new note; nothing is deleted here.
+    /// </summary>
     private Dictionary<string, CachedVod> Load()
     {
         var root = Root;
-        // Read again while the folder isn't there: a disk mounted late would leave the list empty for good.
-        if (_entries is not null && string.Equals(_loadedRoot, root, StringComparison.Ordinal) && (_loadedFolder || !Directory.Exists(root)))
+        var now = _clock.GetUtcNow();
+        if (_entries is not null && string.Equals(_loadedRoot, root, StringComparison.Ordinal)
+            && (_loadedFolder || !Directory.Exists(root))
+            && !(_readAgainAt is { } again && now >= again))
         {
             return _entries;
         }
 
         var entries = new Dictionary<string, CachedVod>(StringComparer.Ordinal);
         var readAll = true;
+        var folder = false;
         try
         {
-            if (Directory.Exists(root))
+            folder = Directory.Exists(root);
+            foreach (var file in folder ? new DirectoryInfo(root).EnumerateFiles("*.ts") : [])
             {
-                foreach (var meta in Directory.EnumerateFiles(root, "*.json"))
+                var id = System.IO.Path.GetFileNameWithoutExtension(file.Name);
+                if (!IsSafeId(id))
                 {
-                    try
-                    {
-                        var text = File.ReadAllText(meta);
-                        CachedVod? saved = null;
-                        try
-                        {
-                            saved = JsonSerializer.Deserialize<CachedVod>(text);
-                        }
-                        catch (JsonException)
-                        {
-                        }
+                    continue;
+                }
 
-                        var name = System.IO.Path.GetFileNameWithoutExtension(meta);
-                        if (saved is not null && string.Equals(saved.ContentId, name, StringComparison.Ordinal) && IsSafeId(name))
-                        {
-                            // The folder may have been moved: the file is the one beside its note.
-                            entries[name] = saved with { Path = System.IO.Path.Combine(root, name + ".ts") };
-                        }
-                        else
-                        {
-                            // Read, and not a note (cut short by a crash): its file can't be told whole.
-                            _logger.LogWarning("Video cache: {File} is not a note; it and its file are deleted", meta);
-                            TryDelete(System.IO.Path.ChangeExtension(meta, ".ts"));
-                            TryDelete(meta);
-                        }
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                // What is in memory is newer than the note (a write that failed) and survives a second read.
+                if (string.Equals(_loadedRoot, root, StringComparison.Ordinal) && _entries is not null && _entries.TryGetValue(id, out var known))
+                {
+                    entries[id] = known;
+                    continue;
+                }
+
+                CachedVod? saved = null;
+                var note = System.IO.Path.ChangeExtension(file.FullName, ".json");
+                try
+                {
+                    if (File.Exists(note))
                     {
-                        readAll = false;
-                        _logger.LogWarning("Video cache: couldn't read {File} ({Reason})", meta, ex.Message);
+                        saved = JsonSerializer.Deserialize<CachedVod>(File.ReadAllText(note));
                     }
+                }
+                catch (JsonException)
+                {
+                    // Not a note (another version's, or damaged): the file is still whole.
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    readAll = false;
+                    _logger.LogWarning("Video cache: couldn't read {File} ({Reason}); tried again in a few minutes", note, ex.Message);
+                    continue;
+                }
+
+                if (saved is not null && string.Equals(saved.ContentId, id, StringComparison.Ordinal))
+                {
+                    // The folder may have been moved: the file is the one beside its note.
+                    entries[id] = saved with { Path = file.FullName };
+                }
+                else
+                {
+                    var at = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero);
+                    var adopted = new CachedVod(id, string.Empty, file.FullName, file.Length, at, at, "kept") { WantedAt = now };
+                    entries[id] = adopted;
+                    TryWriteMeta(adopted);
                 }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             readAll = false;
-            _logger.LogWarning("Video cache: couldn't read {Root} ({Reason})", root, ex.Message);
-        }
-
-        var folder = false;
-        try
-        {
-            folder = Directory.Exists(root);
-            if (folder && readAll)
-            {
-                // A file whose note was never written (a full disk, a stop at the wrong moment) can't be told whole.
-                // Only when there is no note at all: one that couldn't be read just now doesn't cost the file.
-                foreach (var orphan in Directory.EnumerateFiles(root, "*.ts").Where(f => !File.Exists(System.IO.Path.ChangeExtension(f, ".json"))))
-                {
-                    TryDelete(orphan);
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _logger.LogWarning("Video cache: couldn't tidy {Root} ({Reason})", root, ex.Message);
-        }
-
-        if (!readAll)
-        {
-            // Not kept as the list: read again at the next call, when the folder may answer.
-            _entries = null;
-            return entries;
+            _logger.LogWarning("Video cache: couldn't read {Root} ({Reason}); tried again in a few minutes", root, ex.Message);
         }
 
         _entries = entries;
         _loadedRoot = root;
         _loadedFolder = folder;
+        _readAgainAt = readAll ? null : now + ReadAgainAfter;
         return entries;
     }
 

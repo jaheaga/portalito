@@ -358,16 +358,6 @@ public sealed class VodCacheStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task A_file_left_without_its_note_is_deleted_on_the_next_start()
-    {
-        await Store().SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None);
-        File.Delete(Path.Combine(_root, "abc123.json"));
-
-        Assert.Empty(Store().Entries());
-        Assert.Empty(Directory.GetFiles(_root));
-    }
-
-    [Fact]
     public async Task A_folder_that_appears_later_is_read_then()
     {
         var store = Store();
@@ -401,7 +391,7 @@ public sealed class VodCacheStoreTests : IDisposable
         _clock.Now += TimeSpan.FromHours(1);
         store.Tell("bare", new Portal.VodStream("M", "h", "a", "l", null, null, [new Portal.SubtitleFile("en", "http://subs.test/b.vtt", "vtt")]));
 
-        // The file's container is noted once, and an answer without subtitles doesn't erase the ones known.
+        // The file's container is noted once, and an answer that carries no subtitle list keeps the one known.
         store.Tell("bare", new Portal.VodStream("M", "h", "a", "l", null, "ts"));
         store.Tell("not-kept", new Portal.VodStream("M", "h", "a", "l", null, "ts"));
 
@@ -422,13 +412,21 @@ public sealed class VodCacheStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task A_note_cut_short_is_deleted_with_its_file()
+    public async Task A_file_whose_note_is_damaged_or_missing_is_kept_with_a_new_note()
     {
-        await Store().SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None);
-        File.WriteAllText(Path.Combine(_root, "abc123.json"), "{ not json");
+        await Store().SaveAsync("damaged", "show1", "next", Cdn(Bytes(100), []), CancellationToken.None);
+        await Store().SaveAsync("missing", "show1", "next", Cdn(Bytes(200), []), CancellationToken.None);
+        File.WriteAllText(Path.Combine(_root, "damaged.json"), "{ not json");
+        File.Delete(Path.Combine(_root, "missing.json"));
 
-        Assert.Empty(Store().Entries());
-        Assert.Empty(Directory.GetFiles(_root));
+        var store = Store();
+        Assert.Equal(100, store.Find("damaged")!.Length);
+        Assert.Equal(200, store.Find("missing")!.Length);
+        Assert.Null(store.Find("missing")!.Container);
+
+        // The new notes are real ones.
+        Assert.Equal(2, Store().Entries().Count);
+        Assert.Equal(4, Directory.GetFiles(_root).Length);
     }
 
     [Fact]
