@@ -109,7 +109,9 @@ public sealed class VodCacheTask : IScheduledTask
         while (misses < GiveUpAfter && noRoom < NoRoomPerRun)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (read is null || DateTimeOffset.UtcNow - readAt >= WantedFor)
+            // Only a list just read may delete anything: one from minutes ago doesn't know what somebody started since.
+            var fresh = read is null || DateTimeOffset.UtcNow - readAt >= WantedFor;
+            if (fresh)
             {
                 read = Wanted(DateTimeOffset.UtcNow);
                 readAt = DateTimeOffset.UtcNow;
@@ -125,13 +127,13 @@ public sealed class VodCacheTask : IScheduledTask
             var ids = all.Select(w => w.ContentId).ToHashSet(StringComparer.Ordinal);
             _store.MarkWanted(all.ToDictionary(w => w.ContentId, w => w.Reason, StringComparer.Ordinal));
             var wanted = all.Where(w => w.Reason != VodCachePlan.Playing).ToList();
-            foreach (var old in VodCachePlan.Expired(_store.Entries(), ids, DateTimeOffset.UtcNow))
+            foreach (var old in fresh ? VodCachePlan.Expired(_store.Entries(), ids, DateTimeOffset.UtcNow) : [])
             {
                 dropped += _store.Remove(old.ContentId) ? 1 : 0;
             }
 
             // A download left half-way of a title nobody has a use for any more.
-            foreach (var part in _store.Parts().Where(part => !ids.Contains(part.ContentId) && DateTimeOffset.UtcNow - part.At >= VodCachePlan.KeepUnwanted))
+            foreach (var part in fresh ? _store.Parts().Where(part => !ids.Contains(part.ContentId) && DateTimeOffset.UtcNow - part.At >= VodCachePlan.KeepUnwanted) : [])
             {
                 _store.Remove(part.ContentId);
             }
@@ -152,6 +154,13 @@ public sealed class VodCacheTask : IScheduledTask
             }
 
             var result = await SaveAsync(next, cancellationToken).ConfigureAwait(false);
+            if (result == VodSaveResult.NoRoom && !fresh)
+            {
+                // Making room deletes: read the list again first, and come back to this title with it.
+                read = null;
+                continue;
+            }
+
             if (result == VodSaveResult.NoRoom && _store.Parts().Where(part => !ids.Contains(part.ContentId)).Count(part => _store.Remove(part.ContentId)) > 0)
             {
                 result = await SaveAsync(next, cancellationToken).ConfigureAwait(false);
