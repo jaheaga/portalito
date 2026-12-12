@@ -40,6 +40,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton(sp => new Api.ConnectionTester(
             sp.GetRequiredService<IPortalitoServicesProvider>(),
             Api.ConnectionTester.CreateSelfClient()));
+        // Jellyfin's own readings of portal titles get the short analysis window (see ShortProbe).
+        ShortProbe.Wrap(serviceCollection);
         serviceCollection.AddSingleton<IVodTrackProbe, JellyfinVodTrackProbe>();
         // Each title's probed tracks, kept across restarts. Data path: Jellyfin's cache cleanup empties CachePath.
         serviceCollection.AddSingleton(sp => new TrackStore(

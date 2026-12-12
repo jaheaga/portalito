@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.9.3 — 2026-12-12
+
+### Changed
+
+- **Starting a library copy reads about 4 MB of it for its tracks, not 67.** Jellyfin reads a `.strm` again at every
+  start with the server's default analysis window (200 s of video), from the CDN when the title isn't kept on disk,
+  and then reads the same part again to play it. Jellyfin's readings of this plugin's own stream addresses now get
+  the 10-second window the channel has used all along: same tracks, runtime and bitrate (measured). Local files,
+  the IPTV source and live channels keep the server's window -- lowering it server-wide loses the picture size of
+  image subtitles in local Blu-ray rips (11 of 62 files measured).
+
 ## 1.3.9.2 — 2026-12-12
 
 ### Changed
