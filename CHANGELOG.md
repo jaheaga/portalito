@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.9.4 — 2026-12-12
+
+### Fixed
+
+- **The web home no longer waits for its "Porque viste…" rows.** Whenever a person's rows were older than half an hour,
+  the web client's home waited while they were worked out again: 24 s on a large server. It now shows the rows it has
+  and works them out again in the background, as Wholphin's home already did; a person's very first rows are waited for
+  three seconds at most. Working them out is also cheaper: the shows' TMDB ids are no longer read from thousands of nfo
+  files every half hour, only from the ones that changed.
+
 ## 1.3.9.3 — 2026-12-12
 
 ### Changed

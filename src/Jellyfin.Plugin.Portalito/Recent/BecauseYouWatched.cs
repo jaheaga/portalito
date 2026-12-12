@@ -79,6 +79,32 @@ public sealed class BecauseYouWatched
         return kept.Rows ?? Array.Empty<BecauseRow>();
     }
 
+    /// <summary>
+    /// The person's rows for a home that waits on them (the web client's): the ones known, however old -- worked out
+    /// again in the background when old -- and, when none are known yet, the ones a build brings within
+    /// <paramref name="wait"/> (none if it takes longer; it carries on for the next time). A build takes tens of seconds
+    /// on a large server (24 s measured, 2026-12-12), and the web home waited for it whenever its rows were older
+    /// than half an hour.
+    /// </summary>
+    public async Task<IReadOnlyList<BecauseRow>> RowsWithinAsync(User user, TimeSpan wait, CancellationToken cancellationToken)
+    {
+        if (_byUser.ContainsKey(user.Id))
+        {
+            return RowsIfReady(user);
+        }
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(wait);
+        try
+        {
+            return await RowsAsync(user, limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Array.Empty<BecauseRow>();
+        }
+    }
+
     /// <summary>The person's rows as last worked out, however old, without working them out again (none if never).</summary>
     public IReadOnlyList<BecauseRow> Kept(User user)
         => _byUser.TryGetValue(user.Id, out var kept) ? kept.Rows : Array.Empty<BecauseRow>();
@@ -106,15 +132,30 @@ public sealed class BecauseYouWatched
     private async Task<IReadOnlyList<BecauseRow>> BuildAndKeepAsync(User user)
     {
         _byUser.TryGetValue(user.Id, out var kept);
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             var rows = await BuildAsync(user, CancellationToken.None).ConfigureAwait(false);
             _byUser[user.Id] = (DateTime.UtcNow, rows);
+            var took = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            _logger.Log(
+                took >= TimeSpan.FromSeconds(5) ? LogLevel.Information : LogLevel.Debug,
+                "\"Porque viste\" rows for {User} worked out in {Seconds:0.0} s ({Rows} rows)",
+                user.Username,
+                took.TotalSeconds,
+                rows.Count);
             return rows;
         }
-        catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or Portal.PortalException or IOException or OperationCanceledException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            _logger.LogDebug("No \"Porque viste\" rows for {User} right now ({Reason})", user.Username, ex.Message);
+            // Whatever went wrong, the last rows stay and the next try waits: a home must never wait on, or fail with,
+            // a build that keeps failing.
+            _logger.Log(
+                ex is HttpRequestException or System.Text.Json.JsonException or Portal.PortalException or IOException or OperationCanceledException ? LogLevel.Debug : LogLevel.Warning,
+                ex,
+                "No \"Porque viste\" rows for {User} right now ({Reason})",
+                user.Username,
+                ex.Message);
             var rows = kept.Rows ?? Array.Empty<BecauseRow>();
             _byUser[user.Id] = (DateTime.UtcNow - KeptFor + RetryAfter, rows);
             return rows;
@@ -338,28 +379,48 @@ public sealed class BecauseYouWatched
             }
         }
 
+        var visited = new ConcurrentDictionary<string, (DateTime Written, long Length, string? Id)>(StringComparer.Ordinal);
         foreach (var series in _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Series }, AncestorIds = libraries, Recursive = true }).Where(Ours))
         {
-            if (ShowTmdbId(series.Path) is { } id)
+            if (ShowTmdbId(series.Path, visited) is { } id)
             {
                 byTmdb.TryAdd("s:" + id, series.Id);
                 byId[series.Id] = "s:" + id;
             }
         }
 
+        _nfoIds = visited;
+
         var index = new Index(DateTime.UtcNow, byTmdb, byId);
         _index = index;
         return index;
     }
 
-    private static string? ShowTmdbId(string folder)
+    // A show's TMDB id by its nfo's path, with the file's write time and length: the index is rebuilt every half hour,
+    // and reading thousands of nfo files each time is most of its cost while hardly any of them change. Rebuilt from
+    // the paths each pass visits, so shows that left the libraries don't stay.
+    private static ConcurrentDictionary<string, (DateTime Written, long Length, string? Id)> _nfoIds = new(StringComparer.Ordinal);
+
+    private static string? ShowTmdbId(string folder, ConcurrentDictionary<string, (DateTime Written, long Length, string? Id)> visited)
     {
         var nfo = Path.Combine(folder, "tvshow.nfo");
         try
         {
-            return File.Exists(nfo) && XDocument.Load(nfo).Root?.Element(FollowFiles.TmdbElement)?.Value is { Length: > 0 } id ? id : null;
+            var file = new FileInfo(nfo);
+            if (!file.Exists)
+            {
+                return null;
+            }
+
+            if (!_nfoIds.TryGetValue(nfo, out var known) || known.Written != file.LastWriteTimeUtc || known.Length != file.Length)
+            {
+                known = (file.LastWriteTimeUtc, file.Length, LocalTitles.Canonical(XDocument.Load(nfo).Root?.Element(FollowFiles.TmdbElement)?.Value));
+            }
+
+            visited[nfo] = known;
+            return known.Id;
         }
-        catch (Exception ex) when (ex is IOException or System.Xml.XmlException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
         {
             return null;
         }
