@@ -89,7 +89,7 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
         if (IsNextUp(action) && Plugin.Instance?.Configuration is { ShareWatchState: true } && WithoutResumable(context.ActionArguments)
             && FollowPlaybackFilter.Caller(context, _users) is { } user)
         {
-            var inProgress = InProgressCopies(user);
+            var inProgress = InProgressCopies(user, items);
             candidates = WithoutInProgress(items, dto => inProgress.Contains(dto.Id));
         }
 
@@ -122,8 +122,19 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
     /// The other copies of the episodes the person is in the middle of -- the ones their "Continue watching" lists (a
     /// copy they can open, started and not finished). Asked once per request: that list is short, "Next Up" is not.
     /// </summary>
-    private HashSet<Guid> InProgressCopies(Jellyfin.Database.Implementations.Entities.User user)
+    /// <remarks>
+    /// Only for the episodes in progress numbered like one of <paramref name="listed"/>: a copy of an episode carries
+    /// its season and number, and finding an episode's copies reads its show's whole layout and every copy's (seconds
+    /// for a long show; a home screen waited 6-18 s on this row, measured 2026-12-12). Usually none qualifies.
+    /// </remarks>
+    private HashSet<Guid> InProgressCopies(Jellyfin.Database.Implementations.Entities.User user, IReadOnlyList<BaseItemDto> listed)
     {
+        var numbers = Numbers(listed);
+        if (numbers.Count == 0)
+        {
+            return new HashSet<Guid>();
+        }
+
         var started = _library.GetItemList(new InternalItemsQuery(user)
         {
             IncludeItemTypes = new[] { BaseItemKind.Episode },
@@ -132,8 +143,18 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
             OrderBy = new[] { (ItemSortBy.DatePlayed, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
             Limit = InProgressLooked,
         });
-        return started.SelectMany(_copies.Of).Select(copy => copy.Id).ToHashSet();
+        return started
+            .Where(item => item is MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber: { } season, IndexNumber: { } number } && numbers.Contains((season, number)))
+            .SelectMany(_copies.Of)
+            .Select(copy => copy.Id)
+            .ToHashSet();
     }
+
+    /// <summary>The season and number of each episode listed.</summary>
+    internal static HashSet<(int Season, int Number)> Numbers(IReadOnlyList<BaseItemDto> listed)
+        => listed.Where(dto => dto.Type is BaseItemKind.Episode && dto.ParentIndexNumber is not null && dto.IndexNumber is not null)
+            .Select(dto => (dto.ParentIndexNumber!.Value, dto.IndexNumber!.Value))
+            .ToHashSet();
 
     /// <summary>How many of the person's latest episodes in progress are looked at (more than any "Continue watching" row shows).</summary>
     internal const int InProgressLooked = 100;

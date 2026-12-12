@@ -496,4 +496,18 @@ public sealed class LocalDuplicateTests
         Assert.False(LocalDuplicateFilter.WithoutResumable(new Dictionary<string, object?> { ["enableResumable"] = true }));
         Assert.False(LocalDuplicateFilter.WithoutResumable(new Dictionary<string, object?>()));
     }
+
+    [Fact]
+    public void Only_the_numbers_of_the_episodes_listed_are_worth_looking_up()
+    {
+        var numbers = LocalDuplicateFilter.Numbers(
+        [
+            new BaseItemDto { Type = BaseItemKind.Episode, ParentIndexNumber = 1, IndexNumber = 1094 },
+            new BaseItemDto { Type = BaseItemKind.Episode, ParentIndexNumber = 2, IndexNumber = 3 },
+            new BaseItemDto { Type = BaseItemKind.Episode, ParentIndexNumber = null, IndexNumber = 3 },
+            new BaseItemDto { Type = BaseItemKind.Movie, ParentIndexNumber = 9, IndexNumber = 9 },
+        ]);
+
+        Assert.Equal([(1, 1094), (2, 3)], numbers.OrderBy(n => n.Season));
+    }
 }
