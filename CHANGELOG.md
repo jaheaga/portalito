@@ -7,10 +7,8 @@
 - **A library image is downloaded once.** Each library folder holds its own copy of a title's poster, backdrop and
   episode stills, so a show in three libraries was downloaded three times, and again whenever its folder was written
   anew (2 GB of images in a day on a large server, most of them already on disk elsewhere). An image is now kept by
-  its address the first time and read from disk for every other folder. Kept images not asked for in 30 days are
-  deleted, and the oldest go first past 10 GB; the folders' own copies are not touched.
-- **Subtitle files are kept in the plugin's data folder**, not in Jellyfin's cache folder, which its clean-up task
-  empties: each one is a download from the portal.
+  its address the first time and read from disk for every other folder. A kept image is used for 30 days and then
+  downloaded again, and the oldest go first past 10 GB; the folders' own copies are not touched.
 
 ## 1.3.8.1 — 2026-12-12
 

@@ -11,20 +11,22 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// 2026-12-12). An image downloaded once is now read from here for every other folder that wants it.
 /// </summary>
 /// <remarks>
-/// A file per address, named by its hash, in folders by the hash's first two characters. One not asked for in
-/// <see cref="KeepFor"/> is deleted, and the oldest go first when the whole passes <see cref="MaxBytes"/>; the library
-/// folders' own copies are untouched by that. Never throws for a disk problem: the image is just downloaded.
+/// A file per address, named by its hash, in folders by the hash's first two characters. An image is used for
+/// <see cref="KeepFor"/> from its download and then downloaded again (an address can come to hold another picture: a
+/// channel's logo, a replaced poster); the oldest go first when the whole passes <see cref="MaxBytes"/>. The library
+/// folders' own copies are untouched by that. Only what starts like an image is kept: an error page answered as one
+/// must not be handed to every folder. Never throws for a disk problem: the image is just downloaded.
 /// </remarks>
 public sealed class ImageStore
 {
-    /// <summary>How long an image nobody asked for is kept.</summary>
+    /// <summary>How long an image is used after its download.</summary>
     public static readonly TimeSpan KeepFor = TimeSpan.FromDays(30);
 
     /// <summary>The most disk the kept images may use.</summary>
     public const long MaxBytes = 10L * 1024 * 1024 * 1024;
 
     private static readonly TimeSpan SweepEvery = TimeSpan.FromHours(24);
-    private static readonly TimeSpan TouchEvery = TimeSpan.FromDays(1);
+    private static readonly TimeSpan TempFor = TimeSpan.FromHours(1);
     private static readonly TimeSpan ReportEvery = TimeSpan.FromMinutes(30);
 
     private readonly string _root;
@@ -33,6 +35,7 @@ public sealed class ImageStore
     private readonly long _maxBytes;
     private readonly object _gate = new();
     private DateTimeOffset _swept = DateTimeOffset.MinValue;
+    private bool _sweeping;
     private DateTimeOffset _reported;
     private long _fromDisk;
     private long _downloaded;
@@ -60,16 +63,14 @@ public sealed class ImageStore
         try
         {
             var kept = new FileInfo(path);
-            if (kept is { Exists: true, Length: > 0 })
+            if (kept is { Exists: true, Length: > 0 } && _clock.GetUtcNow() - kept.LastWriteTimeUtc < KeepFor)
             {
                 var bytes = await File.ReadAllBytesAsync(path, cancellationToken).ConfigureAwait(false);
-                if (_clock.GetUtcNow() - kept.LastWriteTimeUtc >= TouchEvery)
+                if (LooksLikeImage(bytes))
                 {
-                    File.SetLastWriteTimeUtc(path, _clock.GetUtcNow().UtcDateTime);
+                    Count(fromDisk: true, bytes.Length);
+                    return bytes;
                 }
-
-                Count(fromDisk: true, bytes.Length);
-                return bytes;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -79,12 +80,24 @@ public sealed class ImageStore
         var image = await download(cancellationToken).ConfigureAwait(false);
         if (image is { Length: > 0 })
         {
-            Save(path, image);
+            if (LooksLikeImage(image))
+            {
+                Save(path, image);
+            }
+
             Count(fromDisk: false, image.Length);
         }
 
         return image;
     }
+
+    /// <summary>Whether the bytes start like a picture (JPEG, PNG, WebP, GIF, BMP).</summary>
+    internal static bool LooksLikeImage(ReadOnlySpan<byte> head)
+        => head.StartsWith(new byte[] { 0xFF, 0xD8, 0xFF })
+            || head.StartsWith(new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G' })
+            || (head.Length >= 12 && head.StartsWith("RIFF"u8) && head.Slice(8, 4).SequenceEqual("WEBP"u8))
+            || head.StartsWith("GIF8"u8)
+            || head.StartsWith("BM"u8);
 
     private void Save(string path, byte[] image)
     {
@@ -142,49 +155,110 @@ public sealed class ImageStore
             down);
     }
 
-    /// <summary>Deletes what wasn't asked for in <see cref="KeepFor"/>, then the oldest while over the size limit; once a day.</summary>
+    /// <summary>Tidies the folder once a day, in the background: never on a download's own time.</summary>
     private void SweepIfDue()
     {
         var now = _clock.GetUtcNow();
         lock (_gate)
         {
-            if (now - _swept < SweepEvery)
+            if (_sweeping || now - _swept < SweepEvery)
             {
                 return;
             }
 
-            _swept = now;
+            _sweeping = true;
         }
 
-        Sweep(now);
+        _ = Task.Run(() =>
+        {
+            var done = Sweep(now);
+            lock (_gate)
+            {
+                _sweeping = false;
+                if (done)
+                {
+                    _swept = now;
+                }
+            }
+        });
     }
 
-    internal void Sweep(DateTimeOffset now)
+    /// <summary>
+    /// Deletes the images past <see cref="KeepFor"/> and the temporary files left by a stop mid-save, then the oldest
+    /// while over the size limit. A file that vanishes or won't delete is skipped. False when the folder couldn't be
+    /// listed (tried again at the next save).
+    /// </summary>
+    internal bool Sweep(DateTimeOffset now)
     {
+        List<(string Path, DateTime At, long Length)> files;
         try
         {
             if (!Directory.Exists(_root))
             {
-                return;
+                return true;
             }
 
-            var files = new DirectoryInfo(_root).EnumerateFiles("*", SearchOption.AllDirectories).OrderBy(f => f.LastWriteTimeUtc).ToList();
-            var total = files.Sum(f => f.Length);
-            foreach (var file in files)
+            files = new List<(string, DateTime, long)>();
+            foreach (var file in new DirectoryInfo(_root).EnumerateFiles("*", SearchOption.AllDirectories))
             {
-                var old = now - file.LastWriteTimeUtc >= KeepFor || file.Name.EndsWith(".tmp", StringComparison.Ordinal);
-                if (!old && total <= _maxBytes)
+                try
                 {
-                    break;
+                    files.Add((file.FullName, file.LastWriteTimeUtc, file.Length));
                 }
-
-                total -= file.Length;
-                file.Delete();
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Renamed or deleted since it was listed.
+                }
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger?.LogDebug("Image store: couldn't tidy {Root} ({Reason})", _root, ex.Message);
+            _logger?.LogDebug("Image store: couldn't list {Root} ({Reason})", _root, ex.Message);
+            return false;
+        }
+
+        long total = 0;
+        var kept = new List<(string Path, DateTime At, long Length)>();
+        foreach (var file in files)
+        {
+            var temp = file.Path.EndsWith(".tmp", StringComparison.Ordinal);
+            if (temp ? now - file.At >= TempFor : now - file.At >= KeepFor)
+            {
+                TryDelete(file.Path);
+            }
+            else if (!temp)
+            {
+                kept.Add(file);
+                total += file.Length;
+            }
+        }
+
+        foreach (var file in kept.OrderBy(f => f.At))
+        {
+            if (total <= _maxBytes)
+            {
+                break;
+            }
+
+            if (TryDelete(file.Path))
+            {
+                total -= file.Length;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

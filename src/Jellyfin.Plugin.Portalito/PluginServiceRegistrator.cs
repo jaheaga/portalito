@@ -49,9 +49,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton(sp => Following.ImageStore.Shared = new Following.ImageStore(
             Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "images"),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<Following.ImageStore>()));
-        // Data path, not cache path: Jellyfin's cache cleanup empties CachePath, and each file is a download.
         serviceCollection.AddSingleton(sp => new SubtitleFileCache(
-            Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "subtitles"),
+            Path.Combine(sp.GetRequiredService<IApplicationPaths>().CachePath, "portalito-subtitles"),
             new HttpClient { Timeout = SubtitleFileCache.DownloadTimeout }));
         // Data path, not cache path: folders point at these files, and Jellyfin's cache cleanup empties CachePath.
         serviceCollection.AddSingleton(sp => new Collage.CollageService(
