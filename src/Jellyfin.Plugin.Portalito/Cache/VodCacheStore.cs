@@ -1,0 +1,472 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text.Json;
+using Jellyfin.Plugin.Portalito.Configuration;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.Portalito.Cache;
+
+/// <summary>One title's file kept on disk.</summary>
+public sealed record CachedVod(string ContentId, string SeriesId, string Path, long Length, DateTimeOffset SavedAt, DateTimeOffset LastUsed, string Reason);
+
+/// <summary>How saving a title ended.</summary>
+public enum VodSaveResult
+{
+    /// <summary>The whole file is on disk.</summary>
+    Saved,
+
+    /// <summary>The setting is off.</summary>
+    Off,
+
+    /// <summary>The file doesn't fit: the cache is at its size limit, or the disk is nearly full.</summary>
+    NoRoom,
+
+    /// <summary>The CDN didn't hand over the whole file; what arrived stays for the next try.</summary>
+    Failed,
+}
+
+/// <summary>
+/// Whole VOD files kept on disk (setting <c>VodCache</c>), so a title somebody is about to play starts from the
+/// server's own disk and doesn't depend on the portal or its CDN at that moment. A file is one portal content id:
+/// <c>{id}.ts</c> with a small <c>{id}.json</c> beside it, and <c>{id}.part</c> while it downloads. A part file is
+/// never served, and a download that breaks carries on from where it stopped.
+/// </summary>
+public sealed class VodCacheStore
+{
+    /// <summary>Never fills the disk past this: a download is refused when it would leave less free space.</summary>
+    internal const long FreeFloorBytes = 50L * 1024 * 1024 * 1024;
+
+    /// <summary>How long the CDN may send nothing before a download's connection is given up and reopened.</summary>
+    internal static readonly TimeSpan StallAfter = TimeSpan.FromSeconds(30);
+
+    /// <summary>How many times a broken download reopens the file from its next byte before it gives up for now.</summary>
+    internal const int MaxReopens = 5;
+
+    // A "last used" stamp is rewritten at most this often: a player asks for hundreds of ranges of one file.
+    private static readonly TimeSpan TouchEvery = TimeSpan.FromMinutes(10);
+
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+
+    private readonly string _defaultRoot;
+    private readonly Func<PluginConfiguration> _config;
+    private readonly ILogger<VodCacheStore> _logger;
+    private readonly TimeProvider _clock;
+    private readonly Func<string, long> _freeBytes;
+    private readonly ConcurrentDictionary<string, Lazy<Task<VodSaveResult>>> _saving = new(StringComparer.Ordinal);
+    private readonly object _gate = new();
+    private Dictionary<string, CachedVod>? _entries;
+    private string? _loadedRoot;
+
+    public VodCacheStore(string defaultRoot, Func<PluginConfiguration> config, ILogger<VodCacheStore> logger, TimeProvider? clock = null, Func<string, long>? freeBytes = null)
+    {
+        _defaultRoot = defaultRoot;
+        _config = config;
+        _logger = logger;
+        _clock = clock ?? TimeProvider.System;
+        _freeBytes = freeBytes ?? (path => new DriveInfo(System.IO.Path.GetFullPath(path)).AvailableFreeSpace);
+    }
+
+    /// <summary>Whether the setting is on.</summary>
+    public bool Enabled => _config().VodCache;
+
+    /// <summary>The folder the files live in: the <c>VodCachePath</c> setting, or the plugin's own folder.</summary>
+    public string Root
+    {
+        get
+        {
+            var configured = _config().VodCachePath?.Trim();
+            return string.IsNullOrEmpty(configured) ? _defaultRoot : configured;
+        }
+    }
+
+    /// <summary>The size limit in bytes (<c>VodCacheMaxGb</c>).</summary>
+    public long MaxBytes => Math.Max(0, _config().VodCacheMaxGb) * 1024L * 1024 * 1024;
+
+    /// <summary>Titles being downloaded right now.</summary>
+    public IReadOnlyCollection<string> Saving => _saving.Keys.ToList();
+
+    /// <summary>
+    /// The title's complete file, or null: the setting is off, it was never saved, or its file is gone or not the size
+    /// it was saved with (then it is forgotten). Marks it as just used.
+    /// </summary>
+    public CachedVod? Find(string contentId)
+    {
+        if (!Enabled || !IsSafeId(contentId))
+        {
+            return null;
+        }
+
+        CachedVod? entry;
+        lock (_gate)
+        {
+            if (!Load().TryGetValue(contentId, out entry))
+            {
+                return null;
+            }
+        }
+
+        FileInfo file;
+        try
+        {
+            file = new FileInfo(entry.Path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+
+        if (!file.Exists || file.Length != entry.Length)
+        {
+            _logger.LogWarning("Video cache: {Content}'s file is missing or not the size it was saved with; forgotten", contentId);
+            Remove(contentId);
+            return null;
+        }
+
+        var now = _clock.GetUtcNow();
+        if (now - entry.LastUsed >= TouchEvery)
+        {
+            entry = entry with { LastUsed = now };
+            lock (_gate)
+            {
+                Load()[contentId] = entry;
+            }
+
+            TryWriteMeta(entry);
+        }
+
+        return entry;
+    }
+
+    /// <summary>Every complete file, whatever the setting says (so a cache turned off can still be listed and emptied).</summary>
+    public IReadOnlyList<CachedVod> Entries()
+    {
+        lock (_gate)
+        {
+            return Load().Values.ToList();
+        }
+    }
+
+    /// <summary>Bytes on disk: the complete files plus the parts still downloading.</summary>
+    public long UsedBytes()
+    {
+        var complete = Entries().Sum(e => e.Length);
+        try
+        {
+            return complete + (Directory.Exists(Root) ? new DirectoryInfo(Root).EnumerateFiles("*.part").Sum(f => f.Length) : 0);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return complete;
+        }
+    }
+
+    /// <summary>Deletes one title's files (complete or part); false when there was nothing or it is downloading.</summary>
+    public bool Remove(string contentId)
+    {
+        if (!IsSafeId(contentId) || _saving.ContainsKey(contentId))
+        {
+            return false;
+        }
+
+        bool known;
+        lock (_gate)
+        {
+            known = Load().Remove(contentId);
+        }
+
+        var root = Root;
+        var deleted = false;
+        foreach (var name in new[] { contentId + ".ts", contentId + ".json", contentId + ".part" })
+        {
+            deleted |= TryDelete(System.IO.Path.Combine(root, name));
+        }
+
+        return known || deleted;
+    }
+
+    /// <summary>Deletes everything not being downloaded; returns how many titles went.</summary>
+    public int Clear()
+    {
+        var removed = Entries().Count(entry => Remove(entry.ContentId));
+        try
+        {
+            if (Directory.Exists(Root))
+            {
+                foreach (var part in new DirectoryInfo(Root).EnumerateFiles("*.part"))
+                {
+                    removed += Remove(System.IO.Path.GetFileNameWithoutExtension(part.Name)) ? 1 : 0;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Video cache: couldn't list {Root} to empty it ({Reason})", Root, ex.Message);
+        }
+
+        return removed;
+    }
+
+    /// <summary>
+    /// Downloads the title's whole file unless it is already there. <paramref name="open"/> opens the file at the CDN
+    /// from a byte range ("bytes=N-"). One download per title at a time: a second caller gets the first one's result.
+    /// Never throws for a portal, CDN or disk problem; cancelling stops the download and keeps what arrived.
+    /// </summary>
+    public Task<VodSaveResult> SaveAsync(string contentId, string seriesId, string reason, Func<string, CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
+    {
+        if (!Enabled || !IsSafeId(contentId))
+        {
+            return Task.FromResult(VodSaveResult.Off);
+        }
+
+        var flight = _saving.GetOrAdd(contentId, id => new Lazy<Task<VodSaveResult>>(() => RunAsync(id, seriesId, reason, open, cancellationToken)));
+        return flight.Value;
+    }
+
+    private async Task<VodSaveResult> RunAsync(string contentId, string seriesId, string reason, Func<string, CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
+    {
+        await Task.Yield();
+        try
+        {
+            if (Find(contentId) is not null)
+            {
+                return VodSaveResult.Saved;
+            }
+
+            return await DownloadAsync(contentId, seriesId, reason, open, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return VodSaveResult.Failed;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogWarning("Video cache: saving {Content} failed ({Reason}); what arrived is kept for the next try", contentId, ex.Message);
+            return VodSaveResult.Failed;
+        }
+        finally
+        {
+            _saving.TryRemove(contentId, out _);
+        }
+    }
+
+    private async Task<VodSaveResult> DownloadAsync(string contentId, string seriesId, string reason, Func<string, CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
+    {
+        var root = Root;
+        Directory.CreateDirectory(root);
+        var part = System.IO.Path.Combine(root, contentId + ".part");
+        var started = _clock.GetUtcNow();
+        long? total = null;
+
+        for (var attempt = 0; attempt <= MaxReopens; attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var have = File.Exists(part) ? new FileInfo(part).Length : 0;
+            using var response = await open($"bytes={have}-", cancellationToken).ConfigureAwait(false);
+
+            // Asking from the file's very end: the part was complete already.
+            if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && have > 0
+                && response.Content.Headers.ContentRange?.Length == have)
+            {
+                total = have;
+                break;
+            }
+
+            var size = response.StatusCode switch
+            {
+                HttpStatusCode.PartialContent when response.Content.Headers.ContentRange is { From: { } from, Length: { } length } && from == have => length,
+                // An edge that ignores ranges sends the whole file: start over.
+                HttpStatusCode.OK when response.Content.Headers.ContentLength is { } length => length,
+                _ => (long?)null,
+            };
+            if (size is null or <= 0)
+            {
+                _logger.LogInformation("Video cache: the CDN answered {Status} for {Content}; not saved now", (int)response.StatusCode, contentId);
+                return VodSaveResult.Failed;
+            }
+
+            if (total is { } before && before != size)
+            {
+                // The portal now serves another file under this id: what arrived belongs to the old one.
+                TryDelete(part);
+                have = 0;
+                total = size;
+                continue;
+            }
+
+            total = size;
+            var restart = response.StatusCode == HttpStatusCode.OK;
+            if (restart)
+            {
+                have = 0;
+            }
+
+            if (!HasRoom(root, size.Value - have))
+            {
+                _logger.LogInformation("Video cache: no room for {Content} ({Mb} MB)", contentId, size.Value / (1024 * 1024));
+                return VodSaveResult.NoRoom;
+            }
+
+            if (await CopyAsync(response, part, restart, cancellationToken).ConfigureAwait(false) && new FileInfo(part).Length >= size)
+            {
+                break;
+            }
+        }
+
+        if (total is null || !File.Exists(part) || new FileInfo(part).Length != total)
+        {
+            // Longer than announced can't be trusted; shorter carries on next time.
+            if (total is { } expected && File.Exists(part) && new FileInfo(part).Length > expected)
+            {
+                TryDelete(part);
+            }
+
+            return VodSaveResult.Failed;
+        }
+
+        var path = System.IO.Path.Combine(root, contentId + ".ts");
+        File.Move(part, path, overwrite: true);
+        var now = _clock.GetUtcNow();
+        var entry = new CachedVod(contentId, seriesId, path, total.Value, now, now, reason);
+        TryWriteMeta(entry);
+        lock (_gate)
+        {
+            Load()[contentId] = entry;
+        }
+
+        _logger.LogInformation(
+            "Video cache: saved {Content} ({Mb} MB in {Seconds:0} s, {Reason})",
+            contentId,
+            total.Value / (1024 * 1024),
+            (now - started).TotalSeconds,
+            reason);
+        return VodSaveResult.Saved;
+    }
+
+    /// <summary>Appends the response's body to the part file; false when the connection broke or went quiet (what arrived stays).</summary>
+    private async Task<bool> CopyAsync(HttpResponseMessage response, string part, bool restart, CancellationToken cancellationToken)
+    {
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        try
+        {
+            var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            await using (body.ConfigureAwait(false))
+            {
+                var file = new FileStream(part, restart ? FileMode.Create : FileMode.Append, FileAccess.Write, FileShare.Read, 1 << 20, useAsync: true);
+                await using (file.ConfigureAwait(false))
+                {
+                    var buffer = new byte[1 << 20];
+                    while (true)
+                    {
+                        stall.CancelAfter(StallAfter);
+                        var n = await body.ReadAsync(buffer, stall.Token).ConfigureAwait(false);
+                        if (n == 0)
+                        {
+                            return true;
+                        }
+
+                        await file.WriteAsync(buffer.AsMemory(0, n), cancellationToken).ConfigureAwait(false);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return false;
+        }
+    }
+
+    private bool HasRoom(string root, long more)
+    {
+        if (UsedBytes() + more > MaxBytes)
+        {
+            return false;
+        }
+
+        try
+        {
+            return _freeBytes(root) - more >= FreeFloorBytes;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    // Under _gate. Reads the folder once, and again when the folder setting changes.
+    private Dictionary<string, CachedVod> Load()
+    {
+        var root = Root;
+        if (_entries is not null && string.Equals(_loadedRoot, root, StringComparison.Ordinal))
+        {
+            return _entries;
+        }
+
+        var entries = new Dictionary<string, CachedVod>(StringComparer.Ordinal);
+        try
+        {
+            if (Directory.Exists(root))
+            {
+                foreach (var meta in Directory.EnumerateFiles(root, "*.json"))
+                {
+                    try
+                    {
+                        if (JsonSerializer.Deserialize<CachedVod>(File.ReadAllText(meta)) is { } saved && IsSafeId(saved.ContentId))
+                        {
+                            // The folder may have been moved: the file is the one beside its note.
+                            entries[saved.ContentId] = saved with { Path = System.IO.Path.Combine(root, saved.ContentId + ".ts") };
+                        }
+                    }
+                    catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning("Video cache: couldn't read {File} ({Reason})", meta, ex.Message);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Video cache: couldn't read {Root} ({Reason})", root, ex.Message);
+        }
+
+        _entries = entries;
+        _loadedRoot = root;
+        return entries;
+    }
+
+    private void TryWriteMeta(CachedVod entry)
+    {
+        try
+        {
+            var path = System.IO.Path.ChangeExtension(entry.Path, ".json");
+            var temp = path + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(entry, Json));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Video cache: couldn't write {Content}'s note ({Reason})", entry.ContentId, ex.Message);
+        }
+    }
+
+    private static bool TryDelete(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+
+            File.Delete(path);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>A content id that is safe as a file name: letters, digits, '-' and '_' only.</summary>
+    internal static bool IsSafeId(string? id)
+        => !string.IsNullOrEmpty(id) && id.Length <= 128 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+}

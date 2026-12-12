@@ -90,6 +90,11 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "keyframes"),
             sp.GetRequiredService<IPortalitoServicesProvider>(),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<Following.KeyframeIndexes>()));
+        // Whole titles kept on disk (setting VodCache). Data path: Jellyfin's cache cleanup empties CachePath.
+        serviceCollection.AddSingleton(sp => new Cache.VodCacheStore(
+            Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "video-cache"),
+            () => Plugin.Instance?.Configuration ?? new Configuration.PluginConfiguration(),
+            sp.GetRequiredService<ILoggerFactory>().CreateLogger<Cache.VodCacheStore>()));
         // Subtitles inside the stream for the people chosen, so they keep step with the picture after a jump.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.StreamSubtitlesFilter>());
         // Each Portalito title once in search (the channel's item and its copies in the home-screen libraries are one title).

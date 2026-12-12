@@ -1,0 +1,281 @@
+using System.Net;
+using System.Net.Http.Headers;
+using Jellyfin.Plugin.Portalito.Cache;
+using Jellyfin.Plugin.Portalito.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Jellyfin.Plugin.Portalito.Tests;
+
+public sealed class VodCacheStoreTests : IDisposable
+{
+    private const long Gb = 1024L * 1024 * 1024;
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "vod-cache-tests-" + Guid.NewGuid().ToString("N"));
+    private readonly PluginConfiguration _config = new() { VodCache = true, VodCacheMaxGb = 1 };
+    private readonly ManualClock _clock = new(DateTimeOffset.FromUnixTimeSeconds(1_786_000_000));
+    private long _free = 500 * Gb;
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+    }
+
+    private VodCacheStore Store() => new(_root, () => _config, NullLogger<VodCacheStore>.Instance, _clock, _ => _free);
+
+    private static byte[] Bytes(int length) => Enumerable.Range(0, length).Select(i => (byte)(i % 251)).ToArray();
+
+    /// <summary>A CDN serving <paramref name="file"/> with ranges; each answer's body stops after <paramref name="cutAfter"/> bytes when given.</summary>
+    private static Func<string, CancellationToken, Task<HttpResponseMessage>> Cdn(byte[] file, List<string> asked, int? cutAfter = null)
+        => (range, _) =>
+        {
+            asked.Add(range);
+            var from = long.Parse(range["bytes=".Length..^1]);
+            if (from >= file.Length)
+            {
+                var past = new HttpResponseMessage(HttpStatusCode.RequestedRangeNotSatisfiable) { Content = new ByteArrayContent([]) };
+                past.Content.Headers.ContentRange = new ContentRangeHeaderValue(file.Length);
+                return Task.FromResult(past);
+            }
+
+            var rest = file.AsSpan((int)from).ToArray();
+            var body = cutAfter is { } cut && cut < rest.Length ? rest[..cut] : rest;
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(body) };
+            response.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, file.Length - 1, file.Length);
+            return Task.FromResult(response);
+        };
+
+    [Fact]
+    public async Task Saves_a_whole_file_and_finds_it()
+    {
+        var store = Store();
+        var file = Bytes(300_000);
+        var asked = new List<string>();
+
+        Assert.Null(store.Find("abc123"));
+        Assert.Equal(VodSaveResult.Saved, await store.SaveAsync("abc123", "show1", "asked", Cdn(file, asked), CancellationToken.None));
+
+        var kept = store.Find("abc123");
+        Assert.NotNull(kept);
+        Assert.Equal(file, File.ReadAllBytes(kept.Path));
+        Assert.Equal("show1", kept.SeriesId);
+        Assert.Equal(["bytes=0-"], asked);
+        Assert.False(File.Exists(Path.Combine(_root, "abc123.part")));
+        Assert.Equal(file.Length, store.UsedBytes());
+    }
+
+    [Fact]
+    public async Task A_title_already_kept_is_not_downloaded_again()
+    {
+        var store = Store();
+        var asked = new List<string>();
+        await store.SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(1000), asked), CancellationToken.None);
+
+        Assert.Equal(VodSaveResult.Saved, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(1000), asked), CancellationToken.None));
+        Assert.Single(asked);
+    }
+
+    [Fact]
+    public async Task A_download_that_breaks_carries_on_from_the_next_byte()
+    {
+        var store = Store();
+        var file = Bytes(250_000);
+        var asked = new List<string>();
+
+        Assert.Equal(VodSaveResult.Saved, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(file, asked, cutAfter: 100_000), CancellationToken.None));
+
+        Assert.Equal(["bytes=0-", "bytes=100000-", "bytes=200000-"], asked);
+        Assert.Equal(file, File.ReadAllBytes(store.Find("abc123")!.Path));
+    }
+
+    [Fact]
+    public async Task A_part_file_is_never_found_and_is_resumed_by_the_next_save()
+    {
+        var store = Store();
+        var file = Bytes(900_000);
+        var asked = new List<string>();
+
+        // Each connection gives 100 000 bytes: the reopens run out before the file is whole.
+        Assert.Equal(VodSaveResult.Failed, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(file, asked, cutAfter: 100_000), CancellationToken.None));
+        Assert.Null(store.Find("abc123"));
+        Assert.Equal((VodCacheStore.MaxReopens + 1) * 100_000, new FileInfo(Path.Combine(_root, "abc123.part")).Length);
+
+        asked.Clear();
+        Assert.Equal(VodSaveResult.Saved, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(file, asked), CancellationToken.None));
+        Assert.Equal(["bytes=600000-"], asked);
+        Assert.Equal(file, File.ReadAllBytes(store.Find("abc123")!.Path));
+    }
+
+    [Fact]
+    public async Task A_part_that_was_already_whole_is_completed_without_downloading()
+    {
+        var store = Store();
+        var file = Bytes(5000);
+        Directory.CreateDirectory(_root);
+        File.WriteAllBytes(Path.Combine(_root, "abc123.part"), file);
+
+        Assert.Equal(VodSaveResult.Saved, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(file, []), CancellationToken.None));
+        Assert.Equal(file, File.ReadAllBytes(store.Find("abc123")!.Path));
+    }
+
+    [Fact]
+    public async Task An_edge_that_ignores_ranges_starts_the_file_over()
+    {
+        var store = Store();
+        var file = Bytes(5000);
+        Directory.CreateDirectory(_root);
+        File.WriteAllBytes(Path.Combine(_root, "abc123.part"), new byte[1234]);
+
+        var result = await store.SaveAsync(
+            "abc123",
+            string.Empty,
+            "asked",
+            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(file) }),
+            CancellationToken.None);
+
+        Assert.Equal(VodSaveResult.Saved, result);
+        Assert.Equal(file, File.ReadAllBytes(store.Find("abc123")!.Path));
+    }
+
+    [Fact]
+    public async Task An_error_answer_saves_nothing()
+    {
+        var store = Store();
+
+        var result = await store.SaveAsync(
+            "abc123",
+            string.Empty,
+            "asked",
+            (_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("no") }),
+            CancellationToken.None);
+
+        Assert.Equal(VodSaveResult.Failed, result);
+        Assert.False(File.Exists(Path.Combine(_root, "abc123.part")));
+    }
+
+    [Fact]
+    public async Task A_failing_open_is_a_failure_not_an_exception()
+    {
+        var store = Store();
+
+        Assert.Equal(VodSaveResult.Failed, await store.SaveAsync("abc123", string.Empty, "asked", (_, _) => throw new HttpRequestException("down"), CancellationToken.None));
+        Assert.Empty(store.Saving);
+    }
+
+    [Fact]
+    public async Task Nothing_is_saved_past_the_size_limit()
+    {
+        _config.VodCacheMaxGb = 0;
+        var store = Store();
+
+        Assert.Equal(VodSaveResult.NoRoom, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(1000), []), CancellationToken.None));
+        Assert.Null(store.Find("abc123"));
+    }
+
+    [Fact]
+    public async Task Nothing_is_saved_when_the_disk_would_be_left_nearly_full()
+    {
+        _free = VodCacheStore.FreeFloorBytes + 500;
+        var store = Store();
+
+        Assert.Equal(VodSaveResult.NoRoom, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(1000), []), CancellationToken.None));
+
+        _free = VodCacheStore.FreeFloorBytes + 5000;
+        Assert.Equal(VodSaveResult.Saved, await store.SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(1000), []), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Off_saves_and_finds_nothing_but_still_lists_and_empties()
+    {
+        var store = Store();
+        await store.SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(1000), []), CancellationToken.None);
+
+        _config.VodCache = false;
+        Assert.Null(store.Find("abc123"));
+        Assert.Equal(VodSaveResult.Off, await store.SaveAsync("other", string.Empty, "asked", Cdn(Bytes(1000), []), CancellationToken.None));
+        Assert.Single(store.Entries());
+        Assert.Equal(1, store.Clear());
+        Assert.Empty(Directory.GetFiles(_root));
+    }
+
+    [Fact]
+    public async Task Kept_titles_survive_a_restart()
+    {
+        var file = Bytes(4000);
+        await Store().SaveAsync("abc123", "show1", "next", Cdn(file, []), CancellationToken.None);
+
+        var kept = Store().Find("abc123");
+        Assert.NotNull(kept);
+        Assert.Equal("next", kept.Reason);
+        Assert.Equal(file.Length, kept.Length);
+    }
+
+    [Fact]
+    public async Task A_file_that_is_gone_or_another_size_is_forgotten()
+    {
+        var store = Store();
+        await store.SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(4000), []), CancellationToken.None);
+        File.WriteAllBytes(Path.Combine(_root, "abc123.ts"), new byte[10]);
+
+        Assert.Null(store.Find("abc123"));
+        Assert.Empty(store.Entries());
+        Assert.Empty(Directory.GetFiles(_root));
+    }
+
+    [Fact]
+    public async Task Finding_a_title_marks_it_used_at_most_every_ten_minutes()
+    {
+        var store = Store();
+        await store.SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None);
+        var saved = store.Find("abc123")!.LastUsed;
+
+        _clock.Now += TimeSpan.FromMinutes(5);
+        Assert.Equal(saved, store.Find("abc123")!.LastUsed);
+
+        _clock.Now += TimeSpan.FromMinutes(6);
+        Assert.Equal(_clock.Now, store.Find("abc123")!.LastUsed);
+        Assert.Equal(_clock.Now, Store().Find("abc123")!.LastUsed);
+    }
+
+    [Fact]
+    public async Task Two_saves_of_one_title_share_one_download()
+    {
+        var store = Store();
+        var gate = new TaskCompletionSource();
+        var opens = 0;
+        var file = Bytes(1000);
+        Func<string, CancellationToken, Task<HttpResponseMessage>> open = async (range, ct) =>
+        {
+            Interlocked.Increment(ref opens);
+            await gate.Task;
+            return await Cdn(file, [])(range, ct);
+        };
+
+        var first = store.SaveAsync("abc123", string.Empty, "asked", open, CancellationToken.None);
+        var second = store.SaveAsync("abc123", string.Empty, "asked", open, CancellationToken.None);
+        Assert.Contains("abc123", store.Saving);
+        Assert.False(store.Remove("abc123"));
+        gate.SetResult();
+
+        Assert.Equal(VodSaveResult.Saved, await first);
+        Assert.Equal(VodSaveResult.Saved, await second);
+        Assert.Equal(1, opens);
+    }
+
+    [Theory]
+    [InlineData("../etc")]
+    [InlineData("a/b")]
+    [InlineData("a.b")]
+    [InlineData("")]
+    public async Task An_id_that_is_not_a_plain_name_is_refused(string id)
+    {
+        var store = Store();
+
+        Assert.Null(store.Find(id));
+        Assert.False(store.Remove(id));
+        Assert.Equal(VodSaveResult.Off, await store.SaveAsync(id, string.Empty, "asked", Cdn(Bytes(10), []), CancellationToken.None));
+    }
+}

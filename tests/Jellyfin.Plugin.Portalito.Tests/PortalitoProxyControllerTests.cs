@@ -505,4 +505,48 @@ public class PortalitoProxyControllerTests
         Assert.Equal(403, Status(result));
         Assert.Empty(_upstream.Requests);
     }
+
+    [Fact]
+    public async Task A_title_kept_on_disk_is_served_from_the_file_without_the_portal_or_cdn()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "vod-cache-ctl-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var config = new Configuration.PluginConfiguration { VodCache = true };
+            var store = new Cache.VodCacheStore(root, () => config, NullLogger<Cache.VodCacheStore>.Instance, _clock, _ => long.MaxValue);
+            var file = new byte[5000];
+            await store.SaveAsync(
+                "CONTENT1",
+                string.Empty,
+                "asked",
+                (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(file) }),
+                default);
+            var services = new PortalitoServices(null!, _signer, new PortalitoProxyService(new HttpClient(_upstream), _resolver, _signer, TestContentAuth.Signer(), new ProxyIdentity("app", "1", "ua"), _clock), null!);
+            var controller = new PortalitoProxyController(new StubProvider(() => services), NullLogger<PortalitoProxyController>.Instance, vodCache: store)
+            {
+                ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+            };
+            var (e, s) = Params(_signer.VodUrl("CONTENT1", string.Empty, TimeSpan.FromHours(1)));
+
+            var kept = Assert.IsType<PhysicalFileResult>(await controller.Vod("CONTENT1", null, e, s, default));
+            Assert.Equal(Path.Combine(root, "CONTENT1.ts"), kept.FileName);
+            Assert.True(kept.EnableRangeProcessing);
+            Assert.Empty(_upstream.Requests);
+            Assert.Equal(0, _resolver.VodCalls);
+
+            // A bad signature is still refused, and with the setting off the title goes to the CDN.
+            Assert.Equal(403, Status(await controller.Vod("CONTENT1", null, e, "aa", default)));
+            config.VodCache = false;
+            _upstream.Respond = _ => new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[3]) };
+            await controller.Vod("CONTENT1", null, e, s, default);
+            Assert.Single(_upstream.Requests);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
 }

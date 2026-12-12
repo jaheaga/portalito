@@ -693,6 +693,36 @@
 
                     <section class="ptl-card">
                         <header class="ptl-card-head">
+                            <span class="material-icons save_alt" aria-hidden="true"></span>
+                            <div><h3>Titles kept on this server</h3><p>Whole files saved on disk, so they start at once and don&rsquo;t depend on the portal.</p></div>
+                        </header>
+                        <div class="ptl-card-body">
+                            <div class="checkboxContainer checkboxContainer-withDescription ptl-setting">
+                                <label class="emby-checkbox-label">
+                                    <input id="VodCache" type="checkbox" is="emby-checkbox" />
+                                    <span>Keep titles on disk and play them from there</span>
+                                </label>
+                                <div class="fieldDescription checkboxFieldDescription">A title whose whole file is on disk plays from this server. <span class="ptl-extra">A file still downloading is never played; the title plays from the portal as usual.</span></div>
+                            </div>
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="VodCacheMaxGb">Disk space, in GB</label>
+                                <input id="VodCacheMaxGb" type="number" min="1" max="4000" step="1" is="emby-input" aria-describedby="VodCacheMaxGb-desc" />
+                                <div class="fieldDescription" id="VodCacheMaxGb-desc">The most the kept titles may use. <span class="ptl-extra">Nothing is saved when the disk would be left with less than 50 GB free. Empty means the default, 150.</span></div>
+                            </div>
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="VodCachePath">Folder</label>
+                                <input id="VodCachePath" type="text" is="emby-input" aria-describedby="VodCachePath-desc" />
+                                <div class="fieldDescription" id="VodCachePath-desc">Where the files go, as the server sees it. <span class="ptl-extra">Empty means the plugin&rsquo;s own data folder.</span></div>
+                            </div>
+                            <div class="ptl-actions">
+                                <button is="emby-button" type="button" id="PortalitoVideoCacheClear" class="raised emby-button"><span>Delete kept titles</span></button>
+                                <span class="fieldDescription" id="PortalitoVideoCacheStatus" aria-live="polite"></span>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="ptl-card">
+                        <header class="ptl-card-head">
                             <span class="material-icons devices" aria-hidden="true"></span>
                             <div><h3>By app</h3><p>Each kind of app gets the stream it plays best.</p></div>
                         </header>
@@ -1077,7 +1107,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['HideWatchedInRows', 'bool'], ['StreamSubtitlesUsers', 'text'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['HideWatchedInRows', 'bool'], ['StreamSubtitlesUsers', 'text'], ['VodCache', 'bool'], ['VodCachePath', 'text'], ['VodCacheMaxGb', 'number'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
@@ -1085,7 +1115,7 @@
                 ['ProxyBaseUrl', 'text']
             ].map(function (f) { return { id: f[0], type: f[1] }; });
             // The server's defaults for settings a blank import or a missing value falls back to.
-            var defaults = { PlaybackSource: 'PortalOnly', ShareWatchState: true, HideWatchedInRows: true, LiveExtraDevices: 2, LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, RotateRows: true, PersonalRowOrder: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, FeaturedRow: true, BecauseYouWatchedRows: true, LogoOnCards: true, TvSafePlayback: true, WebSafePlayback: true, WarmUpOnOpen: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
+            var defaults = { PlaybackSource: 'PortalOnly', ShareWatchState: true, HideWatchedInRows: true, LiveExtraDevices: 2, LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, RotateRows: true, PersonalRowOrder: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, FeaturedRow: true, BecauseYouWatchedRows: true, LogoOnCards: true, TvSafePlayback: true, WebSafePlayback: true, VodCacheMaxGb: 150, WarmUpOnOpen: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
 
             // The Novedades libraries' catalog pickers live inside their library cards (built below), so they're created
             // up front -- the registry needs them before the library list arrives. Plain selects styled like
@@ -2200,6 +2230,30 @@
                     say(status, 'error', 'Could not rotate (see the server log).');
                 });
             });
+
+            // ---- Titles kept on disk: what there is, and emptying it ----
+            function videoCacheStatus() {
+                var text = el('PortalitoVideoCacheStatus');
+                return ApiClient.getJSON(ApiClient.getUrl('Portalito/Admin/VideoCache')).then(function (cache) {
+                    var gb = function (bytes) { return (bytes / 1073741824).toFixed(1); };
+                    var saving = cache.Saving.length ? ', ' + cache.Saving.length + ' downloading' : '';
+                    say(text, 'ok', cache.Titles.length + ' kept, ' + gb(cache.UsedBytes) + ' of ' + gb(cache.MaxBytes) + ' GB' + saving + '.');
+                }, function () { text.textContent = ''; });
+            }
+            var videoCacheArmed = false;
+            el('PortalitoVideoCacheClear').addEventListener('click', function () {
+                var text = el('PortalitoVideoCacheStatus');
+                if (!videoCacheArmed) {
+                    videoCacheArmed = true;
+                    say(text, 'warning', 'This deletes every kept title. Click again to delete.');
+                    return;
+                }
+                videoCacheArmed = false;
+                ApiClient.ajax({ type: 'DELETE', url: ApiClient.getUrl('Portalito/Admin/VideoCache') }).then(videoCacheStatus, function () {
+                    say(text, 'error', 'Could not delete (see the server log).');
+                });
+            });
+            videoCacheStatus();
         })();
     </script>
 </div>
