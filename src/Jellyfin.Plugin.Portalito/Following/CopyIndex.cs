@@ -42,6 +42,15 @@ public sealed class CopyIndex
         _titles = titles;
     }
 
+    /// <summary>
+    /// The library copies that carry the portal id of a channel's own item (found by one query; not their copies in
+    /// turn, which <see cref="Of"/> adds by reading each show's layout). None for anything but a channel item.
+    /// </summary>
+    public IReadOnlyList<BaseItem> DirectOf(BaseItem item)
+        => item.SourceType == SourceType.Channel && ChannelPortalId(item.GetBaseItemKind(), item.ExternalId) is { } portalId
+            ? WithProviderId(item.GetBaseItemKind(), FollowFiles.ProviderKey, portalId).Where(copy => copy.SourceType != SourceType.Channel).ToList()
+            : Array.Empty<BaseItem>();
+
     /// <summary>The other copies of <paramref name="item"/> (a movie or an episode); none for anything else.</summary>
     public IReadOnlyList<BaseItem> Of(BaseItem item)
     {

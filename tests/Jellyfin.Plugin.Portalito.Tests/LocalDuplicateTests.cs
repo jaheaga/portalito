@@ -527,4 +527,15 @@ public sealed class LocalDuplicateTests
         Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7, IndexNumberEnd = 8 }, numbers));
         Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7, ChannelId = Guid.NewGuid() }, numbers));
     }
+
+    [Fact]
+    public void A_show_is_the_one_listed_when_they_share_a_key_or_a_tmdb_id()
+    {
+        var listed = new[] { new TitleKeys.Title(["tmdb:s:37854", "one piece|1999"]), new TitleKeys.Title(["id:ABC"]) };
+
+        Assert.True(LocalDuplicateFilter.SameShow(new TitleKeys.Title(["tmdb:s:37854", "wan pisu|1999"], Local: true), listed));
+        Assert.True(LocalDuplicateFilter.SameShow(new TitleKeys.Title(["id:ABC"]), listed));
+        Assert.False(LocalDuplicateFilter.SameShow(new TitleKeys.Title(["tmdb:s:1", "digimon|1999"]), listed));
+        Assert.False(LocalDuplicateFilter.SameShow(TitleKeys.Title.None, listed));
+    }
 }

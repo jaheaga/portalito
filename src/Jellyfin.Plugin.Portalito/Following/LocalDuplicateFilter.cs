@@ -89,7 +89,7 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
         if (IsNextUp(action) && Plugin.Instance?.Configuration is { ShareWatchState: true } && WithoutResumable(context.ActionArguments)
             && FollowPlaybackFilter.Caller(context, _users) is { } user)
         {
-            var inProgress = InProgressCopies(user, items);
+            var inProgress = InProgressCopies(user, items, scope.Of);
             candidates = WithoutInProgress(items, dto => inProgress.Contains(dto.Id));
         }
 
@@ -127,7 +127,7 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
     /// its season and number, and finding an episode's copies reads its show's whole layout and every copy's (seconds
     /// for a long show; a home screen waited 6-18 s on this row, measured 2026-12-12). Usually none qualifies.
     /// </remarks>
-    private HashSet<Guid> InProgressCopies(Jellyfin.Database.Implementations.Entities.User user, IReadOnlyList<BaseItemDto> listed)
+    private HashSet<Guid> InProgressCopies(Jellyfin.Database.Implementations.Entities.User user, IReadOnlyList<BaseItemDto> listed, Func<Guid, TitleKeys.Title> titleOf)
     {
         var numbers = Numbers(listed);
 
@@ -141,12 +141,40 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
         });
         // Latest first. The ones that can't be told by number are few in a "Continue watching" row; older ones aren't
         // worth a lookup each.
-        var byNumber = started.Where(item => IsNumbered(item)).Where(item => MayBeListed(item, numbers));
-        var otherwise = started.Where(item => !IsNumbered(item)).Take(UnnumberedLooked);
-        return byNumber.Concat(otherwise)
-            .SelectMany(_copies.Of)
-            .Select(copy => copy.Id)
-            .ToHashSet();
+        // Numbered like an episode listed AND of a show that is the same title as that episode's: many shows have a
+        // season 1 episode 5, and reading a show's copies for each of them is what made this row slow.
+        var listedTitles = listed.Where(dto => dto.Type is BaseItemKind.Episode && dto.ParentIndexNumber is not null && dto.IndexNumber is not null)
+            .GroupBy(dto => (dto.ParentIndexNumber!.Value, dto.IndexNumber!.Value))
+            .ToDictionary(group => group.Key, group => group.Select(dto => titleOf(TitleOf(dto))).ToList());
+        var byNumber = started.Where(item => IsNumbered(item)).Where(item => MayBeListed(item, numbers))
+            .Where(item => item is MediaBrowser.Controller.Entities.TV.Episode episode
+                && listedTitles.TryGetValue((episode.ParentIndexNumber!.Value, episode.IndexNumber!.Value), out var titles)
+                && SameShow(titleOf(episode.SeriesId), titles));
+
+        // A channel's own item: its library copies carry its portal id (one query). They are copies in progress
+        // themselves, and only one numbered like an episode listed is worth reading its show's other copies for.
+        var found = new HashSet<Guid>();
+        var deeper = new List<BaseItem>();
+        foreach (var item in started.Where(item => !IsNumbered(item)).Take(UnnumberedLooked))
+        {
+            if (item.ChannelId.Equals(Guid.Empty))
+            {
+                deeper.Add(item);
+                continue;
+            }
+
+            foreach (var copy in _copies.DirectOf(item))
+            {
+                found.Add(copy.Id);
+                if (MayBeListed(copy, numbers))
+                {
+                    deeper.Add(copy);
+                }
+            }
+        }
+
+        found.UnionWith(byNumber.Concat(deeper).SelectMany(_copies.Of).Select(copy => copy.Id));
+        return found;
     }
 
     /// <summary>
@@ -157,6 +185,10 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
     internal static bool MayBeListed(BaseItem item, IReadOnlySet<(int Season, int Number)> numbers)
         => !IsNumbered(item)
             || (item is MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber: { } season, IndexNumber: { } number } && numbers.Contains((season, number)));
+
+    /// <summary>Whether a show is the same title as one of <paramref name="listed"/> (either may be the local copy; a shared key will do).</summary>
+    internal static bool SameShow(TitleKeys.Title show, IReadOnlyList<TitleKeys.Title> listed)
+        => listed.Any(other => TitleKeys.Same(show, other) || TitleKeys.Same(other, show) || show.Keys.Any(other.Keys.Contains));
 
     /// <summary>A library episode with a season and a single number: its copies are found by them.</summary>
     internal static bool IsNumbered(BaseItem item)
