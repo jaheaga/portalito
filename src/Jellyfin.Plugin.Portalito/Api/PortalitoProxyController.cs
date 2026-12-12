@@ -30,8 +30,11 @@ public class PortalitoProxyController : ControllerBase
 
     private readonly Following.KeyframeIndexes? _keyframes;
 
-    public PortalitoProxyController(IPortalitoServicesProvider provider, ILogger<PortalitoProxyController> logger, Following.KeyframeIndexes? keyframes = null)
+    private readonly Cache.VodCacheStore? _vodCache;
+
+    public PortalitoProxyController(IPortalitoServicesProvider provider, ILogger<PortalitoProxyController> logger, Following.KeyframeIndexes? keyframes = null, Cache.VodCacheStore? vodCache = null)
     {
+        _vodCache = vodCache;
         _keyframes = keyframes;
         _provider = provider;
         _logger = logger;
@@ -263,6 +266,19 @@ public class PortalitoProxyController : ControllerBase
 
     private async Task<IActionResult> RelayVodAsync(PortalitoServices services, string contentId, string seriesId, CancellationToken cancellationToken, string contentType = "video/mp4")
     {
+        if (_vodCache?.Find(contentId) is { } kept)
+        {
+            // The whole file is on this server's disk: no portal, no CDN. Ranges (seeking, the HLS parts) are served by
+            // the framework; the type is the CDN's own for these files. ffmpeg reads in bursts and stops for minutes:
+            // Kestrel's minimum send rate would cut the file short (see RelayAsync).
+            if (HttpContext.Features.Get<IHttpMinResponseDataRateFeature>() is { } minRate)
+            {
+                minRate.MinDataRate = null;
+            }
+
+            return PhysicalFile(kept.Path, kept.Container == "mp4" ? "video/mp4" : MpegTs, enableRangeProcessing: true);
+        }
+
         var method = HttpMethods.IsHead(Request.Method) ? HttpMethod.Head : HttpMethod.Get;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var upstream = await services.Proxy.OpenVodAsync(

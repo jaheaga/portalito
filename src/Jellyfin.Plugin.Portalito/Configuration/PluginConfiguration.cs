@@ -509,6 +509,21 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool WarmUpOnOpen { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets a value indicating whether whole portal titles are kept on the server's disk
+    /// (<see cref="Cache.VodCacheStore"/>) and played from there. Off by default.
+    /// </summary>
+    public bool VodCache { get; set; }
+
+    /// <summary>Gets or sets the folder the kept titles live in; empty for the plugin's own folder.</summary>
+    public string VodCachePath { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets how much disk the kept titles may use, in GB.</summary>
+    public int VodCacheMaxGb { get; set; } = 150;
+
+    /// <summary>Gets or sets how many days back a person must have used the server for what they watch to be kept on disk.</summary>
+    public int VodCacheActiveDays { get; set; } = 30;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a user created on the server gets the access the home screen needs, once,
     /// shortly after they're created (so after the dashboard saved its own choices): every library and channel, no live TV
     /// (Portalito's live channels are in its "En vivo" libraries), hidden from the sign-in screen when

@@ -42,8 +42,11 @@ public sealed class FollowSubtitles
     private readonly ConcurrentDictionary<string, DateTime> _checked = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTime> _failed = new(StringComparer.Ordinal);
 
-    public FollowSubtitles(IPortalitoServicesProvider services, SubtitleFileCache files, IDirectoryService directoryService, ILogger<FollowSubtitles> logger)
+    private readonly Cache.VodCacheStore? _vodCache;
+
+    public FollowSubtitles(IPortalitoServicesProvider services, SubtitleFileCache files, IDirectoryService directoryService, ILogger<FollowSubtitles> logger, Cache.VodCacheStore? vodCache = null)
     {
+        _vodCache = vodCache;
         _services = services;
         _files = files;
         _directoryService = directoryService;
@@ -79,12 +82,30 @@ public sealed class FollowSubtitles
                 return;
             }
 
-            var services = _services.Get();
-            var stream = await services.Portal.ResolveVodAsync(ids.ContentId, ids.SeriesId, cancellationToken).ConfigureAwait(false);
+            // An episode kept on disk with what the portal said about it: its subtitle list is in the note, and the
+            // file is read from disk, so the portal isn't asked.
+            IReadOnlyList<SubtitleFile> listed;
+            if (_vodCache?.Find(ids.ContentId) is { Container: not null } kept)
+            {
+                listed = kept.Subtitles;
 
-            // Jellyfin's re-probe of the .strm and then ffmpeg open it through the proxy next: no second portal call.
-            services.Proxy.SeedVod(ids.ContentId, ids.SeriesId, stream);
-            var local = await _files.LocalCopiesAsync(stream.Subtitles ?? Array.Empty<SubtitleFile>(), cancellationToken).ConfigureAwait(false);
+                // Asked again in the background once the note is a day old; what it brings is for a later start
+                // (this episode is looked at again when its check lapses).
+                var services = _services.Get();
+                _ = _vodCache.AskAgain(kept, ct => services.Portal.ResolveVodAsync(ids.ContentId, ids.SeriesId, ct));
+            }
+            else
+            {
+                var services = _services.Get();
+                var stream = await services.Portal.ResolveVodAsync(ids.ContentId, ids.SeriesId, cancellationToken).ConfigureAwait(false);
+
+                // Jellyfin's re-probe of the .strm and then ffmpeg open it through the proxy next: no second portal call.
+                services.Proxy.SeedVod(ids.ContentId, ids.SeriesId, stream);
+                _vodCache?.Tell(ids.ContentId, stream);
+                listed = stream.Subtitles ?? Array.Empty<SubtitleFile>();
+            }
+
+            var local = await _files.LocalCopiesAsync(listed, cancellationToken).ConfigureAwait(false);
             var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var file in local)
             {

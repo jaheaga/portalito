@@ -44,8 +44,11 @@ public sealed class PlaybackWarmUp
     private readonly SemaphoreSlim _running = new(MaxRunning, MaxRunning);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _warmed = new(StringComparer.Ordinal);
 
-    public PlaybackWarmUp(IPortalitoServicesProvider services, ILogger<PlaybackWarmUp> logger, TimeProvider? clock = null)
+    private readonly Cache.VodCacheStore? _vodCache;
+
+    public PlaybackWarmUp(IPortalitoServicesProvider services, ILogger<PlaybackWarmUp> logger, TimeProvider? clock = null, Cache.VodCacheStore? vodCache = null)
     {
+        _vodCache = vodCache;
         _services = services;
         _logger = logger;
         _clock = clock ?? TimeProvider.System;
@@ -58,7 +61,8 @@ public sealed class PlaybackWarmUp
     /// </summary>
     public Task? Queue(string contentId, string seriesId)
     {
-        if (string.IsNullOrEmpty(contentId))
+        // A title kept on disk with what the portal said about it starts from there: nothing to ask ahead.
+        if (string.IsNullOrEmpty(contentId) || _vodCache?.Find(contentId) is { Container: not null })
         {
             return null;
         }

@@ -47,8 +47,13 @@ public class PortalitoAdminController : ControllerBase
 
     private static readonly TimeSpan IptvLiveFoldersFor = TimeSpan.FromMinutes(10);
 
-    public PortalitoAdminController(ConnectionTester tester, ITaskManager tasks, ILibraryManager library, IApplicationPaths paths, LibraryCleaner cleaner, IPortalitoServicesProvider services, IUserManager users)
+    private readonly Cache.VodCacheStore _vodCache;
+    private readonly Channels.SubtitleFileCache _subtitles;
+
+    public PortalitoAdminController(ConnectionTester tester, ITaskManager tasks, ILibraryManager library, IApplicationPaths paths, LibraryCleaner cleaner, IPortalitoServicesProvider services, IUserManager users, Cache.VodCacheStore vodCache, Channels.SubtitleFileCache subtitles)
     {
+        _subtitles = subtitles;
+        _vodCache = vodCache;
         _users = users;
         _tester = tester;
         _tasks = tasks;
@@ -228,6 +233,45 @@ public class PortalitoAdminController : ControllerBase
         }
     }
 
+    /// <summary>What the video cache holds (setting <c>VodCache</c>): its folder, limit, use, titles and downloads running.</summary>
+    [HttpGet("VideoCache")]
+    public ActionResult<VideoCacheStatus> VideoCache()
+        => new VideoCacheStatus(
+            _vodCache.Enabled,
+            _vodCache.Root,
+            _vodCache.MaxBytes,
+            _vodCache.UsedBytes(),
+            _vodCache.Entries().OrderByDescending(e => e.LastUsed).Select(e => new VideoCacheTitle(e.ContentId, e.SeriesId, e.Length, e.SavedAt, e.LastUsed, e.Reason)).ToList(),
+            _vodCache.Saving.ToList());
+
+    /// <summary>
+    /// Starts keeping one title's whole file: a Portalito movie or episode, by its Jellyfin item id. Answers at once
+    /// (202); the download goes on in the background and shows in <see cref="VideoCache"/>.
+    /// </summary>
+    [HttpPost("VideoCache/Save")]
+    public IActionResult VideoCacheSave([FromQuery] Guid itemId)
+    {
+        if (!_vodCache.Enabled)
+        {
+            return Conflict("The video cache is off.");
+        }
+
+        var item = _library.GetItemById(itemId);
+        if (item is null || (Following.PlaybackWarmUp.PortalIds(item, mirrored: true) ?? Following.PlaybackWarmUp.PortalIds(item, mirrored: false)) is not { } ids)
+        {
+            return NotFound("Not a Portalito movie or episode.");
+        }
+
+        // Not the request's token: the download outlives this call.
+        _ = Cache.VodCacheTask.SaveAsync(_vodCache, _services.Get(), _subtitles, new Cache.WantedVod(ids.ContentId, ids.SeriesId, Cache.VodCachePlan.Asked), CancellationToken.None);
+        return Accepted(new { ids.ContentId });
+    }
+
+    /// <summary>Deletes one kept title (<paramref name="contentId"/>), or all of them when none is given.</summary>
+    [HttpDelete("VideoCache")]
+    public ActionResult<int> VideoCacheDelete([FromQuery] string? contentId)
+        => string.IsNullOrEmpty(contentId) ? _vodCache.Clear() : (_vodCache.Remove(contentId) ? 1 : 0);
+
     /// <summary>Runs the library sync now (it fills libraries switched on and removes ones switched off).</summary>
     [HttpPost("SyncLibraries")]
     public IActionResult SyncLibraries()
@@ -357,3 +401,9 @@ public sealed record PortalitoStatus(TestSummary? LastTest, IReadOnlyList<Librar
 
 /// <summary>One live category of the IPTV account for the config page: its name and how many channels it holds.</summary>
 public sealed record IptvLiveFolderStatus(string Name, int Channels);
+
+/// <summary>The video cache, for the settings page.</summary>
+public sealed record VideoCacheStatus(bool Enabled, string Folder, long MaxBytes, long UsedBytes, IReadOnlyList<VideoCacheTitle> Titles, IReadOnlyList<string> Saving);
+
+/// <summary>One kept title.</summary>
+public sealed record VideoCacheTitle(string ContentId, string SeriesId, long Bytes, DateTimeOffset SavedAt, DateTimeOffset LastUsed, string Reason);

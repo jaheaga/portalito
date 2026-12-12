@@ -465,6 +465,54 @@ public sealed class PortalitoVodChannelTests : IDisposable
     }
 
     [Fact]
+    public async Task A_title_kept_on_disk_starts_without_asking_the_portal()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "vod-cache-chan-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var config = new Configuration.PluginConfiguration { VodCache = true };
+            var store = new Cache.VodCacheStore(root, () => config, NullLogger<Cache.VodCacheStore>.Instance, freeBytes: _ => long.MaxValue) { MinFileBytes = 1 };
+            var file = new byte[5000];
+            file[0] = 0x47;
+            await store.SaveAsync(
+                "MOVIE1",
+                string.Empty,
+                "asked",
+                (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(file) }),
+                default,
+                () => new VodStream("MEDIA1", "vod.test", "auth", "LIC", null, "ts", [new SubtitleFile("es", "http://subs.test/a.srt", "srt")]));
+            var channel = new PortalitoVodChannel(_h, _probe, new SubtitleFileCache(_subtitleDir, new HttpClient(_subtitleHost)), _collages, NullLogger<PortalitoVodChannel>.Instance, vodCache: store);
+
+            // The portal answers nothing at all: a start that asked it would throw.
+            _h.Route = r => FakePortalTransport.Error("down", r.Path);
+            var source = Assert.Single(await channel.GetChannelItemMediaInfo("mov:MOVIE1", default));
+
+            Assert.Equal("ts", source.Container);
+            Assert.Contains("/Portalito/vod/MOVIE1", source.Path);
+
+            // Kept without what the portal said about it (an older note): the start asks the portal as before.
+            await store.SaveAsync(
+                "MOVIE2",
+                string.Empty,
+                "asked",
+                (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(file) }),
+                default);
+            await Assert.ThrowsAsync<PortalException>(() => channel.GetChannelItemMediaInfo("mov:MOVIE2", default));
+
+            // And with the setting off nothing is taken from disk.
+            config.VodCache = false;
+            await Assert.ThrowsAsync<PortalException>(() => channel.GetChannelItemMediaInfo("mov:MOVIE1", default));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Vod_url_stays_valid_across_a_long_film()
     {
         _h.Route = VodRoute(_h);
