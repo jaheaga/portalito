@@ -129,7 +129,8 @@ public sealed class PortalMeterLog : IHostedService, IDisposable
             var counts = PortalMeter.Take();
             if (counts.Count > 0)
             {
-                _logger.LogInformation("{Prefix}{Counts}", Prefix, JsonSerializer.Serialize(counts));
+                // ":l": written as it is, without the quotes the log puts around a text value (the daily check reads it as JSON).
+                _logger.LogInformation("Portal use: {Counts:l}", JsonSerializer.Serialize(counts));
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
