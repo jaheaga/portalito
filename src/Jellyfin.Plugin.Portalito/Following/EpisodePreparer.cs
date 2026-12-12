@@ -24,8 +24,13 @@ public sealed class EpisodePreparer
     // Clients fetch an episode several times as its page opens: one preparation each, shared.
     private readonly SingleFlight _flights = new();
 
-    public EpisodePreparer(FollowSubtitles subtitles, IFileSystem fileSystem, ILogger<EpisodePreparer> logger)
+    private readonly Channels.TrackStore? _tracks;
+    private readonly MediaBrowser.Controller.Persistence.IMediaStreamRepository? _streams;
+
+    public EpisodePreparer(FollowSubtitles subtitles, IFileSystem fileSystem, ILogger<EpisodePreparer> logger, Channels.TrackStore? tracks = null, MediaBrowser.Controller.Persistence.IMediaStreamRepository? streams = null)
     {
+        _tracks = tracks;
+        _streams = streams;
         _subtitles = subtitles;
         _fileSystem = fileSystem;
         _logger = logger;
@@ -66,8 +71,81 @@ public sealed class EpisodePreparer
         }
     }
 
+    /// <summary>
+    /// Gives the copy the tracks kept for its title (<see cref="Channels.TrackStore.LibraryFor"/>): the streams as
+    /// Jellyfin saved them for another copy, its runtime, bitrate and picture size. False when nothing is kept or it
+    /// couldn't be written -- the copy is then read as before.
+    /// </summary>
+    /// <summary>
+    /// Keeps what Jellyfin has read of this copy, for the title's other copies (a start reads a copy's tracks itself,
+    /// outside <see cref="PrepareAsync(BaseItem, CancellationToken)"/>): when nothing is kept for the title, what is
+    /// kept is old, or its tracks are no longer these. Nothing while the copy has no tracks or runtime yet, or its
+    /// subtitles weren't settled (a slow portal): a record without them would be handed to every other copy.
+    /// </summary>
+    public void Keep(BaseItem episode)
+    {
+        try
+        {
+            var streams = episode.GetMediaStreams();
+            if (_tracks is not null && episode.Path is { } path && path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase)
+                && !NeedsPreparing(path, streams) && PlaybackWarmUp.PortalIds(episode, mirrored: true) is { } ids
+                && episode.RunTimeTicks is > 0 && _subtitles.Settled(path) && _tracks.LibraryIsStale(ids.ContentId, streams))
+            {
+                _tracks.SetLibrary(ids.ContentId, path, streams, episode.RunTimeTicks, episode.TotalBitrate);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogDebug("Siguiendo: couldn't keep the tracks of {Episode} ({Reason})", episode.Path, ex.Message);
+        }
+    }
+
+    private async Task<bool> FillFromKeptAsync(BaseItem episode, string contentId)
+    {
+        if (_tracks is null || _streams is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (_tracks.LibraryFor(contentId, episode.Path) is not { } kept)
+            {
+                return false;
+            }
+
+            // Its subtitle files were just written beside it: Jellyfin must list the folder again to see them.
+            if (kept.Streams.Any(s => s.IsExternal) && Path.GetDirectoryName(episode.Path) is { } dir)
+            {
+                _subtitles.Forget(dir);
+            }
+
+            _streams.SaveMediaStreams(episode.Id, kept.Streams, CancellationToken.None);
+            var video = kept.Streams.FirstOrDefault(s => s.Type == MediaStreamType.Video);
+            episode.RunTimeTicks = kept.RunTimeTicks ?? episode.RunTimeTicks;
+            episode.TotalBitrate = kept.Bitrate ?? episode.TotalBitrate;
+            episode.Width = video?.Width ?? episode.Width;
+            episode.Height = video?.Height ?? episode.Height;
+            await episode.UpdateToRepositoryAsync(MediaBrowser.Controller.Library.ItemUpdateType.MetadataImport, CancellationToken.None).ConfigureAwait(false);
+            return !NeedsPreparing(episode.Path, episode.GetMediaStreams());
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _logger.LogDebug("Siguiendo: couldn't fill {Episode} in from the tracks kept ({Reason}); it is read", episode.Path, ex.Message);
+            return false;
+        }
+    }
+
     private async Task<bool> RunAsync(BaseItem episode)
     {
+        // The title's tracks as another copy had them read (or this one, before its folder was written anew): filled
+        // in from disk, with no portal call and nothing read from the CDN.
+        var ids = PlaybackWarmUp.PortalIds(episode, mirrored: true);
+        if (ids is not null && await FillFromKeptAsync(episode, ids.Value.ContentId).ConfigureAwait(false))
+        {
+            return true;
+        }
+
         await _subtitles.EnsureAsync(episode.Path, CancellationToken.None).ConfigureAwait(false);
         try
         {
@@ -76,7 +154,14 @@ public sealed class EpisodePreparer
             await episode.RefreshMetadata(
                 new MetadataRefreshOptions(new DirectoryService(_fileSystem)) { EnableRemoteContentProbe = true, MetadataRefreshMode = MetadataRefreshMode.FullRefresh },
                 CancellationToken.None).ConfigureAwait(false);
-            return !NeedsPreparing(episode.Path, episode.GetMediaStreams());
+            var streams = episode.GetMediaStreams();
+            if (NeedsPreparing(episode.Path, streams))
+            {
+                return false;
+            }
+
+            Keep(episode);
+            return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

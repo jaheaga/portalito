@@ -141,6 +141,83 @@ public sealed class TrackScanTests : IDisposable
         Assert.Equal(1, second.Streams[1].Index);
     }
 
+    private List<MediaStream> LibraryStreams(string strm)
+    {
+        var stem = Path.Combine(Path.GetDirectoryName(strm)!, Path.GetFileNameWithoutExtension(strm));
+        File.WriteAllText(strm, "http://x");
+        File.WriteAllText(stem + ".spa.srt", "1\n00:00:01,000 --> 00:00:02,000\nhola\n");
+        var streams = Tracks().Streams.ToList();
+        streams.Add(new MediaStream { Type = MediaStreamType.Subtitle, Index = 3, Codec = "subrip", Language = "spa", IsExternal = true, Path = stem + ".spa.srt" });
+        streams.Add(new MediaStream { Type = MediaStreamType.Subtitle, Index = 4, Codec = "subrip", Language = "eng", IsExternal = true, Path = "/elsewhere/other.eng.srt" });
+        return streams;
+    }
+
+    [Fact]
+    public void Another_copy_of_a_title_gets_its_tracks_and_its_subtitle_files()
+    {
+        var a = Path.Combine(_dir, "libA", "Show", "S01E01.strm");
+        var b = Path.Combine(_dir, "libB", "Show", "Season 1", "S01E01.strm");
+        Directory.CreateDirectory(Path.GetDirectoryName(a)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(b)!);
+        File.WriteAllText(b, "http://x");
+        var store = new TrackStore(Path.Combine(_dir, "tracks"));
+        Assert.Null(store.LibraryFor("ABC123", b));
+        Assert.True(store.LibraryIsStale("ABC123", Tracks().Streams));
+
+        store.SetLibrary("ABC123", a, LibraryStreams(a), 14_309_063_890, 1_002_000);
+
+        var kept = new TrackStore(Path.Combine(_dir, "tracks")).LibraryFor("ABC123", b);
+        Assert.NotNull(kept);
+        Assert.Equal(14_309_063_890, kept.RunTimeTicks);
+
+        // The subtitle file that was the first copy's own came along, named after this copy; the one that wasn't is left out.
+        Assert.Equal([0, 1, 2, 3], kept.Streams.Select(s => s.Index));
+        var subtitle = Assert.Single(kept.Streams, s => s.IsExternal);
+        Assert.Equal(Path.Combine(Path.GetDirectoryName(b)!, "S01E01.spa.srt"), subtitle.Path);
+        Assert.Contains("hola", File.ReadAllText(subtitle.Path!));
+
+        // Kept, and still what the file carries: nothing to keep again. Another file under the same id is.
+        Assert.False(store.LibraryIsStale("ABC123", LibraryStreams(a)));
+        var replaced = LibraryStreams(a);
+        replaced.Add(new MediaStream { Type = MediaStreamType.Audio, Index = 9, Codec = "aac", Language = "por" });
+        Assert.True(store.LibraryIsStale("ABC123", replaced));
+    }
+
+    [Fact]
+    public void The_same_copy_written_anew_gets_them_back_after_its_files_were_deleted()
+    {
+        var a = Path.Combine(_dir, "libA", "Show", "S01E01.strm");
+        Directory.CreateDirectory(Path.GetDirectoryName(a)!);
+        var store = new TrackStore(Path.Combine(_dir, "tracks"));
+        store.SetLibrary("ABC123", a, LibraryStreams(a), 1, 2);
+
+        Directory.Delete(Path.GetDirectoryName(a)!, recursive: true);
+        Directory.CreateDirectory(Path.GetDirectoryName(a)!);
+        File.WriteAllText(a, "http://x");
+
+        var kept = store.LibraryFor("ABC123", a);
+        Assert.NotNull(kept);
+        Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(a)!, "S01E01.spa.srt")));
+    }
+
+    [Fact]
+    public void Library_tracks_without_audio_or_too_old_are_not_used()
+    {
+        var clock = new ManualClock(DateTimeOffset.FromUnixTimeSeconds(1_786_000_000));
+        var a = Path.Combine(_dir, "libA", "Show", "S01E01.strm");
+        Directory.CreateDirectory(Path.GetDirectoryName(a)!);
+        var store = new TrackStore(Path.Combine(_dir, "tracks"), clock);
+
+        store.SetLibrary("NOAUDIO", a, [new MediaStream { Type = MediaStreamType.Video, Index = 0 }], 1, 2);
+        Assert.Null(store.LibraryFor("NOAUDIO", a));
+
+        store.SetLibrary("ABC123", a, LibraryStreams(a), 1, 2);
+        clock.Now += TrackStore.LibraryKeepFor + TimeSpan.FromMinutes(1);
+        Assert.Null(store.LibraryFor("ABC123", a));
+        Assert.True(store.LibraryIsStale("ABC123", LibraryStreams(a)));
+        Assert.Null(new TrackStore(null).LibraryFor("ABC123", a));
+    }
+
     [Theory]
     [InlineData("x:movie:123")]
     [InlineData("../../etc")]

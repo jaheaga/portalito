@@ -110,6 +110,14 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
         }
 
         var executed = await next().ConfigureAwait(false);
+        if (item is not null && !live)
+        {
+            // What the action just read of this copy (Jellyfin reads a .strm at every start, whatever it has saved) is
+            // kept for the title's other copies. The library's instance of it as it is now: the action's refresh may
+            // have left the one held here without its runtime.
+            _preparer.Keep(_library.GetItemById(item.Id) ?? item);
+        }
+
         if (item is not null && executed.Result is ObjectResult { Value: PlaybackInfoResponse response })
         {
             ForceServerStreaming(response);

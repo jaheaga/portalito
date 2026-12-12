@@ -132,6 +132,173 @@ public sealed class TrackStore
             : Path.Combine(_directory, name[..2].ToLowerInvariant(), name + ".json");
     }
 
+    // ---- a library copy's tracks ----
+
+    /// <summary>How long a library copy's kept tracks are used: small, and what a re-created folder is filled in from.</summary>
+    public static readonly TimeSpan LibraryKeepFor = TimeSpan.FromDays(180);
+
+    /// <summary>What a library copy of a title carries once Jellyfin has read it, kept by the title's portal id.</summary>
+    public sealed record LibraryTracks(IReadOnlyList<MediaStream> Streams, long? RunTimeTicks, int? Bitrate);
+
+    private sealed record SavedLibrary(DateTimeOffset At, long? RunTimeTicks, int? Bitrate, List<MediaStream> Streams, List<string?> SubtitleFiles);
+
+    /// <summary>
+    /// Keeps what Jellyfin read of a library copy -- its streams as Jellyfin saved them, its subtitle files included
+    /// -- so another copy of the title, or this one written anew, is filled in without reading the file from the CDN
+    /// again. The subtitle files beside <paramref name="strmPath"/> are copied here. Nothing is kept without an audio
+    /// track, in memory-only mode, or for a key that isn't a plain portal id.
+    /// </summary>
+    public void SetLibrary(string contentId, string strmPath, IReadOnlyList<MediaStream> streams, long? runTimeTicks, int? bitrate)
+    {
+        if (LibraryPathOf(contentId) is not { } path || !streams.Any(s => s.Type == MediaStreamType.Audio))
+        {
+            return;
+        }
+
+        try
+        {
+            var stem = Path.Combine(Path.GetDirectoryName(strmPath)!, Path.GetFileNameWithoutExtension(strmPath));
+            var folder = Path.ChangeExtension(path, ".subs");
+            var kept = new List<MediaStream>();
+            var files = new List<string?>();
+            foreach (var stream in streams)
+            {
+                string? file = null;
+                if (stream.IsExternal)
+                {
+                    // Only a subtitle file of this copy's own (named after it): its ending is what names it for another.
+                    if (stream.Path is not { } source || !source.StartsWith(stem + ".", StringComparison.Ordinal) || !File.Exists(source))
+                    {
+                        continue;
+                    }
+
+                    file = source[stem.Length..];
+                    Directory.CreateDirectory(folder);
+                    File.Copy(source, Path.Combine(folder, file.TrimStart('.')), overwrite: true);
+                }
+
+                kept.Add(Copy(stream));
+                files.Add(file);
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(new SavedLibrary(_clock.GetUtcNow(), runTimeTicks, bitrate, kept, files), JsonDefaults.Options));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            // Nothing kept this time; a half-written note must not pile up.
+            try
+            {
+                foreach (var left in Directory.Exists(Path.GetDirectoryName(path)) ? Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".*.tmp") : [])
+                {
+                    File.Delete(left);
+                }
+            }
+            catch (Exception again) when (again is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether what was just read of a copy should be kept: nothing is kept for the title, what is kept is past
+    /// <see cref="LibraryKeepFor"/>, or its tracks are not the ones read now (the portal replaced the file).
+    /// </summary>
+    public bool LibraryIsStale(string contentId, IReadOnlyList<MediaStream> streams)
+    {
+        if (LibraryPathOf(contentId) is not { } path)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!File.Exists(path) || JsonSerializer.Deserialize<SavedLibrary>(File.ReadAllText(path), JsonDefaults.Options) is not { Streams: { } kept } saved
+                || _clock.GetUtcNow() - saved.At >= LibraryKeepFor)
+            {
+                return true;
+            }
+
+            static IEnumerable<string> Shape(IEnumerable<MediaStream> list)
+                => list.Where(s => s is not null && !s.IsExternal).Select(s => $"{s.Type}|{s.Codec}|{s.Language}|{s.Channels}|{s.Width}x{s.Height}");
+            return !Shape(kept).SequenceEqual(Shape(streams), StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// A title's kept library tracks made ready for the copy at <paramref name="strmPath"/>: its subtitle files are
+    /// written beside it (unless they are there) and the subtitle streams point at them. Null when nothing is kept,
+    /// it is older than <see cref="LibraryKeepFor"/>, or it can't be read; a subtitle file that is missing here is
+    /// left out with its stream.
+    /// </summary>
+    public LibraryTracks? LibraryFor(string contentId, string strmPath)
+    {
+        if (LibraryPathOf(contentId) is not { } path || !File.Exists(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (JsonSerializer.Deserialize<SavedLibrary>(File.ReadAllText(path), JsonDefaults.Options) is not { Streams.Count: > 0, SubtitleFiles: { } names } saved
+                || _clock.GetUtcNow() - saved.At >= LibraryKeepFor
+                || names.Count != saved.Streams.Count
+                || saved.Streams.Any(s => s is null))
+            {
+                return null;
+            }
+
+            var stem = Path.Combine(Path.GetDirectoryName(strmPath)!, Path.GetFileNameWithoutExtension(strmPath));
+            var folder = Path.ChangeExtension(path, ".subs");
+            var streams = new List<MediaStream>();
+            for (var i = 0; i < saved.Streams.Count; i++)
+            {
+                var stream = saved.Streams[i];
+                if (saved.SubtitleFiles[i] is { } file)
+                {
+                    var kept = Path.Combine(folder, file.TrimStart('.'));
+                    var beside = stem + file;
+                    if (!File.Exists(beside))
+                    {
+                        if (!File.Exists(kept))
+                        {
+                            continue;
+                        }
+
+                        try
+                        {
+                            File.Copy(kept, beside);
+                        }
+                        catch (IOException) when (File.Exists(beside))
+                        {
+                            // Another reading of the same copy wrote it a moment ago.
+                        }
+                    }
+
+                    stream.Path = beside;
+                }
+
+                stream.Index = streams.Count;
+                streams.Add(stream);
+            }
+
+            return streams.Any(s => s.Type == MediaStreamType.Audio) ? new LibraryTracks(streams, saved.RunTimeTicks, saved.Bitrate) : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private string? LibraryPathOf(string contentId)
+        => PathOf(contentId) is { } path ? Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + ".library.json") : null;
+
     private static MediaStream Copy(MediaStream stream)
         => JsonSerializer.Deserialize<MediaStream>(JsonSerializer.Serialize(stream, JsonDefaults.Options), JsonDefaults.Options)!;
 }
