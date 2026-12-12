@@ -182,6 +182,9 @@ plugin's own proxy** (`/Portalito/...`), which fetches from the CDN with the rig
     (`FreshVod`) instead of calling the portal;
   - `get_slb`'s VOD route is reused across titles for 5 minutes (`PortalClient.VodRouteTtl`), and forgotten when the
     CDN rejects a session;
+  - `Channels/TrackStore`: each channel title's probed tracks on disk (`portalito/tracks/`), so a restart doesn't
+    cost a probe. `Following/TrackScanTask` (setting `TrackScan`) reads ahead the tracks of library `.strm` titles
+    through `EpisodePreparer`, one portal call per content id.
   - `Cache/VodCacheStore` (setting `VodCache`): whole VOD files on disk, one per portal content id (`{id}.ts` + a
     `.json` note; `.part` while downloading, resumed by Range). `PortalitoProxyController.RelayVodAsync` -- the one
     place `vod/`, `play/` and `vodts/` meet -- serves a complete file from disk before it asks the proxy for anything, and `PortalitoVodChannel` builds a kept
