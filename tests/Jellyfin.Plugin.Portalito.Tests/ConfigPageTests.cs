@@ -16,7 +16,7 @@ namespace Jellyfin.Plugin.Portalito.Tests;
 public class ConfigPageTests
 {
     // Set programmatically (generated on first use / a one-time migration flag / learned), deliberately not on the page.
-    private static readonly string[] NotOnThePage = { nameof(PluginConfiguration.ProxySigningSecret), nameof(PluginConfiguration.FeaturedRowsSeeded), nameof(PluginConfiguration.DiscoveredSeeds), nameof(PluginConfiguration.LiveDeviceSerials) };
+    private static readonly string[] NotOnThePage = { nameof(PluginConfiguration.ProxySigningSecret), nameof(PluginConfiguration.FeaturedRowsSeeded), nameof(PluginConfiguration.TrackScanResized), nameof(PluginConfiguration.DiscoveredSeeds), nameof(PluginConfiguration.LiveDeviceSerials) };
 
     private static readonly Lazy<string> Html = new(() =>
     {

@@ -139,8 +139,11 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
             OrderBy = new[] { (ItemSortBy.DatePlayed, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
             Limit = InProgressLooked,
         });
-        return started
-            .Where(item => MayBeListed(item, numbers))
+        // Latest first. The ones that can't be told by number are few in a "Continue watching" row; older ones aren't
+        // worth a lookup each.
+        var byNumber = started.Where(item => IsNumbered(item)).Where(item => MayBeListed(item, numbers));
+        var otherwise = started.Where(item => !IsNumbered(item)).Take(UnnumberedLooked);
+        return byNumber.Concat(otherwise)
             .SelectMany(_copies.Of)
             .Select(copy => copy.Id)
             .ToHashSet();
@@ -152,10 +155,16 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
     /// episode with no number, or a file of two) always.
     /// </summary>
     internal static bool MayBeListed(BaseItem item, IReadOnlySet<(int Season, int Number)> numbers)
-        => item is not MediaBrowser.Controller.Entities.TV.Episode episode
-            || !episode.ChannelId.Equals(Guid.Empty)
-            || episode.ParentIndexNumber is not { } season || episode.IndexNumber is not { } number || episode.IndexNumberEnd is not null
-            || numbers.Contains((season, number));
+        => !IsNumbered(item)
+            || (item is MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber: { } season, IndexNumber: { } number } && numbers.Contains((season, number)));
+
+    /// <summary>A library episode with a season and a single number: its copies are found by them.</summary>
+    internal static bool IsNumbered(BaseItem item)
+        => item is MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber: not null, IndexNumber: not null, IndexNumberEnd: null } episode
+            && episode.ChannelId.Equals(Guid.Empty);
+
+    /// <summary>How many of the latest episodes in progress that can't be told by number are looked up.</summary>
+    internal const int UnnumberedLooked = 5;
 
     /// <summary>The season and number of each episode listed.</summary>
     internal static HashSet<(int Season, int Number)> Numbers(IReadOnlyList<BaseItemDto> listed)

@@ -12,10 +12,10 @@ namespace Jellyfin.Plugin.Portalito.Following;
 
 /// <summary>
 /// One title of the libraries (a portal content id) and its copies still without tracks; for an episode, the series
-/// each copy belongs to (<paramref name="Shows"/>, one per copy: the same episode sits in a series of its own in each
-/// library that holds it).
+/// and season each copy belongs to (<paramref name="Shows"/>, one per copy: the same episode sits in a series of its
+/// own in each library that holds it, and libraries may number its season differently).
 /// </summary>
-public sealed record TrackScanTitle(string ContentId, string SeriesId, int Season, int Number, IReadOnlyList<Guid> Copies, IReadOnlyList<Guid>? Shows = null);
+public sealed record TrackScanTitle(string ContentId, string SeriesId, int Season, int Number, IReadOnlyList<Guid> Copies, IReadOnlyList<(Guid Show, int Season)>? Shows = null);
 
 /// <summary>
 /// Reads the audio and subtitle tracks of library titles nobody has opened yet (setting <c>TrackScan</c>), a few a
@@ -42,7 +42,16 @@ public sealed class TrackScanTask : IScheduledTask
     internal static readonly TimeSpan ReadAtMost = TimeSpan.FromSeconds(90);
 
     /// <summary>A title that couldn't be read is left alone this long.</summary>
-    internal static readonly TimeSpan RetryAfter = TimeSpan.FromDays(7);
+    internal static readonly TimeSpan RetryAfter = TimeSpan.FromDays(30);
+
+    /// <summary>
+    /// A season one of whose episodes couldn't be read is left alone this long; then another of its episodes is tried
+    /// (the one that failed still waits its <see cref="RetryAfter"/>).
+    /// </summary>
+    internal static readonly TimeSpan SeasonRetryAfter = TimeSpan.FromDays(7);
+
+    /// <summary>The key a season is noted under in the failed list.</summary>
+    internal static string SeasonKey(string seriesId, int season) => "s|" + seriesId + "|" + season.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     private static readonly TimeSpan QuietCheck = TimeSpan.FromMinutes(1);
 
@@ -100,9 +109,12 @@ public sealed class TrackScanTask : IScheduledTask
 
         var failed = ReadFailed(FailedPath(_paths.DataPath));
         var (unread, seasonsRead) = Pending(cancellationToken);
-        // Chosen first, then what failed lately taken out: a season whose episode couldn't be read waits its week
-        // (taken out before, its next episode would stand in for it every night).
-        var pending = Chosen(unread, seasonsRead).Where(title => !(failed.TryGetValue(title.ContentId, out var at) && started - at < RetryAfter)).ToList();
+        // A title that failed lately isn't chosen (another episode stands in for its season), and a season with a
+        // failure lately waits its week: one broken show must not be tried every night through its next episode.
+        bool Lately(string key, TimeSpan wait) => failed.TryGetValue(key, out var at) && started - at < wait;
+        var pending = Chosen(unread.Where(title => !Lately(title.ContentId, RetryAfter)), seasonsRead)
+            .Where(title => title.SeriesId.Length == 0 || !Lately(SeasonKey(title.SeriesId, title.Season), SeasonRetryAfter))
+            .ToList();
         var limit = Math.Max(1, config.TrackScanPerRun);
         int read = 0, missed = 0, inARow = 0, done = 0;
 
@@ -134,21 +146,14 @@ public sealed class TrackScanTask : IScheduledTask
                 }
 
                 var (outcome, silent) = await ReadAsync(title, cancellationToken).ConfigureAwait(false);
-                if (silent)
-                {
-                    // A reading that never came back: the CDN isn't answering, and another title would only add to it.
-                    _logger.LogWarning("Track scan: a reading went unanswered; stopping for tonight");
-                    break;
-                }
-
-                if (outcome is null)
+                if (outcome is null && !silent)
                 {
                     // Its copies left the library meanwhile: nothing to read, nothing failed.
                     continue;
                 }
 
                 done++;
-                if (outcome.Value)
+                if (outcome == true)
                 {
                     read++;
                     inARow = 0;
@@ -160,9 +165,21 @@ public sealed class TrackScanTask : IScheduledTask
                     failed[title.ContentId] = DateTimeOffset.UtcNow;
                     if (title.SeriesId.Length > 0)
                     {
+                        failed[SeasonKey(title.SeriesId, title.Season)] = DateTimeOffset.UtcNow;
                         skipped.Add(title.SeriesId);
                     }
+                }
 
+                if (silent)
+                {
+                    // A reading that never came back: the CDN isn't answering, and another title would only add to
+                    // it. Noted above when none of its copies was read, so tomorrow starts elsewhere.
+                    _logger.LogWarning("Track scan: a reading went unanswered; stopping for tonight");
+                    break;
+                }
+
+                if (outcome != true)
+                {
                     if (++inARow >= GiveUpAfter)
                     {
                         _logger.LogWarning("Track scan: {Count} movies or series in a row couldn't be read; stopping for tonight", inARow);
@@ -254,7 +271,7 @@ public sealed class TrackScanTask : IScheduledTask
     /// </summary>
     private (List<TrackScanTitle> Unread, HashSet<(Guid Show, int Season)> SeasonsRead) Pending(CancellationToken cancellationToken)
     {
-        var titles = new Dictionary<string, (string SeriesId, int Season, int Number, List<Guid> Copies, List<Guid> Shows)>(StringComparer.Ordinal);
+        var titles = new Dictionary<string, (string SeriesId, int Season, int Number, List<Guid> Copies, List<(Guid, int)> Shows)>(StringComparer.Ordinal);
         var seen = new HashSet<Guid>();
         var seasonsRead = new HashSet<(Guid, int)>();
         const int Page = 2000;
@@ -278,12 +295,14 @@ public sealed class TrackScanTask : IScheduledTask
                     continue;
                 }
 
+                // The season this copy belongs to, in its own library's numbering; an episode with no series stands alone.
                 var episode = item as Episode;
+                var season = (episode is null || episode.SeriesId.Equals(Guid.Empty) ? item.Id : episode.SeriesId, episode?.ParentIndexNumber ?? 0);
                 if (!EpisodePreparer.NeedsPreparing(path, item.GetMediaStreams()))
                 {
                     if (episode is not null)
                     {
-                        seasonsRead.Add((episode.SeriesId, episode.ParentIndexNumber ?? 0));
+                        seasonsRead.Add(season);
                     }
 
                     continue;
@@ -296,11 +315,11 @@ public sealed class TrackScanTask : IScheduledTask
 
                 if (!titles.TryGetValue(ids.ContentId, out var title))
                 {
-                    titles[ids.ContentId] = title = (ids.SeriesId, episode?.ParentIndexNumber ?? 0, episode?.IndexNumber ?? 0, new List<Guid>(), new List<Guid>());
+                    titles[ids.ContentId] = title = (ids.SeriesId, episode?.ParentIndexNumber ?? 0, episode?.IndexNumber ?? 0, new List<Guid>(), new List<(Guid, int)>());
                 }
 
                 title.Copies.Add(item.Id);
-                title.Shows.Add(episode?.SeriesId ?? Guid.Empty);
+                title.Shows.Add(season);
             }
 
             if (items.Count < Page)
@@ -328,7 +347,7 @@ public sealed class TrackScanTask : IScheduledTask
         var episodes = new List<TrackScanTitle>();
         foreach (var title in all.Where(t => t.SeriesId.Length > 0).OrderBy(t => t.SeriesId, StringComparer.Ordinal).ThenBy(t => t.Season).ThenBy(t => t.Number).ThenBy(t => t.ContentId, StringComparer.Ordinal))
         {
-            var seasons = (title.Shows ?? []).Select(show => (show, title.Season)).ToList();
+            var seasons = (title.Shows ?? []).ToList();
             if (seasons.Any(season => !covered.Contains(season)))
             {
                 episodes.Add(title);

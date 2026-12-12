@@ -308,9 +308,14 @@ public class PluginConfiguration : BasePluginConfiguration
         }
 
         // 1.3.7.0's default, from when the scan read every title: the smaller scan's default replaces it.
-        if (TrackScanPerRun == 3000)
+        if (!TrackScanResized)
         {
-            TrackScanPerRun = 300;
+            if (TrackScanPerRun == 3000)
+            {
+                TrackScanPerRun = 300;
+            }
+
+            TrackScanResized = true;
             changed = true;
         }
 
@@ -539,6 +544,9 @@ public class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>Gets or sets how many titles one nightly run reads at most.</summary>
     public int TrackScanPerRun { get; set; } = 300;
+
+    /// <summary>Gets or sets a value indicating whether 1.3.7.0's default of 3000 titles a night was replaced (once).</summary>
+    public bool TrackScanResized { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether a user created on the server gets the access the home screen needs, once,

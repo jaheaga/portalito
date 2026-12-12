@@ -260,8 +260,21 @@ public class PortalitoRuntimeTests
         Assert.Equal(PluginConfiguration.DefaultFeaturedRows, config.FeaturedRows);
         Assert.False(config.ApplyMigrations());
 
-        var edited = new PluginConfiguration { FeaturedRows = PluginConfiguration.PreviousDefaultFeaturedRows + "; Mía | trending", FeaturedRowsSeeded = true };
+        var edited = new PluginConfiguration { FeaturedRows = PluginConfiguration.PreviousDefaultFeaturedRows + "; Mía | trending", FeaturedRowsSeeded = true, TrackScanResized = true };
         Assert.False(edited.ApplyMigrations());
+    }
+
+    [Fact]
+    public void The_first_track_scan_default_is_replaced_once_and_a_value_set_later_is_kept()
+    {
+        var config = new PluginConfiguration { FeaturedRowsSeeded = true, TrackScanPerRun = 3000 };
+
+        Assert.True(config.ApplyMigrations());
+        Assert.Equal(300, config.TrackScanPerRun);
+
+        config.TrackScanPerRun = 3000;
+        Assert.False(config.ApplyMigrations());
+        Assert.Equal(3000, config.TrackScanPerRun);
     }
 
     [Fact]

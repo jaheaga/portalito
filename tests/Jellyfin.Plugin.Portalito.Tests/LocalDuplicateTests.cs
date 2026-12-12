@@ -519,7 +519,10 @@ public sealed class LocalDuplicateTests
         Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 1094 }, numbers));
         Assert.False(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7 }, numbers));
 
-        // Found some other way than by number: always looked up.
+        Assert.True(LocalDuplicateFilter.IsNumbered(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7 }));
+        Assert.False(LocalDuplicateFilter.IsNumbered(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7, ChannelId = Guid.NewGuid() }));
+
+        // Found some other way than by number: looked up (the latest few).
         Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = null, IndexNumber = 7 }, numbers));
         Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7, IndexNumberEnd = 8 }, numbers));
         Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7, ChannelId = Guid.NewGuid() }, numbers));

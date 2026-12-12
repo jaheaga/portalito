@@ -20,7 +20,7 @@ public sealed class TrackScanTests : IDisposable
     private static readonly Guid ShowA = Guid.NewGuid(), ShowACopy = Guid.NewGuid(), ShowB = Guid.NewGuid(), ShowC = Guid.NewGuid();
 
     private static TrackScanTitle T(string id, string series = "", int season = 0, int number = 0, params Guid[] shows)
-        => new(id, series, season, number, shows.Length == 0 ? [Guid.NewGuid()] : shows.Select(_ => Guid.NewGuid()).ToList(), shows.Length == 0 ? [Guid.Empty] : shows);
+        => new(id, series, season, number, shows.Length == 0 ? [Guid.NewGuid()] : shows.Select(_ => Guid.NewGuid()).ToList(), shows.Length == 0 ? [(Guid.NewGuid(), 0)] : shows.Select(show => (show, season)).ToList());
 
     [Fact]
     public void Movies_and_one_episode_of_each_season_not_read_yet_are_chosen()
@@ -56,6 +56,16 @@ public sealed class TrackScanTests : IDisposable
     }
 
     [Fact]
+    public void A_season_numbered_differently_in_another_library_is_told_by_its_own_number()
+    {
+        // The same episode is S10E1 in one library and S1E1 in the other, where that season is read already.
+        var aliased = new TrackScanTitle("x1", "showA", 10, 1, [Guid.NewGuid(), Guid.NewGuid()], [(ShowA, 10), (ShowACopy, 1)]);
+
+        Assert.Equal(["x1"], TrackScanTask.Chosen([aliased], new HashSet<(Guid, int)> { (ShowACopy, 1) }).Select(t => t.ContentId));
+        Assert.Empty(TrackScanTask.Chosen([aliased], new HashSet<(Guid, int)> { (ShowACopy, 1), (ShowA, 10) }));
+    }
+
+    [Fact]
     public void One_episode_in_two_libraries_stands_for_its_season_in_both()
     {
         var chosen = TrackScanTask.Chosen(
@@ -66,13 +76,13 @@ public sealed class TrackScanTests : IDisposable
     }
 
     [Fact]
-    public void Titles_that_failed_are_remembered_for_a_week()
+    public void Titles_that_failed_are_remembered_for_a_month()
     {
         var path = Path.Combine(_dir, "failed.json");
         var now = DateTimeOffset.FromUnixTimeSeconds(1_786_000_000);
 
         Assert.Empty(TrackScanTask.ReadFailed(path));
-        TrackScanTask.WriteFailed(path, new() { ["recent"] = now.AddDays(-2), ["old"] = now.AddDays(-8) }, now);
+        TrackScanTask.WriteFailed(path, new() { ["recent"] = now.AddDays(-2), ["old"] = now.AddDays(-31) }, now);
 
         Assert.Equal(["recent"], TrackScanTask.ReadFailed(path).Keys);
     }

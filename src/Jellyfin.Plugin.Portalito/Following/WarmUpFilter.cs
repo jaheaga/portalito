@@ -179,7 +179,11 @@ public sealed class WarmUpFilter : IAsyncActionFilter
             if (indexKeyframes && _keyframes is not null && wholphin && StreamSubtitlesFilter.Includes(config.DirectHlsUsers, user.Username)
                 && (mirrored || Configuration.PlaybackSourceModeExtensions.PlaybackSourceMode(config) == Configuration.PlaybackSourceMode.PortalOnly))
             {
-                if (_vodCache is { Enabled: true } cache && _services is not null && _keyframes.Get(ids.ContentId) is null
+                if (_vodCache is { Enabled: true } busy && busy.Saving.Contains(ids.ContentId))
+                {
+                    // Being saved right now (this start's first request asked): the index follows it, below.
+                }
+                else if (_vodCache is { Enabled: true } cache && _services is not null && _keyframes.Get(ids.ContentId) is null
                     && TrySaveAhead(ids.ContentId))
                 {
                     // With the video cache on, the next episode is fetched once: saved to disk first (it is the
@@ -193,6 +197,11 @@ public sealed class WarmUpFilter : IAsyncActionFilter
                             // A fast file is on disk in seconds and is indexed from there. One that takes longer is
                             // indexed from the CDN meanwhile, as before: the index has to be there when it starts.
                             var save = Cache.VodCacheTask.SaveAsync(cache, _services.Get(), _subtitles, new Cache.WantedVod(ids.ContentId, ids.SeriesId, Cache.VodCachePlan.After), CancellationToken.None);
+                            _ = save.ContinueWith(
+                                done => _logger.LogDebug("Warm-up: couldn't save {Content} ahead ({Reason})", ids.ContentId, done.Exception?.GetBaseException().Message),
+                                CancellationToken.None,
+                                TaskContinuationOptions.OnlyOnFaulted,
+                                TaskScheduler.Default);
                             await Task.WhenAny(save, Task.Delay(SaveAheadWait)).ConfigureAwait(false);
                         }
                         catch (Exception ex) when (ex is not OutOfMemoryException)
