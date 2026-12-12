@@ -88,7 +88,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
     private readonly ILibraryManager? _library;
 
     // A title's tracks never change, so each is probed once; only the first playback of a title pays for it.
-    private readonly TtlCache<ProbedTracks> _probed = new(TimeProvider.System, TimeSpan.FromDays(7), capacity: 2000);
+    private readonly TrackStore _probed;
 
     // A live category's first channel logos, for its collage thumbnail.
     private readonly TtlCache<IReadOnlyList<CollageImage>> _liveLogos = new(TimeProvider.System, TimeSpan.FromHours(24), capacity: 200);
@@ -120,8 +120,10 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         ChannelLogoStore? channelLogos = null,
         CommunityLogoResolver? logoResolver = null,
         LatinNames? latinNames = null,
-        Cache.VodCacheStore? vodCache = null)
+        Cache.VodCacheStore? vodCache = null,
+        TrackStore? tracks = null)
     {
+        _probed = tracks ?? new TrackStore(null);
         _vodCache = vodCache;
         _latinNames = latinNames ?? new LatinNames(null);
         _runtimes = runtimes ?? new RuntimeStore(null);

@@ -41,6 +41,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             sp.GetRequiredService<IPortalitoServicesProvider>(),
             Api.ConnectionTester.CreateSelfClient()));
         serviceCollection.AddSingleton<IVodTrackProbe, JellyfinVodTrackProbe>();
+        // Each title's probed tracks, kept across restarts. Data path: Jellyfin's cache cleanup empties CachePath.
+        serviceCollection.AddSingleton(sp => new TrackStore(
+            Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "tracks")));
         serviceCollection.AddSingleton(sp => new SubtitleFileCache(
             Path.Combine(sp.GetRequiredService<IApplicationPaths>().CachePath, "portalito-subtitles"),
             new HttpClient { Timeout = SubtitleFileCache.DownloadTimeout }));

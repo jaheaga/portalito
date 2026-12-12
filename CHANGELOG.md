@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.7.0 — 2026-12-12
+
+### Added
+
+- **A title's languages and subtitles can be known before anyone plays it** (`TrackScan`, off by default). A nightly
+  task ("Leer pistas de Portalito", 1:30) reads the audio and subtitle tracks of the library titles that have none
+  yet -- until now they were only read when a title's page was opened. Movies and each season's first episode go
+  first, then the rest; `TrackScanPerRun` (3000) limits a night. Each title is one request to the portal, so a large
+  catalog takes weeks; the task waits while anybody is watching and stops for the night if the portal keeps failing.
+
+### Changed
+
+- **The tracks read from a channel title are kept across restarts** (90 days), where they were kept in memory for a
+  week: after a restart, a title already played shows its audio and subtitle tracks at once and starts without
+  being probed again.
+
 ## 1.3.6.1 — 2026-12-12
 
 ### Fixed

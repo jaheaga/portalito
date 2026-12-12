@@ -524,6 +524,16 @@ public class PluginConfiguration : BasePluginConfiguration
     public int VodCacheActiveDays { get; set; } = 30;
 
     /// <summary>
+    /// Gets or sets a value indicating whether the tracks (audio languages, subtitles) of library titles nobody has
+    /// opened are read ahead, a number a night (<see cref="Following.TrackScanTask"/>). Off by default: each title is
+    /// a portal call.
+    /// </summary>
+    public bool TrackScan { get; set; }
+
+    /// <summary>Gets or sets how many titles one nightly run reads at most.</summary>
+    public int TrackScanPerRun { get; set; } = 3000;
+
+    /// <summary>
     /// Gets or sets a value indicating whether a user created on the server gets the access the home screen needs, once,
     /// shortly after they're created (so after the dashboard saved its own choices): every library and channel, no live TV
     /// (Portalito's live channels are in its "En vivo" libraries), hidden from the sign-in screen when
