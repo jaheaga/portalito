@@ -10,7 +10,7 @@ namespace Jellyfin.Plugin.Portalito.Channels;
 /// Gives Jellyfin's own reading of a portal title (ffprobe) the short analysis window the channel already uses
 /// (<see cref="JellyfinVodTrackProbe.ProbeAnalyzeDurationMs"/>). Jellyfin reads a library copy -- a <c>.strm</c> -- again
 /// at every start, with the server's default window of 200 s: about 67 MB of the file from the CDN each time, read
-/// again right after to play it. With 10 s it is about 6 MB and finds the same tracks, runtime and bitrate (measured
+/// again right after to play it. With 10 s it is about 4 MB and finds the same tracks, runtime and bitrate (measured
 /// 2026-12-12). Only readings of this plugin's own stream addresses are touched: the server-wide setting would do
 /// the same to local files, where it loses the picture size of image subtitles (11 of 62 files measured).
 /// </summary>
@@ -28,31 +28,54 @@ public class ShortProbe : DispatchProxy
     /// </summary>
     public static void Wrap(IServiceCollection services)
     {
-        var registered = services.LastOrDefault(d => d.ServiceType == typeof(IMediaEncoder));
-        if (registered is not { ImplementationType: { } implementation, Lifetime: ServiceLifetime.Singleton })
+        try
         {
-            return;
-        }
+            var registered = services.LastOrDefault(d => !d.IsKeyedService && d.ServiceType == typeof(IMediaEncoder));
+            if (registered is not { ImplementationType: { } implementation, Lifetime: ServiceLifetime.Singleton })
+            {
+                State = "off: the server's media encoder isn't registered by type";
+                return;
+            }
 
-        services.Remove(registered);
-        services.AddSingleton(implementation);
-        services.AddSingleton(sp =>
+            services.Remove(registered);
+            services.AddSingleton(implementation);
+            services.AddSingleton(sp =>
+            {
+                var real = (IMediaEncoder)sp.GetRequiredService(implementation);
+                var log = sp.GetService<ILoggerFactory>()?.CreateLogger<ShortProbe>();
+                try
+                {
+                    var wrapped = Around(real);
+                    State = "on";
+                    log?.LogInformation("Portal titles are read with a {Seconds} s analysis window", JellyfinVodTrackProbe.ProbeAnalyzeDurationMs / 1000);
+                    return wrapped;
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    State = "off: " + ex.Message;
+                    log?.LogWarning("Portal titles are read with the server's own analysis window ({Reason})", ex.Message);
+                    return real;
+                }
+            });
+            State = "registered";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            var real = (IMediaEncoder)sp.GetRequiredService(implementation);
-            try
-            {
-                var wrapped = Create<IMediaEncoder, ShortProbe>();
-                ((ShortProbe)(object)wrapped)._inner = real;
-                return wrapped;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                sp.GetService<ILoggerFactory>()?.CreateLogger<ShortProbe>()
-                    .LogWarning("Portal titles are read with the server's own analysis window ({Reason})", ex.Message);
-                return real;
-            }
-        });
+            // Registration must never cost the plugin its other services.
+            State = "off: " + ex.Message;
+        }
     }
+
+    /// <summary>The encoder that passes every call on to <paramref name="real"/>, shortening the window of a portal title's reading first.</summary>
+    internal static IMediaEncoder Around(IMediaEncoder real)
+    {
+        var wrapped = Create<IMediaEncoder, ShortProbe>();
+        ((ShortProbe)(object)wrapped)._inner = real;
+        return wrapped;
+    }
+
+    /// <summary>Whether the short window is in place ("on"), and why not otherwise; for the log and tests.</summary>
+    public static string State { get; private set; } = "not asked for";
 
     /// <summary>Whether a path is one of the plugin's addresses for a portal title's file.</summary>
     internal static bool IsPortalTitle(string? path)
@@ -61,7 +84,10 @@ public class ShortProbe : DispatchProxy
                 || path.Contains("/Portalito/vod/", StringComparison.Ordinal)
                 || path.Contains("/Portalito/vodts/", StringComparison.Ordinal));
 
-    /// <summary>Gives a reading request for a portal title the short window, unless it names one.</summary>
+    /// <summary>
+    /// Gives a reading request for a portal title the short window, unless it names one. Written on the request's own
+    /// source, on purpose: Jellyfin builds a throwaway one for each reading of a <c>.strm</c>.
+    /// </summary>
     internal static void Shorten(MediaInfoRequest? request)
     {
         if (request?.MediaSource is { } source && source.AnalyzeDurationMs is null or <= 0 && IsPortalTitle(source.Path))
