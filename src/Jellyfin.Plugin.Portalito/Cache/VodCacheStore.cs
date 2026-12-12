@@ -102,8 +102,8 @@ public sealed class VodCacheStore
         {
             var configured = _config().VodCachePath?.Trim();
             // Always absolute: a file is served by its full path, and a relative one would follow the working directory.
-            // A folder of its own inside the one chosen: files it doesn't know are deleted there, and the one chosen
-            // may hold other things.
+            // A folder of its own inside the one chosen: every .ts in it is taken for a kept title (and deleted when
+            // nobody wants it), and the one chosen may hold other things.
             return System.IO.Path.GetFullPath(string.IsNullOrEmpty(configured) ? _defaultRoot : System.IO.Path.Combine(configured, OwnFolder));
         }
     }
@@ -211,12 +211,12 @@ public sealed class VodCacheStore
             var entries = Load();
             if (entries.TryGetValue(contentId, out var entry))
             {
-                // The container is the file's, noted once. The subtitle list is the portal's of today -- one it
-                // withdrew goes -- unless the answer carried none at all.
+                // The container is the file's, noted once. An answer without subtitles doesn't erase the ones
+                // known: the portal client can't tell "none" from an answer that left them out.
                 entries[contentId] = entry = entry with
                 {
                     Container = entry.Container ?? ContainerOf(told),
-                    Subtitles = told.Subtitles ?? entry.Subtitles,
+                    Subtitles = told.Subtitles is { Count: > 0 } files ? files : entry.Subtitles,
                     ToldAt = _clock.GetUtcNow(),
                 };
                 TryWriteMeta(entry);
@@ -562,6 +562,9 @@ public sealed class VodCacheStore
                         var n = await body.ReadAsync(buffer, stall.Token).ConfigureAwait(false);
                         if (n == 0)
                         {
+                            // On the disk before it can be renamed to a whole file: after a power cut, a file with
+                            // the final name must not be short.
+                            file.Flush(flushToDisk: true);
                             return true;
                         }
 
@@ -673,7 +676,7 @@ public sealed class VodCacheStore
                 else
                 {
                     var at = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero);
-                    var adopted = new CachedVod(id, string.Empty, file.FullName, file.Length, at, at, "kept") { WantedAt = now };
+                    var adopted = new CachedVod(id, string.Empty, file.FullName, file.Length, at, at, "kept");
                     entries[id] = adopted;
                     TryWriteMeta(adopted);
                 }
@@ -683,6 +686,32 @@ public sealed class VodCacheStore
         {
             readAll = false;
             _logger.LogWarning("Video cache: couldn't read {Root} ({Reason}); tried again in a few minutes", root, ex.Message);
+            if (_entries is not null && string.Equals(_loadedRoot, root, StringComparison.Ordinal))
+            {
+                // Half a listing is worse than the last whole one.
+                _readAgainAt = now + ReadAgainAfter;
+                return _entries;
+            }
+        }
+
+        if (readAll && folder)
+        {
+            // Notes left without their file (deleted by hand, or a stop between the note and the rename).
+            try
+            {
+                foreach (var note in Directory.EnumerateFiles(root, "*.json*"))
+                {
+                    var id = System.IO.Path.GetFileName(note).Split('.')[0];
+                    if (!entries.ContainsKey(id) && !File.Exists(System.IO.Path.Combine(root, id + ".part")))
+                    {
+                        TryDelete(note);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogDebug("Video cache: couldn't tidy {Root} ({Reason})", root, ex.Message);
+            }
         }
 
         _entries = entries;

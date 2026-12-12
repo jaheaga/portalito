@@ -39,8 +39,9 @@ public sealed class VodCacheTask : IScheduledTask
     /// <summary>A title that failed is left alone this long, so the same few don't hold up every run.</summary>
     internal static readonly TimeSpan RetryAfter = TimeSpan.FromHours(1);
 
-    /// <summary>A title that didn't fit is left alone this long: the runs after go on to the ones behind it, which may.</summary>
-    internal static readonly TimeSpan RetryRoomAfter = TimeSpan.FromMinutes(45);
+    // A title that didn't fit, with how full the cache was and its limit then: left alone until either changes (room
+    // freed, the limit raised), so the runs after go on to the titles behind it, which may fit.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Used, long Max)> NoRoomAt = new(StringComparer.Ordinal);
 
     // Since the server started: content id to when it may be tried again.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> NotBefore = new(StringComparer.Ordinal);
@@ -122,7 +123,15 @@ public sealed class VodCacheTask : IScheduledTask
 
             var kept = _store.Entries().Select(e => e.ContentId).ToHashSet(StringComparer.Ordinal);
             var now = DateTimeOffset.UtcNow;
-            if (wanted.FirstOrDefault(w => !kept.Contains(w.ContentId) && !failed.Contains(w.ContentId) && !(NotBefore.TryGetValue(w.ContentId, out var at) && now < at)) is not { } next)
+            var used = _store.UsedBytes();
+            var max = _store.MaxBytes;
+            foreach (var stale in NoRoomAt.Where(pair => !ids.Contains(pair.Key) || used < pair.Value.Used || max != pair.Value.Max).ToList())
+            {
+                NoRoomAt.TryRemove(stale);
+            }
+
+            if (wanted.FirstOrDefault(w => !kept.Contains(w.ContentId) && !failed.Contains(w.ContentId) && !NoRoomAt.ContainsKey(w.ContentId)
+                    && !(NotBefore.TryGetValue(w.ContentId, out var at) && now < at)) is not { } next)
             {
                 break;
             }
@@ -152,14 +161,14 @@ public sealed class VodCacheTask : IScheduledTask
             }
             else
             {
-                // Not again this run, nor for a while (a part file carries on from where it stopped). One that doesn't
-                // fit doesn't stop the rest -- a smaller title after it may -- up to a few per run.
+                // Not again this run (a part file carries on from where it stopped). One that doesn't fit doesn't stop
+                // the rest -- a smaller title after it may -- up to a few per run, and waits for room to appear.
                 // A stopped run isn't a failure of the title.
                 cancellationToken.ThrowIfCancellationRequested();
                 failed.Add(next.ContentId);
                 if (result == VodSaveResult.NoRoom)
                 {
-                    NotBefore[next.ContentId] = DateTimeOffset.UtcNow + RetryRoomAfter;
+                    NoRoomAt[next.ContentId] = (_store.UsedBytes(), _store.MaxBytes);
                     noRoom++;
                 }
                 else

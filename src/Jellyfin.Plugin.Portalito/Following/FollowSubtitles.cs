@@ -92,7 +92,7 @@ public sealed class FollowSubtitles
                 // Asked again in the background once the note is a day old; what it brings is for a later start
                 // (this episode is looked at again when its check lapses).
                 var services = _services.Get();
-                _vodCache.AskAgain(kept, ct => services.Portal.ResolveVodAsync(ids.ContentId, ids.SeriesId, ct));
+                _ = _vodCache.AskAgain(kept, ct => services.Portal.ResolveVodAsync(ids.ContentId, ids.SeriesId, ct));
             }
             else
             {

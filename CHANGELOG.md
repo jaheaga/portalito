@@ -1,20 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.3.6.0 — 2026-12-12
 
 ### Added
 
 - **Whole titles can be kept on the server's disk and played from there** (`VodCache`, off by default). A title whose
-  file is complete is read from the server's disk instead of the CDN, and its start doesn't ask the portal either: what
-  the portal said about the title (container, subtitles) is kept with the file. Measured on a test server, a start
-  that took 3.7-6.7 s took 0.1-0.5 s; it works the same on the web
-  and with the direct playlist. A file still downloading is never played, and a download that breaks carries on from
-  where it stopped. A task (every 30 minutes, and when somebody starts or stops a title) keeps what each person active
-  in the last `VodCacheActiveDays` (30) is part-way through, the episode after it and their next episodes, one
-  download at a time, and deletes a kept title nobody needs any more after two days. `VodCacheMaxGb` (150) limits the
-  disk used, nothing is saved when the disk would be left with less than 50 GB free, and `VodCachePath` chooses the
-  folder. The settings page shows what
-  is kept and can delete it.
+  file is complete is read from the server's disk instead of the CDN, and its start doesn't ask the portal either:
+  what the portal said about the title (container, subtitles) is kept with the file. Measured on a test server, a
+  start that took 3.7-6.7 s took 0.1-0.5 s.
+- **What is kept is chosen for you.** A task ("Guardar títulos Portalito en disco": every 30 minutes, and when
+  somebody starts or stops a title) keeps, for each person active in the last `VodCacheActiveDays` (30): the episode
+  after the one playing, what they are part-way through, the episode after each of those, and their next episodes.
+  One download at a time; one that breaks carries on from where it stopped, and a file still downloading is never
+  played. A kept title nobody needs any more is deleted after two days.
+- **Limits.** `VodCacheMaxGb` (150) limits the disk used, nothing is saved when the disk would be left with less than
+  50 GB free, and `VodCachePath` chooses the folder (the files get a folder of their own inside it). The settings
+  page shows what is kept and can delete it.
 
 ## 1.3.5.2 — 2026-12-11
 

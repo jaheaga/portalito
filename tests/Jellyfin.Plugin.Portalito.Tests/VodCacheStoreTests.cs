@@ -391,7 +391,7 @@ public sealed class VodCacheStoreTests : IDisposable
         _clock.Now += TimeSpan.FromHours(1);
         store.Tell("bare", new Portal.VodStream("M", "h", "a", "l", null, null, [new Portal.SubtitleFile("en", "http://subs.test/b.vtt", "vtt")]));
 
-        // The file's container is noted once, and an answer that carries no subtitle list keeps the one known.
+        // The file's container is noted once, and an answer without subtitles keeps the ones known.
         store.Tell("bare", new Portal.VodStream("M", "h", "a", "l", null, "ts"));
         store.Tell("not-kept", new Portal.VodStream("M", "h", "a", "l", null, "ts"));
 
@@ -427,6 +427,11 @@ public sealed class VodCacheStoreTests : IDisposable
         // The new notes are real ones.
         Assert.Equal(2, Store().Entries().Count);
         Assert.Equal(4, Directory.GetFiles(_root).Length);
+
+        // And a note whose file is gone goes too.
+        File.Delete(Path.Combine(_root, "missing.ts"));
+        Assert.Single(Store().Entries());
+        Assert.Equal(2, Directory.GetFiles(_root).Length);
     }
 
     [Fact]
