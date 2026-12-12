@@ -529,13 +529,16 @@ public sealed class LocalDuplicateTests
     }
 
     [Fact]
-    public void A_show_is_the_one_listed_when_they_share_a_key_or_a_tmdb_id()
+    public void A_show_may_be_the_one_listed_when_they_share_a_key_or_one_cannot_be_told()
     {
         var listed = new[] { new TitleKeys.Title(["tmdb:s:37854", "one piece|1999"]), new TitleKeys.Title(["id:ABC"]) };
 
-        Assert.True(LocalDuplicateFilter.SameShow(new TitleKeys.Title(["tmdb:s:37854", "wan pisu|1999"], Local: true), listed));
-        Assert.True(LocalDuplicateFilter.SameShow(new TitleKeys.Title(["id:ABC"]), listed));
-        Assert.False(LocalDuplicateFilter.SameShow(new TitleKeys.Title(["tmdb:s:1", "digimon|1999"]), listed));
-        Assert.False(LocalDuplicateFilter.SameShow(TitleKeys.Title.None, listed));
+        Assert.True(LocalDuplicateFilter.MayBeSameShow(new TitleKeys.Title(["tmdb:s:37854", "wan pisu|1999"], Local: true), listed));
+        Assert.True(LocalDuplicateFilter.MayBeSameShow(new TitleKeys.Title(["id:ABC"]), listed));
+        Assert.False(LocalDuplicateFilter.MayBeSameShow(new TitleKeys.Title(["tmdb:s:1", "digimon|1999"]), listed));
+
+        // A library the title keys don't cover: finding the copies decides.
+        Assert.True(LocalDuplicateFilter.MayBeSameShow(TitleKeys.Title.None, listed));
+        Assert.True(LocalDuplicateFilter.MayBeSameShow(new TitleKeys.Title(["tmdb:s:1"]), [TitleKeys.Title.None]));
     }
 }
