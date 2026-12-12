@@ -71,7 +71,7 @@ public sealed class TrackScanTests : IDisposable
     }
 
     [Fact]
-    public void Kept_tracks_are_probed_again_after_ninety_days()
+    public void Kept_tracks_are_probed_again_after_thirty_days()
     {
         var clock = new ManualClock(DateTimeOffset.FromUnixTimeSeconds(1_786_000_000));
         var store = new TrackStore(_dir, clock);
@@ -101,12 +101,13 @@ public sealed class TrackScanTests : IDisposable
     [Theory]
     [InlineData("x:movie:123")]
     [InlineData("../../etc")]
-    public void Odd_keys_are_kept_safely(string key)
+    public void Keys_that_are_not_a_portal_id_stay_in_memory(string key)
     {
         var store = new TrackStore(_dir);
         store.Set(key, Tracks());
 
         Assert.True(store.TryGet(key, out _));
-        Assert.All(Directory.Exists(_dir) ? Directory.GetFiles(_dir, "*", SearchOption.AllDirectories) : [], f => Assert.StartsWith(_dir, Path.GetFullPath(f)));
+        Assert.False(Directory.Exists(_dir) && Directory.GetFiles(_dir, "*", SearchOption.AllDirectories).Length > 0);
+        Assert.False(new TrackStore(_dir).TryGet(key, out _));
     }
 }

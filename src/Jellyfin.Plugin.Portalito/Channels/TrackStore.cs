@@ -8,13 +8,14 @@ namespace Jellyfin.Plugin.Portalito.Channels;
 /// <summary>
 /// The tracks probed from each title's file (<see cref="ProbedTracks"/>), kept on disk so they survive a restart: a
 /// title's audio and subtitle tracks are known from its first probe on, and a probe is a portal call plus seconds of
-/// its CDN. One small file per title, in folders by the id's first two characters. A file doesn't change under its
-/// id often, so what is kept is used for <see cref="KeepFor"/> and then probed again.
+/// its CDN. One small file per portal title, in folders by the id's first two characters. A file doesn't change under
+/// its id often, so what is kept is used for <see cref="KeepFor"/> and then probed again. Titles of the IPTV source
+/// (keys with a ':') stay in memory only: their ids belong to whichever provider is configured.
 /// </summary>
 public sealed class TrackStore
 {
     /// <summary>How long a title's kept tracks are used before it is probed again.</summary>
-    public static readonly TimeSpan KeepFor = TimeSpan.FromDays(90);
+    public static readonly TimeSpan KeepFor = TimeSpan.FromDays(30);
 
     // In memory, the titles used lately: a start asks several times.
     private const int MemoryLimit = 4000;
@@ -72,6 +73,16 @@ public sealed class TrackStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            foreach (var left in Directory.Exists(Path.GetDirectoryName(path)) ? Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".*.tmp") : [])
+            {
+                try
+                {
+                    File.Delete(left);
+                }
+                catch (Exception again) when (again is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
         }
     }
 
@@ -106,10 +117,10 @@ public sealed class TrackStore
         }
     }
 
-    /// <summary>The title's file; null in memory-only mode or for a key that isn't a plain name (':' of the IPTV keys becomes '_').</summary>
+    /// <summary>The title's file; null in memory-only mode and for a key that isn't a plain name (the IPTV keys have a ':').</summary>
     private string? PathOf(string key)
     {
-        var name = key.Replace(':', '_');
+        var name = key;
         return _directory is null || name.Length < 2 || name.Length > 160 || !name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_')
             ? null
             : Path.Combine(_directory, name[..2].ToLowerInvariant(), name + ".json");

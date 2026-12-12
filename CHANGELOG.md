@@ -12,7 +12,7 @@
 
 ### Changed
 
-- **The tracks read from a channel title are kept across restarts** (90 days), where they were kept in memory for a
+- **The tracks read from a channel title are kept across restarts** (30 days), where they were kept in memory for a
   week: after a restart, a title already played shows its audio and subtitle tracks at once and starts without
   being probed again.
 

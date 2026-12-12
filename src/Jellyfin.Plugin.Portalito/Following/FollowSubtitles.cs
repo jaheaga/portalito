@@ -97,7 +97,9 @@ public sealed class FollowSubtitles
             else
             {
                 var services = _services.Get();
-                var stream = await services.Portal.ResolveVodAsync(ids.ContentId, ids.SeriesId, cancellationToken).ConfigureAwait(false);
+                // A session another copy of the title just left with the proxy is used as is: one portal call a title.
+                var stream = services.Proxy.FreshVod(ids.ContentId, ids.SeriesId)
+                    ?? await services.Portal.ResolveVodAsync(ids.ContentId, ids.SeriesId, cancellationToken).ConfigureAwait(false);
 
                 // Jellyfin's re-probe of the .strm and then ffmpeg open it through the proxy next: no second portal call.
                 services.Proxy.SeedVod(ids.ContentId, ids.SeriesId, stream);

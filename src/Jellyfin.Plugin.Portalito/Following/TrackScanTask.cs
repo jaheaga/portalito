@@ -19,12 +19,12 @@ public sealed record TrackScanTitle(string ContentId, string SeriesId, int Seaso
 /// otherwise only read when its page is opened or it is about to be someone's next episode
 /// (<see cref="EpisodePreparer"/>), and each reading is a portal call plus seconds of its CDN -- which is why the
 /// whole catalog is not read at once. Movies and each season's first episode go first (a season's episodes nearly
-/// always carry the same tracks), then the rest. It waits while anybody is watching, and stops for the night when the
-/// portal keeps failing.
+/// always carry the same tracks), then the rest. It waits while anybody is watching, and stops for the night when
+/// several movies or series in a row can't be read (the portal is down or refusing).
 /// </summary>
 public sealed class TrackScanTask : IScheduledTask
 {
-    /// <summary>A run stops after this many titles in a row couldn't be read: the portal is down or refusing.</summary>
+    /// <summary>A run stops after this many movies or series in a row couldn't be read: the portal is down or refusing.</summary>
     internal const int GiveUpAfter = 5;
 
     /// <summary>A run never lasts longer than this, waiting included.</summary>
@@ -75,55 +75,108 @@ public sealed class TrackScanTask : IScheduledTask
         }
 
         var started = DateTimeOffset.UtcNow;
+
+        // Listing what is left reads the whole library: not while somebody is watching either.
+        if (!await WaitUntilQuietAsync(started, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         var failed = ReadFailed(FailedPath(_paths.DataPath));
         var pending = Order(Pending(cancellationToken).Where(title => !(failed.TryGetValue(title.ContentId, out var at) && started - at < RetryAfter)));
         var limit = Math.Max(1, config.TrackScanPerRun);
-        int read = 0, missed = 0, inARow = 0;
-        foreach (var title in pending.Take(limit))
+        int read = 0, missed = 0, inARow = 0, done = 0;
+
+        // A series with an episode that can't be read is left for another night, and counts once: one bad series
+        // must not end the night for the others.
+        var skipped = new HashSet<string>(StringComparer.Ordinal);
+        try
         {
-            if (!await WaitUntilQuietAsync(started, cancellationToken).ConfigureAwait(false))
+            foreach (var title in pending)
             {
-                break;
-            }
-
-            // Copies one after another: the first asks the portal, the rest reuse its answer.
-            var ready = false;
-            foreach (var id in title.Copies)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (_library.GetItemById(id) is { } copy)
+                if (done >= limit || !await WaitUntilQuietAsync(started, cancellationToken).ConfigureAwait(false))
                 {
-                    ready |= await _preparer.PrepareAsync(copy, cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            if (ready)
-            {
-                read++;
-                inARow = 0;
-                failed.Remove(title.ContentId);
-            }
-            else
-            {
-                missed++;
-                failed[title.ContentId] = DateTimeOffset.UtcNow;
-                if (++inARow >= GiveUpAfter)
-                {
-                    _logger.LogWarning("Track scan: {Count} titles in a row couldn't be read; stopping for tonight", inARow);
                     break;
                 }
+
+                if (title.SeriesId.Length > 0 && skipped.Contains(title.SeriesId))
+                {
+                    continue;
+                }
+
+                var outcome = await ReadAsync(title, cancellationToken).ConfigureAwait(false);
+                if (outcome is null)
+                {
+                    // Its copies left the library meanwhile: nothing to read, nothing failed.
+                    continue;
+                }
+
+                done++;
+                if (outcome.Value)
+                {
+                    read++;
+                    inARow = 0;
+                    failed.Remove(title.ContentId);
+                }
+                else
+                {
+                    missed++;
+                    failed[title.ContentId] = DateTimeOffset.UtcNow;
+                    if (title.SeriesId.Length > 0)
+                    {
+                        skipped.Add(title.SeriesId);
+                    }
+
+                    if (++inARow >= GiveUpAfter)
+                    {
+                        _logger.LogWarning("Track scan: {Count} movies or series in a row couldn't be read; stopping for tonight", inARow);
+                        break;
+                    }
+                }
+
+                progress.Report(100.0 * done / Math.Min(limit, Math.Max(1, pending.Count)));
+            }
+        }
+        finally
+        {
+            WriteFailed(FailedPath(_paths.DataPath), failed, started);
+            _logger.LogInformation(
+                "Track scan: {Read} titles read, {Missed} couldn't be, {Left} still to read ({Minutes:0} min)",
+                read,
+                missed,
+                Math.Max(0, pending.Count - read - missed),
+                (DateTimeOffset.UtcNow - started).TotalMinutes);
+        }
+    }
+
+    /// <summary>
+    /// Reads one title's copies, one after another (the first asks the portal, the rest reuse its answer). True when
+    /// a copy has its tracks now, false when none could be read, null when no copy is in the library any more.
+    /// </summary>
+    private async Task<bool?> ReadAsync(TrackScanTitle title, CancellationToken cancellationToken)
+    {
+        bool? ready = null;
+        foreach (var id in title.Copies)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (_library.GetItemById(id) is not { } copy)
+            {
+                continue;
             }
 
-            progress.Report(100.0 * (read + missed) / Math.Min(limit, Math.Max(1, pending.Count)));
+            try
+            {
+                ready = (ready ?? false) | await _preparer.PrepareAsync(copy, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            {
+                // Noted as a title that couldn't be read, so it isn't first in line again tomorrow.
+                _logger.LogWarning("Track scan: reading {Path} failed ({Reason})", copy.Path, ex.Message);
+                ready ??= false;
+            }
         }
 
-        WriteFailed(FailedPath(_paths.DataPath), failed, started);
-        _logger.LogInformation(
-            "Track scan: {Read} titles read, {Missed} couldn't be, {Left} still to read ({Minutes:0} min)",
-            read,
-            missed,
-            Math.Max(0, pending.Count - read - missed),
-            (DateTimeOffset.UtcNow - started).TotalMinutes);
+        return ready;
     }
 
     /// <summary>True once nobody is watching; false when the run's time is up first.</summary>
@@ -148,7 +201,7 @@ public sealed class TrackScanTask : IScheduledTask
     /// <summary>The libraries' portal titles with a copy that has no audio track known, each with those copies.</summary>
     private List<TrackScanTitle> Pending(CancellationToken cancellationToken)
     {
-        var titles = new Dictionary<string, (string SeriesId, int Season, int Number, List<Guid> Copies)>(StringComparer.Ordinal);
+        var titles = new Dictionary<string, (string SeriesId, int Season, int Number, HashSet<Guid> Copies)>(StringComparer.Ordinal);
         const int Page = 2000;
         for (var start = 0; ; start += Page)
         {
@@ -158,7 +211,8 @@ public sealed class TrackScanTask : IScheduledTask
                 IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode },
                 Recursive = true,
                 IsVirtualItem = false,
-                OrderBy = new[] { (ItemSortBy.DateCreated, Jellyfin.Database.Implementations.Enums.SortOrder.Ascending) },
+                // Pages over a sort with ties can repeat an item (the copies are a set) or skip one (read another night).
+                OrderBy = new[] { (ItemSortBy.DateCreated, Jellyfin.Database.Implementations.Enums.SortOrder.Ascending), (ItemSortBy.SortName, Jellyfin.Database.Implementations.Enums.SortOrder.Ascending) },
                 StartIndex = start,
                 Limit = Page,
             });
@@ -171,7 +225,7 @@ public sealed class TrackScanTask : IScheduledTask
                     if (!titles.TryGetValue(ids.ContentId, out var title))
                     {
                         var episode = item as Episode;
-                        titles[ids.ContentId] = title = (ids.SeriesId, episode?.ParentIndexNumber ?? 0, episode?.IndexNumber ?? 0, new List<Guid>());
+                        titles[ids.ContentId] = title = (ids.SeriesId, episode?.ParentIndexNumber ?? 0, episode?.IndexNumber ?? 0, new HashSet<Guid>());
                     }
 
                     title.Copies.Add(item.Id);
@@ -184,7 +238,7 @@ public sealed class TrackScanTask : IScheduledTask
             }
         }
 
-        return titles.Select(pair => new TrackScanTitle(pair.Key, pair.Value.SeriesId, pair.Value.Season, pair.Value.Number, pair.Value.Copies)).ToList();
+        return titles.Select(pair => new TrackScanTitle(pair.Key, pair.Value.SeriesId, pair.Value.Season, pair.Value.Number, pair.Value.Copies.ToList())).ToList();
     }
 
     /// <summary>
