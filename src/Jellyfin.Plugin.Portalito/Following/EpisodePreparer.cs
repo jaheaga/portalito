@@ -76,14 +76,11 @@ public sealed class EpisodePreparer
     /// Jellyfin saved them for another copy, its runtime, bitrate and picture size. False when nothing is kept or it
     /// couldn't be written -- the copy is then read as before.
     /// </summary>
-    public async Task<bool> FillFromKeptAsync(BaseItem episode)
-        => NeedsPreparing(episode.Path, episode.GetMediaStreams())
-            && PlaybackWarmUp.PortalIds(episode, mirrored: true) is { } ids
-            && await FillFromKeptAsync(episode, ids.ContentId).ConfigureAwait(false);
-
     /// <summary>
     /// Keeps what Jellyfin has read of this copy, for the title's other copies (a start reads a copy's tracks itself,
-    /// outside <see cref="PrepareAsync(BaseItem, CancellationToken)"/>). Nothing when it has no tracks yet.
+    /// outside <see cref="PrepareAsync(BaseItem, CancellationToken)"/>): when nothing is kept for the title, what is
+    /// kept is old, or its tracks are no longer these. Nothing while the copy has no tracks or runtime yet, or its
+    /// subtitles weren't settled (a slow portal): a record without them would be handed to every other copy.
     /// </summary>
     public void Keep(BaseItem episode)
     {
@@ -92,7 +89,7 @@ public sealed class EpisodePreparer
             var streams = episode.GetMediaStreams();
             if (_tracks is not null && episode.Path is { } path && path.EndsWith(".strm", StringComparison.OrdinalIgnoreCase)
                 && !NeedsPreparing(path, streams) && PlaybackWarmUp.PortalIds(episode, mirrored: true) is { } ids
-                && episode.RunTimeTicks is > 0 && !_tracks.HasLibrary(ids.ContentId))
+                && episode.RunTimeTicks is > 0 && _subtitles.Settled(path) && _tracks.LibraryIsStale(ids.ContentId, streams))
             {
                 _tracks.SetLibrary(ids.ContentId, path, streams, episode.RunTimeTicks, episode.TotalBitrate);
             }
@@ -115,6 +112,12 @@ public sealed class EpisodePreparer
             if (_tracks.LibraryFor(contentId, episode.Path) is not { } kept)
             {
                 return false;
+            }
+
+            // Its subtitle files were just written beside it: Jellyfin must list the folder again to see them.
+            if (kept.Streams.Any(s => s.IsExternal) && Path.GetDirectoryName(episode.Path) is { } dir)
+            {
+                _subtitles.Forget(dir);
             }
 
             _streams.SaveMediaStreams(episode.Id, kept.Streams, CancellationToken.None);
@@ -157,11 +160,7 @@ public sealed class EpisodePreparer
                 return false;
             }
 
-            if (ids is not null)
-            {
-                _tracks?.SetLibrary(ids.Value.ContentId, episode.Path, streams, episode.RunTimeTicks, episode.TotalBitrate);
-            }
-
+            Keep(episode);
             return true;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

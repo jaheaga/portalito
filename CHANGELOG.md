@@ -8,7 +8,8 @@
   streams, runtime, picture size and subtitle files -- is kept by the title's portal id. Another copy of the title
   in a different library, or the same one after its folder is written anew, is filled in from that when its page is
   opened, by the nightly track scan and when next episodes are prepared: no portal permission and nothing read from
-  the CDN (a reading is about 67 MB with Jellyfin's default analysis window). Kept for 180 days.
+  the CDN (a reading is about 67 MB with Jellyfin's default analysis window). Kept for 180 days, and kept again when
+  a later reading finds other tracks.
   A start still reads the copy itself: Jellyfin probes a `.strm` on every start, whatever it has saved.
 
 ## 1.3.9.1 — 2026-12-12

@@ -100,12 +100,7 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
                 budget.CancelAfter(FollowSubtitles.StartBudget);
                 try
                 {
-                    // A copy never read whose title was read as another copy: filled in from what is kept, so the
-                    // action below finds its tracks and asks neither the portal nor the CDN for them.
-                    if (!await _preparer.FillFromKeptAsync(item).ConfigureAwait(false))
-                    {
-                        await _subtitles.EnsureAsync(item.Path, budget.Token).ConfigureAwait(false);
-                    }
+                    await _subtitles.EnsureAsync(item.Path, budget.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!context.HttpContext.RequestAborted.IsCancellationRequested)
                 {
@@ -117,8 +112,9 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
         var executed = await next().ConfigureAwait(false);
         if (item is not null && !live)
         {
-            // What the action just read of this copy is kept for the title's other copies. The library's instance of
-            // it as it is now: the action's refresh may have left the one held here without its runtime.
+            // What the action just read of this copy (Jellyfin reads a .strm at every start, whatever it has saved) is
+            // kept for the title's other copies. The library's instance of it as it is now: the action's refresh may
+            // have left the one held here without its runtime.
             _preparer.Keep(_library.GetItemById(item.Id) ?? item);
         }
 

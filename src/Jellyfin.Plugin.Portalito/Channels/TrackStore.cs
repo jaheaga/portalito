@@ -188,6 +188,46 @@ public sealed class TrackStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
+            // Nothing kept this time; a half-written note must not pile up.
+            try
+            {
+                foreach (var left in Directory.Exists(Path.GetDirectoryName(path)) ? Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".*.tmp") : [])
+                {
+                    File.Delete(left);
+                }
+            }
+            catch (Exception again) when (again is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether what was just read of a copy should be kept: nothing is kept for the title, what is kept is past
+    /// <see cref="LibraryKeepFor"/>, or its tracks are not the ones read now (the portal replaced the file).
+    /// </summary>
+    public bool LibraryIsStale(string contentId, IReadOnlyList<MediaStream> streams)
+    {
+        if (LibraryPathOf(contentId) is not { } path)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!File.Exists(path) || JsonSerializer.Deserialize<SavedLibrary>(File.ReadAllText(path), JsonDefaults.Options) is not { Streams: { } kept } saved
+                || _clock.GetUtcNow() - saved.At >= LibraryKeepFor)
+            {
+                return true;
+            }
+
+            static IEnumerable<string> Shape(IEnumerable<MediaStream> list)
+                => list.Where(s => s is not null && !s.IsExternal).Select(s => $"{s.Type}|{s.Codec}|{s.Language}|{s.Channels}|{s.Width}x{s.Height}");
+            return !Shape(kept).SequenceEqual(Shape(streams), StringComparer.Ordinal);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return true;
         }
     }
 
@@ -206,9 +246,10 @@ public sealed class TrackStore
 
         try
         {
-            if (JsonSerializer.Deserialize<SavedLibrary>(File.ReadAllText(path), JsonDefaults.Options) is not { Streams.Count: > 0 } saved
+            if (JsonSerializer.Deserialize<SavedLibrary>(File.ReadAllText(path), JsonDefaults.Options) is not { Streams.Count: > 0, SubtitleFiles: { } names } saved
                 || _clock.GetUtcNow() - saved.At >= LibraryKeepFor
-                || saved.SubtitleFiles.Count != saved.Streams.Count)
+                || names.Count != saved.Streams.Count
+                || saved.Streams.Any(s => s is null))
             {
                 return null;
             }
@@ -230,7 +271,14 @@ public sealed class TrackStore
                             continue;
                         }
 
-                        File.Copy(kept, beside);
+                        try
+                        {
+                            File.Copy(kept, beside);
+                        }
+                        catch (IOException) when (File.Exists(beside))
+                        {
+                            // Another reading of the same copy wrote it a moment ago.
+                        }
                     }
 
                     stream.Path = beside;
@@ -247,9 +295,6 @@ public sealed class TrackStore
             return null;
         }
     }
-
-    /// <summary>Whether a title's library tracks are kept (whatever their age: a start asks this often).</summary>
-    public bool HasLibrary(string contentId) => LibraryPathOf(contentId) is { } path && File.Exists(path);
 
     private string? LibraryPathOf(string contentId)
         => PathOf(contentId) is { } path ? Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + ".library.json") : null;

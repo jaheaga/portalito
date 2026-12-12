@@ -145,6 +145,12 @@ public sealed class FollowSubtitles
             .Any(f => Path.GetExtension(f) is ".srt" or ".vtt" or ".ass" or ".ssa");
 
     /// <summary>Drops <paramref name="dir"/> and everything under it from a <see cref="DirectoryService"/>'s caches.</summary>
+    /// <summary>Whether the episode's subtitles were looked for and settled lately (found beside it, or fetched): not unchecked, not failed.</summary>
+    public bool Settled(string strmPath) => _checked.ContainsKey(strmPath) && !_failed.ContainsKey(strmPath);
+
+    /// <summary>Makes Jellyfin list the folder again: files were just written into it.</summary>
+    public void Forget(string dir) => Evict(_directoryService, dir);
+
     internal static void Evict(IDirectoryService directoryService, string dir)
     {
         var prefix = dir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;

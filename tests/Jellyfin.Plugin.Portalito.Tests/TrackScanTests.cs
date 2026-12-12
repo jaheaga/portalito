@@ -162,7 +162,7 @@ public sealed class TrackScanTests : IDisposable
         File.WriteAllText(b, "http://x");
         var store = new TrackStore(Path.Combine(_dir, "tracks"));
         Assert.Null(store.LibraryFor("ABC123", b));
-        Assert.False(store.HasLibrary("ABC123"));
+        Assert.True(store.LibraryIsStale("ABC123", Tracks().Streams));
 
         store.SetLibrary("ABC123", a, LibraryStreams(a), 14_309_063_890, 1_002_000);
 
@@ -175,7 +175,12 @@ public sealed class TrackScanTests : IDisposable
         var subtitle = Assert.Single(kept.Streams, s => s.IsExternal);
         Assert.Equal(Path.Combine(Path.GetDirectoryName(b)!, "S01E01.spa.srt"), subtitle.Path);
         Assert.Contains("hola", File.ReadAllText(subtitle.Path!));
-        Assert.True(store.HasLibrary("ABC123"));
+
+        // Kept, and still what the file carries: nothing to keep again. Another file under the same id is.
+        Assert.False(store.LibraryIsStale("ABC123", LibraryStreams(a)));
+        var replaced = LibraryStreams(a);
+        replaced.Add(new MediaStream { Type = MediaStreamType.Audio, Index = 9, Codec = "aac", Language = "por" });
+        Assert.True(store.LibraryIsStale("ABC123", replaced));
     }
 
     [Fact]
@@ -209,6 +214,7 @@ public sealed class TrackScanTests : IDisposable
         store.SetLibrary("ABC123", a, LibraryStreams(a), 1, 2);
         clock.Now += TrackStore.LibraryKeepFor + TimeSpan.FromMinutes(1);
         Assert.Null(store.LibraryFor("ABC123", a));
+        Assert.True(store.LibraryIsStale("ABC123", LibraryStreams(a)));
         Assert.Null(new TrackStore(null).LibraryFor("ABC123", a));
     }
 
