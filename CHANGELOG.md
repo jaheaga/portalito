@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.8.1 — 2026-12-12
+
+### Fixed
+
+- **"Next Up" is quick on a cold first load too.** 1.3.8.0 still read a show's copies for every episode in progress
+  numbered like one the row lists -- and many shows have a season 1 episode 5 (4.7 s measured). The show now has to be
+  the same title as well, and an episode started from the channel's folders is matched by its portal id first.
+
 ## 1.3.8.0 — 2026-12-12
 
 ### Fixed
