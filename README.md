@@ -25,6 +25,14 @@ channel hides itself and the connection test reports "not configured".
 - Optional **TMDB** enrichment for artwork and metadata (you supply your own TMDB API key), and an optional
   **Destacado** section built from TMDB lists (trending, popular, Korean series, anime…), showing only the
   titles your portal actually has.
+- Optional **home-screen libraries**: new releases and categories, a per-person "Para ti" built from what each person
+  watches, and a hidden library that puts the portal's series in Jellyfin's "Next Up".
+- Works beside your **own media**: a title that is both in a local library and in the portal shows once in the home
+  rows, local episodes can fill gaps in the portal's series, and a watched mark reaches every copy of a title.
+- Optional **video cache**: what each person is part-way through and their next episodes are saved to the server's
+  disk ahead of time and start from there.
+- Asks the portal and its CDN for as little as it can -- images downloaded once, tracks read once per title, short
+  readings at start -- and logs once an hour what it did ask for.
 - **Self-provisions** a free-tier device when no device serial is configured.
 - An **import / export** box on the config page, so a whole configuration is one paste.
 

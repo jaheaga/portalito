@@ -182,18 +182,6 @@ plugin's own proxy** (`/Portalito/...`), which fetches from the CDN with the rig
     (`FreshVod`) instead of calling the portal;
   - `get_slb`'s VOD route is reused across titles for 5 minutes (`PortalClient.VodRouteTtl`), and forgotten when the
     CDN rejects a session;
-  - `Following/ImageStore`: the libraries' images kept once by address (`portalito/images/`), behind
-    `ShowMirror.DownloadAsync`, which every library writer fetches its images through.
-  - `Channels/ShortProbe`: wraps the server's `IMediaEncoder` (a `DispatchProxy`, every call passed through) so
-    Jellyfin's own ffprobe of a portal title's address runs with a 10 s analysis window; Jellyfin probes a `.strm` at
-    every playback start and has no per-item setting for it.
-  - `Channels/TrackStore`: each channel title's probed tracks on disk (`portalito/tracks/`), so a restart doesn't
-    cost a probe. `Following/TrackScanTask` (setting `TrackScan`) reads ahead the tracks of library `.strm` titles
-    through `EpisodePreparer`, one portal call per content id.
-  - `Cache/VodCacheStore` (setting `VodCache`): whole VOD files on disk, one per portal content id (`{id}.ts` + a
-    `.json` note; `.part` while downloading, resumed by Range). `PortalitoProxyController.RelayVodAsync` -- the one
-    place `vod/`, `play/` and `vodts/` meet -- serves a complete file from disk before it asks the proxy for anything, and `PortalitoVodChannel` builds a kept
-    title's source from the file's note instead of resolving it. `VodCacheTask` chooses what to keep (`VodCachePlan`).
   - `PlaybackWarmUp` (queued by `WarmUpFilter` when a title's or a mirrored series' page opens, and for the next
     episode when one starts; only items the caller can see, lookups in the background) resolves the title ahead and
     reads the file's first and last megabyte (206 answers only, capped), where ffprobe and ffmpeg start;
@@ -665,6 +653,69 @@ The guide comes from `v3/getProgram` (`EpgMapper`); its times carry no zone, so 
 
 TMDB never decides what plays: everything played is the portal's.
 
+## Asking the portal and its CDN for less
+
+A portal title costs a play permission (`startPlayVOD` + the CDN route) and reads from the CDN; a library image costs a
+download. What follows keeps that to what is needed. Measured on a large household server on 2026-12-12 unless said.
+
+### What is asked, counted
+
+`Portal/PortalMeter` counts portal API calls by path, play permissions by the feature that asked (a start, the
+warm-up, the video cache, the track scan, the next-up preparation, a library copy's page or start, the proxy itself),
+kilobytes really read from the CDN and requests answered from disk by reader (an app, ffmpeg, the keyframe index --
+which reads under its own User-Agent -- the cache, the warm-up), and library images from disk or downloaded. A feature
+names itself for its flow with `PortalMeter.As(...)` (an `AsyncLocal`). `PortalMeterLog` writes the totals to the log
+once an hour and when the server stops: `Portal use: {json}`. Nothing else records them.
+
+### Whole titles on disk (`VodCache`)
+
+- `Cache/VodCacheStore`: whole files, one per portal content id (`{id}.ts` with a `.json` note; `.part` while
+  downloading, resumed by Range, a `.size` note so a part is only carried on while the file still measures what it
+  did). A file is renamed into place only once whole and flushed, after its note is written; loading a folder adopts a
+  whole file whose note is missing or damaged and deletes nothing. Its own subfolder of `VodCachePath`; 50 GB of free
+  disk always left.
+- `Cache/VodCacheTask` ("Guardar títulos Portalito en disco", every 30 min, and 45 s after a portal title starts or
+  stops -- `VodCacheTrigger`) works out what to keep with `VodCachePlan`, most pressing first: the episode after what is
+  playing, what each person active lately is part-way through, the episode after each of those, their next episodes.
+  What is playing is protected but not fetched. One download at a time; the wanted list is read once per 5 minutes of
+  a run, and only a list just read may delete anything. A title nobody wants is deleted 48 h later, or sooner when a
+  wanted one needs its room; a failed title waits an hour, one that didn't fit waits for room.
+- Served from disk by `PortalitoProxyController.RelayVodAsync` -- where `vod/`, `play/` and `vodts/` meet -- before the
+  proxy is asked for anything, with Kestrel's minimum send rate off. `PortalitoVodChannel` builds a kept title's source
+  from its note (container, subtitles; asked again in the background once a day, at most hourly) without resolving it,
+  and the warm-up leaves kept titles alone. With the cache on, the next episode for a Direct-HLS user is saved first
+  and its keyframes indexed from disk (`WarmUpFilter`, 60 s wait, else from the CDN as before).
+
+### Reading a title's tracks
+
+- **At every start of a library copy** Jellyfin probes the `.strm` again, whatever it has saved. With the server's
+  window (200 s) that read ~67 MB of the file. `Channels/ShortProbe` wraps the server's `IMediaEncoder` registration
+  (a `DispatchProxy`; every call passes through, exceptions unwrapped; left alone if it isn't registered by type) and
+  gives readings of the plugin's own title addresses (`/Portalito/play|vod|vodts/`) the channel's 10 s window: ~4 MB,
+  same streams and runtime on 30 of 30 titles compared. Local files, the IPTV source and live channels keep the
+  server's window -- lowering it server-wide lost the picture size of image subtitles on 11 of 62 local files.
+- **Channel titles:** `Channels/TrackStore` keeps each probe on disk (`portalito/tracks/`, 30 days; IPTV keys in
+  memory only), so a restart doesn't cost a probe.
+- **Library copies:** what Jellyfin read of a copy -- streams, runtime, picture size and its subtitle files -- is kept by
+  the title's portal id (`TrackStore.SetLibrary`, 180 days; kept only once the copy's subtitles are settled, and kept
+  again when old or when another reading finds other tracks). Another copy of the title, or the same one after its
+  folder is written anew, is filled in from it (`EpisodePreparer.FillFromKeptAsync`: `IMediaStreamRepository` plus the
+  item's runtime and size) on page open, by the track scan and when next episodes are prepared -- not at a start, where
+  Jellyfin reads the copy anyway; there it is only kept.
+- **Ahead of time:** `Following/TrackScanTask` ("Leer pistas de Portalito", 01:30, setting `TrackScan`) reads the movies
+  and one episode per season, per library, with no read episode; 20 s between titles, 90 s per reading, at most
+  `TrackScanPerRun` (300) and 140 minutes, yielding to anyone watching and to the video cache. A season with a failed
+  episode waits a week and that episode a month; five failures in a row, or one reading that goes unanswered, end the
+  night.
+
+### Images
+
+`Following/ImageStore` keeps every library image once by its address (`portalito/images/`, hashed), behind
+`ShowMirror.DownloadAsync`, which all library writers fetch through: a show in three libraries, or a folder written
+anew, no longer downloads its images again (2 GB a day measured, 61 % already on disk). Used 30 days from its download,
+then fetched again (an address can change picture); only real image bytes are kept; oldest go first past 10 GB; swept
+in the background once a day.
+
 ## Scheduled tasks
 
 | Task | Schedule | What it does |
@@ -676,6 +727,10 @@ TMDB never decides what plays: everything played is the portal's.
 | Reparar series Portalito | at startup, Sundays 03:45 | fills runtimes and episode seasons into titles Jellyfin saved before they were known (what Continue Watching needs) |
 | Indexar catálogo Portalito | Sundays 04:00 | walks the catalogs and live categories so their items exist in Jellyfin's library and show up in search |
 | Reparar imágenes Portalito | Sundays 03:30 | re-applies the folder collages Jellyfin's image providers may have replaced |
+| Unificar vistos Portalito | daily 05:00, and 10 min after titles stop arriving (1 h cap); a missed day is made up at start | gives copies that arrived the watched marks their other copies have (`ShareWatchState`) |
+| Relleno local Portalito | daily 06:30, and 3 min after episodes change | puts local episodes into the portal's shows (`LocalFillLibraries`) |
+| Guardar títulos Portalito en disco | every 30 min, and 45 s after a portal title starts or stops | keeps on disk what people are about to play (`VodCache`, see above) |
+| Leer pistas de Portalito | daily 01:30 | reads ahead the tracks of movies and one episode per season (`TrackScan`, see above) |
 
 ## Caches at a glance
 
@@ -689,3 +744,11 @@ TMDB never decides what plays: everything played is the portal's.
 | Title runtimes | `RuntimeStore` (`<data>/portalito/runtimes.json`) | permanent |
 | Followed shows | `FollowStore` (`<data>/portalito/following.json`) | while followed; episode lists refetched every 12 h |
 | CDN sessions | `StreamSessionCache` | until shortly before the CDN auth expires (max 2 h) |
+| Whole title files | `VodCacheStore` (`<data>/portalito/video-cache/`, or its own subfolder of `VodCachePath`) | 48 h after nobody wants them; `VodCacheMaxGb` |
+| Channel titles' tracks | `TrackStore` (`<data>/portalito/tracks/`) | 30 days |
+| Library copies' tracks and subtitle files | `TrackStore` (`<data>/portalito/tracks/*.library.*`) | 180 days, or until another reading differs |
+| Library images | `ImageStore` (`<data>/portalito/images/`) | 30 days from download; 10 GB |
+| Keyframe indexes (Direct HLS) | `KeyframeIndexes` (`<data>/portalito/keyframes/`) | permanent; rebuilt when the file's size changes |
+| Subtitle files from the portal | `SubtitleFileCache` (Jellyfin's cache folder, `portalito-subtitles`) | until Jellyfin's cache clean-up |
+| "Para ti" titles held | `<data>/portalito/parati/held-<user>.json` | a recommendation stays 24 h (a third of the library at most) |
+| "Porque viste" rows | `BecauseYouWatched` (memory) | rebuilt in the background after 30 min; the homes never wait for it |
