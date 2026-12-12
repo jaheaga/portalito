@@ -43,8 +43,9 @@ public class PortalMeterTests
     }
 
     [Theory]
-    [InlineData(null, "index")]
-    [InlineData("", "index")]
+    [InlineData(null, "other")]
+    [InlineData("", "other")]
+    [InlineData("Portalito-Index/1", "index")]
     [InlineData("Lavf/61.7.100", "ffmpeg")]
     [InlineData("Dalvik/2.1.0 (Linux; U; Android 14)", "app")]
     public void A_reader_is_told_by_what_asks(string? userAgent, string reader)
@@ -71,5 +72,15 @@ public class PortalMeterTests
         Assert.Equal(5, taken["t-kind"]["b"]);
         Assert.Equal(1, taken["t-kind"]["other"]);
         Assert.False(PortalMeter.Take().ContainsKey("t-kind"));
+    }
+
+    [Fact]
+    public void What_is_read_from_the_cdn_is_written_in_kilobytes()
+    {
+        PortalMeter.AddCdnBytes("t-reader", 400 * 1024);
+        PortalMeter.AddCdnBytes("t-reader", 300);
+        PortalMeter.AddCdnBytes("t-reader", 0);
+
+        Assert.Equal(400, PortalMeter.Take()[PortalMeter.CdnKb]["t-reader"]);
     }
 }

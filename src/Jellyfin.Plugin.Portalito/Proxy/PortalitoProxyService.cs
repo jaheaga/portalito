@@ -1097,6 +1097,8 @@ public sealed partial class PortalitoProxyService
             HttpResponseMessage response;
             try
             {
+                // Every request that goes out, whatever its method and whether or not it is the one returned.
+                PortalMeter.Add(PortalMeter.CdnRequests, PortalMeter.Feature ?? reader);
                 response = await SendForHeadersAsync(request, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (IsConnectFailure(ex, cancellationToken) && ++connectFailures < VodConnectAttempts)
@@ -1112,11 +1114,6 @@ public sealed partial class PortalitoProxyService
                 _vod.Invalidate(key, session);
                 _resolver.ForgetVodRoute();
                 continue;
-            }
-
-            if (method == HttpMethod.Get)
-            {
-                PortalMeter.Add(PortalMeter.CdnRequests, PortalMeter.Feature ?? reader);
             }
 
             return response;

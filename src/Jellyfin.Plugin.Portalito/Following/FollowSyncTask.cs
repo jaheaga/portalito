@@ -454,6 +454,7 @@ public sealed class FollowSyncTask : IScheduledTask
                 continue;
             }
 
+            using var asking = Portal.PortalMeter.As("next-up-sync");
             if (await _preparer.PrepareAsync(episode, TrackScanTask.ReadAtMost, cancellationToken).ConfigureAwait(false) is not { } ready)
             {
                 // The CDN isn't answering: the rest wait for the next sync, which starts past this one.

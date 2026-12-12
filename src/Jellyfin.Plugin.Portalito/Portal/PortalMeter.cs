@@ -19,8 +19,8 @@ public static class PortalMeter
     /// <summary>A play permission for a title (a VOD resolve), by the feature that asked.</summary>
     public const string Permit = "permit";
 
-    /// <summary>Megabytes of title files really read from the CDN (not the size of the range asked for), by reader.</summary>
-    public const string CdnMb = "cdnMb";
+    /// <summary>Kilobytes of title files really read from the CDN (not the size of the range asked for), by reader.</summary>
+    public const string CdnKb = "cdnKb";
 
     /// <summary>Requests to the CDN for title files, by reader.</summary>
     public const string CdnRequests = "cdnRequests";
@@ -48,23 +48,27 @@ public static class PortalMeter
     public static void Add(string kind, string? key, long amount = 1)
         => Counts.AddOrUpdate((kind, string.IsNullOrEmpty(key) ? "other" : key), amount, (_, n) => n + amount);
 
-    /// <summary>Bytes of a title's file read from the CDN by <paramref name="reader"/> (kept as bytes, shown as MB).</summary>
+    /// <summary>Bytes of a title's file read from the CDN by <paramref name="reader"/> (kept as bytes, written as KB).</summary>
     public static void AddCdnBytes(string? reader, long bytes)
     {
         if (bytes > 0)
         {
-            Add(CdnMb, reader, bytes);
+            Add(CdnKb, reader, bytes);
         }
     }
 
     /// <summary>The reader a request for a title's file is, by what asks: a feature in this flow, else the caller's User-Agent.</summary>
     public static string Reader(string? userAgent)
         => Feature
-            ?? (string.IsNullOrEmpty(userAgent) ? "index"
+            ?? (string.IsNullOrEmpty(userAgent) ? "other"
+                : userAgent.StartsWith(IndexAgent, StringComparison.Ordinal) ? "index"
                 : userAgent.StartsWith("Lavf", StringComparison.OrdinalIgnoreCase) ? "ffmpeg"
                 : "app");
 
-    /// <summary>The counts since the last call, by kind then key, and starts over. Bytes of <see cref="CdnMb"/> become MB.</summary>
+    /// <summary>The User-Agent the keyframe index reads a title's file with, so its reading is told from an app's.</summary>
+    public const string IndexAgent = "Portalito-Index";
+
+    /// <summary>The counts since the last call, by kind then key, and starts over. Bytes of <see cref="CdnKb"/> become KB.</summary>
     public static SortedDictionary<string, SortedDictionary<string, long>> Take()
     {
         var result = new SortedDictionary<string, SortedDictionary<string, long>>(StringComparer.Ordinal);
@@ -77,7 +81,7 @@ public static class PortalMeter
                     result[key.Kind] = kind = new SortedDictionary<string, long>(StringComparer.Ordinal);
                 }
 
-                kind[key.Key] = key.Kind == CdnMb ? (count + (512 * 1024)) / (1024 * 1024) : count;
+                kind[key.Key] = key.Kind == CdnKb ? (count + 512) / 1024 : count;
             }
         }
 
@@ -94,12 +98,12 @@ public static class PortalMeter
     }
 }
 
-/// <summary>Writes <see cref="PortalMeter"/>'s totals to the log every hour, and once more when the server stops.</summary>
+/// <summary>
+/// Writes <see cref="PortalMeter"/>'s totals to the log every hour, and once more when the server stops: one line,
+/// "Portal use: " and then JSON (kind, then key, then count).
+/// </summary>
 public sealed class PortalMeterLog : IHostedService, IDisposable
 {
-    /// <summary>What the line starts with; the rest is JSON (kind, then key, then count).</summary>
-    public const string Prefix = "Portal use: ";
-
     private static readonly TimeSpan Every = TimeSpan.FromHours(1);
 
     private readonly ILogger<PortalMeterLog> _logger;

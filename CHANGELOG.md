@@ -6,7 +6,7 @@
 
 - **What is asked of the portal and its CDN is counted.** Once an hour (and when the server stops) the log gets one
   line, `Portal use: {...}`: portal API calls by path, play permissions by the feature that asked (a start, the
-  warm-up, the video cache, the track scan...), megabytes really read from the CDN and requests answered from disk by
+  warm-up, the video cache, the track scan...), kilobytes really read from the CDN and requests answered from disk by
   reader (an app, ffmpeg, the keyframe index, the cache), and library images taken from disk or downloaded. Nothing
   recorded this before, so what to trim was decided by reading code.
 
