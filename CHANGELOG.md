@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.3.8.0 — 2026-12-12
+
+### Fixed
+
+- **"Next Up" no longer takes many seconds on its first load.** Since 1.3.5.1 the row looked up the copies of every
+  episode in progress, which reads each show's whole layout: 6-18 s on a large server. It now looks only at the
+  episodes in progress numbered like one the row lists -- usually none.
+- **"Para ti" no longer swaps the same titles in and out.** The library is rebuilt whenever its owner finishes
+  something, and a title near the cut entered and left from one run to the next, its whole show deleted and written
+  again each time. A title that makes it into the library now stays at least a day, unless it is watched.
+
+### Changed
+
+- **The nightly track scan is small and slow on purpose** (`TrackScan`). It reads only the movies and **one episode
+  of each season** with none read yet (the other episodes are read when opened, as before), rests 20 seconds between
+  titles, gives a reading 90 seconds, waits while the video cache is downloading as well as while anybody watches,
+  and ends before the 4:00 sync. `TrackScanPerRun` now defaults to 300. As first released it asked the portal for a
+  title every six seconds for hours.
+- **With the video cache on, the next episode is fetched once.** For people whose app plays titles as their own
+  playlist, the next episode was read whole to index it and then downloaded again for the cache; it is now saved
+  first and indexed from disk. The cache's run after a playback start or stop is only queued for portal titles (not
+  live channels or local files).
+- **The "Siguiendo" sync runs every two hours by default** (it was every 30 minutes); it still runs when an episode
+  stops. A server that already has the task keeps the trigger it has.
+- A title's reading ahead of playback (next episodes, the scan) is given up after 90 seconds instead of holding its
+  task for as long as the CDN stays silent.
+
 ## 1.3.7.0 — 2026-12-12
 
 ### Added

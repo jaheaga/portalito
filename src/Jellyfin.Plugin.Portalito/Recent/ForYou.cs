@@ -46,6 +46,9 @@ public enum ForYouModel
 /// What a user's "Para ti" library recommends, from what they watched: TMDB's recommendations for their recent and
 /// favorite titles, merged and ranked, the movie/series mix following theirs. Pure: no TMDB, portal or Jellyfin calls.
 /// </summary>
+/// <summary>A title a "Para ti" library holds, and since when.</summary>
+public sealed record ForYouHeld(TmdbEntry Entry, DateTime Since);
+
 public static class ForYou
 {
     /// <summary>How many titles a "Para ti" library holds: the home row shows 16, the rest cover titles that fail to write.</summary>
@@ -336,6 +339,73 @@ public static class ForYou
     /// <summary>Where a user's shown record is kept: <c>portalito/parati/shown-&lt;user id&gt;.json</c> in Jellyfin's data folder.</summary>
     public static string ShownPath(string dataPath, Guid user)
         => Path.Combine(dataPath, "portalito", "parati", "shown-" + user.ToString("N", CultureInfo.InvariantCulture) + ".json");
+
+    // ---- titles held ----
+
+    /// <summary>
+    /// How long a title that made it into a "Para ti" library is kept there whatever the next runs rank (unless it is
+    /// watched meanwhile). The library is rebuilt whenever its owner finishes something, and the recommendation lists
+    /// it is ranked from are not identical from one hour to the next: without this a title near the cut entered and
+    /// left over and over, and each time its whole show was deleted and written again (one show removed nine times
+    /// in two days, measured 2026-12-12).
+    /// </summary>
+    public static readonly TimeSpan HoldFor = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// The candidates to look for in the portal: the titles held (in the library since less than <see cref="HoldFor"/>
+    /// and not in <paramref name="exclude"/>) first, so they are found before the list is full, then the ranked ones.
+    /// </summary>
+    public static IReadOnlyList<TmdbEntry> WithHeld(IReadOnlyList<TmdbEntry> ranked, IEnumerable<ForYouHeld> held, IReadOnlySet<string> exclude, DateTime now)
+        => held.Where(h => now - h.Since < HoldFor && !exclude.Contains(Key(h.Entry.IsSeries, h.Entry.Id)))
+            .Select(h => h.Entry)
+            .Concat(ranked)
+            .DistinctBy(e => Key(e.IsSeries, e.Id), StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>The place of each ranked title, to put what the portal had back in rank order (a held title no longer ranked goes last).</summary>
+    public static int Place(IReadOnlyList<TmdbEntry> ranked, TmdbEntry? entry)
+    {
+        if (entry is null)
+        {
+            return int.MaxValue;
+        }
+
+        for (var i = 0; i < ranked.Count; i++)
+        {
+            if (ranked[i].IsSeries == entry.IsSeries && string.Equals(ranked[i].Id, entry.Id, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        return int.MaxValue;
+    }
+
+    /// <summary>What the library holds after a run: each title with when it came in (kept from <paramref name="known"/> when it was there already).</summary>
+    public static List<ForYouHeld> UpdateHeld(IEnumerable<ForYouHeld> known, IEnumerable<TmdbEntry> now, DateTime at)
+    {
+        var since = known.ToDictionary(h => Key(h.Entry.IsSeries, h.Entry.Id), h => h.Since, StringComparer.Ordinal);
+        return now.DistinctBy(e => Key(e.IsSeries, e.Id), StringComparer.Ordinal)
+            .Select(e => new ForYouHeld(e, since.TryGetValue(Key(e.IsSeries, e.Id), out var was) ? was : at))
+            .ToList();
+    }
+
+    /// <summary>The held record from its file's text; empty when it is missing or unreadable.</summary>
+    public static List<ForYouHeld> ParseHeld(string? json)
+    {
+        try
+        {
+            return string.IsNullOrWhiteSpace(json) ? new() : JsonSerializer.Deserialize<List<ForYouHeld>>(json) ?? new();
+        }
+        catch (JsonException)
+        {
+            return new();
+        }
+    }
+
+    /// <summary>Where a user's held record is kept: <c>portalito/parati/held-&lt;user id&gt;.json</c> in Jellyfin's data folder.</summary>
+    public static string HeldPath(string dataPath, Guid user)
+        => Path.Combine(dataPath, "portalito", "parati", "held-" + user.ToString("N", CultureInfo.InvariantCulture) + ".json");
 
     // ---- offline check ----
 

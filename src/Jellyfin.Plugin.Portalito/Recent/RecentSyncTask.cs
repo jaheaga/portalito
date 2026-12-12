@@ -842,11 +842,26 @@ public sealed class RecentSyncTask : IScheduledTask
             trending = Array.Empty<TmdbEntry>();
         }
 
+        // What the library holds since less than a day stays in it (ForYou.HoldFor): looked for first, then put back
+        // in rank order.
+        var heldPath = ForYou.HeldPath(_paths.DataPath, user.Id);
+        List<ForYouHeld> held;
+        try
+        {
+            held = ForYou.ParseHeld(File.Exists(heldPath) ? File.ReadAllText(heldPath) : null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            held = new List<ForYouHeld>();
+        }
+
+        var candidates = ForYou.WithFallback(ranked, trending, exclude, shown);
         IReadOnlyList<RowTitle> resolved;
         int failedSearches;
         try
         {
-            (resolved, failedSearches) = await browser.ResolveAllAsync(services.Portal, ForYou.WithFallback(ranked, trending, exclude, shown), ForYou.Cap, cancellationToken).ConfigureAwait(false);
+            (resolved, failedSearches) = await browser.ResolveAllAsync(services.Portal, ForYou.WithHeld(candidates, held, exclude, now), ForYou.Cap, cancellationToken).ConfigureAwait(false);
+            resolved = resolved.OrderBy(r => ForYou.Place(candidates, r.Source)).ToList();
         }
         catch (Exception ex) when (ex is PortalException or HttpRequestException or System.Text.Json.JsonException
                                    || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
@@ -873,6 +888,16 @@ public sealed class RecentSyncTask : IScheduledTask
         if (Plugin.Instance?.Configuration is { } config)
         {
             ForYou.MarkStarter(Path.Combine(RecentLibraries.ForYouRoot(config, _paths.DataPath), who.Id.ToString("N", CultureInfo.InvariantCulture)), ranked.Count == 0);
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(heldPath)!);
+            File.WriteAllText(heldPath, System.Text.Json.JsonSerializer.Serialize(ForYou.UpdateHeld(held, resolved.Select(r => r.Source).OfType<TmdbEntry>(), now)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Novedades: couldn't record what {User}'s \"Para ti\" holds ({Reason})", who.Name, ex.Message);
         }
 
         // What the home row shows now, for the next run's fading (ForYou.ShownPenalty). A record that can't be written
