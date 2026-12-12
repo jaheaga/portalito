@@ -20,7 +20,11 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// and number in every copy of its show (the show's portal id, or its TMDB id: <see cref="CopyIndex"/>). Only the
 /// watched mark, its date and the play count are shared: a resume point stays where it was made (shared, "Continue
 /// watching" would list every copy), and is cleared on a copy that becomes watched. The channel's own items are not
-/// touched (<see cref="FollowSyncTask"/> carries those onto the library copies). Off with <c>ShareWatchState</c>.
+/// touched (<see cref="FollowSyncTask"/> carries those onto the library copies), but a title watched or marked on one
+/// is marked on its library copies. A copy that arrives (a title added to another library, a person's "Para ti"
+/// rebuilt, a local file) gets the marks of the others a few minutes later: the pass of <see cref="WatchShareTask"/>
+/// is queued once additions stop for <see cref="ArrivalsWait"/>, and on a start when the daily one was missed. Off
+/// with <c>ShareWatchState</c>.
 /// </summary>
 public sealed class WatchShare : IHostedService
 {
@@ -51,6 +55,33 @@ public sealed class WatchShare : IHostedService
 
     private CancellationTokenSource? _stopping;
     private Task? _worker;
+    private Timer? _arrivals;
+    private DateTime? _arrivalsSince;
+    private readonly object _arrivalsGate = new();
+
+    /// <summary>How long after the last title was added the pass over what arrived is queued (a sync adds thousands in a row).</summary>
+    internal static readonly TimeSpan ArrivalsWait = TimeSpan.FromMinutes(10);
+
+    /// <summary>How old the last pass may be on a start before one is queued: the daily one didn't run (the server was down at its hour).</summary>
+    internal static readonly TimeSpan PassEvery = TimeSpan.FromHours(23);
+
+    /// <summary>The longest the pass over what arrived is put off while titles keep being added.</summary>
+    internal static readonly TimeSpan ArrivalsCap = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// How long to wait for the pass after a title was added at <paramref name="now"/>: <see cref="ArrivalsWait"/>,
+    /// less when additions have gone on since <paramref name="since"/> for nearly <see cref="ArrivalsCap"/>.
+    /// </summary>
+    internal static TimeSpan WaitFor(DateTime since, DateTime now)
+    {
+        var left = ArrivalsCap - (now - since);
+        return left < TimeSpan.Zero ? TimeSpan.Zero : left < ArrivalsWait ? left : ArrivalsWait;
+    }
+
+    /// <summary>Whether the last pass, noted in <paramref name="done"/> (when it ended), is older than <see cref="PassEvery"/>. Unreadable: not known, so no.</summary>
+    internal static bool Missed(string? done, DateTime now)
+        => DateTime.TryParse(done, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var at)
+           && now - at.ToUniversalTime() > PassEvery;
 
     public WatchShare(
         ILibraryManager library,
@@ -76,6 +107,9 @@ public sealed class WatchShare : IHostedService
         var token = _stopping.Token;
         _worker = Task.Run(() => WorkAsync(token), CancellationToken.None);
         _userData.UserDataSaved += OnUserDataSaved;
+        _arrivals = new Timer(_ => QueuePass(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        _library.ItemAdded += OnItemAdded;
+        _library.ItemUpdated += OnItemUpdated;
 
         // What was left to share when the server stopped, in the order it was saved (dropped with the setting off).
         foreach (var left in LoadPending())
@@ -89,12 +123,86 @@ public sealed class WatchShare : IHostedService
 
         // The first start with the setting, or the setting turned on: the pass over everything, once the server is up.
         FirstPass(TimeSpan.FromMinutes(3), token);
+        if (Missed(SafeRead(WatchShareTask.DonePath(_paths.DataPath)), DateTime.UtcNow))
+        {
+            _arrivals.Change(TimeSpan.FromMinutes(5), Timeout.InfiniteTimeSpan);
+        }
+
         if (Plugin.Instance is { } plugin)
         {
             plugin.ConfigurationChanged += OnConfigurationChanged;
         }
 
         return Task.CompletedTask;
+    }
+
+    private static string? SafeRead(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? File.ReadAllText(path) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A movie or an episode came into a library: the pass over what arrived, once that has stopped for a while.</summary>
+    private void OnItemAdded(object? sender, ItemChangeEventArgs e) => Arrived(e.Item, added: true);
+
+    /// <summary>
+    /// A title's metadata was read (its ids come with that, after it is added): puts the pass off while one is waited
+    /// for. An update alone (an image, an edit) isn't an arrival.
+    /// </summary>
+    private void OnItemUpdated(object? sender, ItemChangeEventArgs e) => Arrived(e.Item, added: false);
+
+    private void Arrived(BaseItem item, bool added)
+    {
+        if (item is not (Movie or Episode) || item.SourceType == SourceType.Channel)
+        {
+            return;
+        }
+
+        lock (_arrivalsGate)
+        {
+            if (!added && _arrivalsSince is null)
+            {
+                return;
+            }
+
+            try
+            {
+                var now = DateTime.UtcNow;
+                var since = _arrivalsSince ??= now;
+                _arrivals?.Change(WaitFor(since, now), Timeout.InfiniteTimeSpan);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
+
+    private void QueuePass()
+    {
+        try
+        {
+            lock (_arrivalsGate)
+            {
+                _arrivalsSince = null;
+            }
+
+            // Not before the first pass (it is queued on its own, and goes over everything).
+            if (Plugin.Instance?.Configuration is { ShareWatchState: true } && File.Exists(WatchShareTask.DonePath(_paths.DataPath)))
+            {
+                _tasks.QueueScheduledTask<WatchShareTask>();
+            }
+        }
+        catch (Exception ex)
+        {
+            // On a timer thread: nothing may escape it.
+            _logger.LogWarning("Watched marks: couldn't queue the pass over what arrived ({Reason})", ex.Message);
+        }
     }
 
     private void OnConfigurationChanged(object? sender, MediaBrowser.Model.Plugins.BasePluginConfiguration e)
@@ -125,6 +233,9 @@ public sealed class WatchShare : IHostedService
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         _userData.UserDataSaved -= OnUserDataSaved;
+        _library.ItemAdded -= OnItemAdded;
+        _library.ItemUpdated -= OnItemUpdated;
+        _arrivals?.Dispose();
 
         // The worker stops first, so what is kept is what is really left.
         _stopping?.Cancel();

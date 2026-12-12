@@ -20,6 +20,8 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// tried again. An arrival is an item the last pass didn't know (its ids are kept in <see cref="KnownPath"/>), not one
 /// with a recent date: the plugin dates a library copy by its premiere or air date. Seconds.</item>
 /// </list>
+/// Once, on a server whose first pass an earlier version made (no <see cref="ChannelPath"/> yet): what each person
+/// watched on the channel's own items is marked on the library copies -- that version couldn't tell their copies.
 /// A mark saved while the server was going down is shared on the next start (<see cref="WatchShare.PendingPath"/>).
 /// A copy that is watched already, or that someone touched since, keeps what it has. Deleting the done file starts
 /// over with a first pass.
@@ -61,6 +63,9 @@ public sealed class WatchShareTask : IScheduledTask
 
     /// <summary>The movies and episodes the last pass knew, one id a line.</summary>
     internal static string KnownPath(string dataPath) => Path.Combine(dataPath, "portalito", "watch-share.known");
+
+    /// <summary>The file that says what was watched on the channel's own items has been carried to the library copies.</summary>
+    internal static string ChannelPath(string dataPath) => Path.Combine(dataPath, "portalito", "watch-share.channel");
 
     /// <summary>The ids in <paramref name="text"/> (one a line; anything else is skipped).</summary>
     internal static HashSet<Guid> ParseKnown(string? text)
@@ -143,7 +148,18 @@ public sealed class WatchShareTask : IScheduledTask
                 cancellationToken.ThrowIfCancellationRequested();
                 try
                 {
-                    if (_library.GetItemById(arrived[n]) is { } item && IsTitle(item) && _copies.Of(item) is { Count: > 0 } copies)
+                    if (_library.GetItemById(arrived[n]) is not { } item || !IsTitle(item))
+                    {
+                        continue;
+                    }
+
+                    if (!Identified(item))
+                    {
+                        failedIds.Add(arrived[n]); // its ids aren't read yet (just added): looked at again next time
+                        continue;
+                    }
+
+                    if (_copies.Of(item) is { Count: > 0 } copies)
                     {
                         arrivedCount++;
                         foreach (var user in users)
@@ -162,6 +178,48 @@ public sealed class WatchShareTask : IScheduledTask
             }
         }
 
+        // What was watched on the channel's own items, onto library copies that don't have it: the movies on every
+        // pass (a copy can arrive long after the play, and the pass over arrivals only reads library copies; an
+        // episode's reach the libraries through "Siguiendo"), the episodes once after a first pass an earlier version
+        // made (the first pass reads the channel's items too).
+        var channelFailed = 0;
+        var episodesToo = !File.Exists(ChannelPath(_paths.DataPath));
+        if (!first)
+        {
+            var fromChannel = 0;
+            foreach (var user in users)
+            {
+                var watched = _library.GetItemList(new InternalItemsQuery(user)
+                {
+                    IncludeItemTypes = episodesToo ? new[] { BaseItemKind.Movie, BaseItemKind.Episode } : new[] { BaseItemKind.Movie },
+                    SourceTypes = new[] { SourceType.Channel },
+                    IsPlayed = true,
+                    Recursive = true,
+                });
+                foreach (var item in watched)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        if (!FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path))
+                        {
+                            fromChannel += _share.Share(user, item, unmark: false, cancellationToken, onlyUnwatched: true);
+                        }
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        channelFailed++;
+                        _logger.LogDebug(ex, "Watched marks: couldn't mark the copies of {Item}", item.Name);
+                    }
+                }
+            }
+
+            if (fromChannel > 0 || channelFailed > 0)
+            {
+                _logger.LogInformation("Watched marks: {Count} library copies marked for titles watched in the channel ({Failed} titles skipped on an error)", fromChannel, channelFailed);
+            }
+        }
+
         var retried = first ? 0 : _share.RetryPending();
         progress.Report(100);
         _logger.LogInformation(
@@ -174,6 +232,10 @@ public sealed class WatchShareTask : IScheduledTask
             Directory.CreateDirectory(Path.GetDirectoryName(DonePath(_paths.DataPath))!);
             File.WriteAllLines(KnownPath(_paths.DataPath), now.Where(id => !failedIds.Contains(id)).Select(id => id.ToString("N", CultureInfo.InvariantCulture)));
             File.WriteAllText(DonePath(_paths.DataPath), DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture));
+            if (channelFailed == 0)
+            {
+                File.WriteAllText(ChannelPath(_paths.DataPath), string.Empty);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -181,6 +243,20 @@ public sealed class WatchShareTask : IScheduledTask
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Whether a title's copies can be told yet: it has its portal id, or a movie its TMDB id, or an episode a show
+    /// with its portal or TMDB id. One just added has none until its metadata is read.
+    /// </summary>
+    internal static bool Identified(BaseItem item)
+    {
+        static bool Has(BaseItem i, string provider) => i.GetProviderId(provider) is { Length: > 0 };
+        var tmdb = MetadataProvider.Tmdb.ToString();
+        return Has(item, FollowFiles.ProviderKey)
+               || (item is MediaBrowser.Controller.Entities.TV.Episode episode
+                   ? episode.Series is { } series && (Has(series, FollowFiles.ProviderKey) || Has(series, tmdb))
+                   : Has(item, tmdb));
     }
 
     private static string? SafeRead(string path)
