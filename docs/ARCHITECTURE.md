@@ -184,7 +184,8 @@ plugin's own proxy** (`/Portalito/...`), which fetches from the CDN with the rig
     CDN rejects a session;
   - `Cache/VodCacheStore` (setting `VodCache`): whole VOD files on disk, one per portal content id (`{id}.ts` + a
     `.json` note; `.part` while downloading, resumed by Range). `PortalitoProxyController.RelayVodAsync` -- the one
-    place `vod/`, `play/` and `vodts/` meet -- serves a complete file from disk before it asks the proxy for anything.
+    place `vod/`, `play/` and `vodts/` meet -- serves a complete file from disk before it asks the proxy for anything, and `PortalitoVodChannel` builds a kept
+    title's source from the file's note instead of resolving it. `VodCacheTask` chooses what to keep (`VodCachePlan`).
   - `PlaybackWarmUp` (queued by `WarmUpFilter` when a title's or a mirrored series' page opens, and for the next
     episode when one starts; only items the caller can see, lookups in the background) resolves the title ahead and
     reads the file's first and last megabyte (206 answers only, capped), where ffprobe and ffmpeg start;

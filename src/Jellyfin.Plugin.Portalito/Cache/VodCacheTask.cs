@@ -40,9 +40,11 @@ public sealed class VodCacheTask : IScheduledTask
     private readonly IPortalitoServicesProvider _services;
     private readonly ILogger<VodCacheTask> _logger;
     private readonly MediaBrowser.Controller.Session.ISessionManager _sessions;
+    private readonly Channels.SubtitleFileCache _subtitles;
 
-    public VodCacheTask(VodCacheStore store, ILibraryManager library, IUserManager users, ITVSeriesManager tvSeries, IPortalitoServicesProvider services, MediaBrowser.Controller.Session.ISessionManager sessions, ILogger<VodCacheTask> logger)
+    public VodCacheTask(VodCacheStore store, ILibraryManager library, IUserManager users, ITVSeriesManager tvSeries, IPortalitoServicesProvider services, MediaBrowser.Controller.Session.ISessionManager sessions, Channels.SubtitleFileCache subtitles, ILogger<VodCacheTask> logger)
     {
+        _subtitles = subtitles;
         _sessions = sessions;
         _store = store;
         _library = library;
@@ -150,15 +152,30 @@ public sealed class VodCacheTask : IScheduledTask
     }
 
     private Task<VodSaveResult> SaveAsync(WantedVod wanted, CancellationToken cancellationToken)
-    {
-        var services = _services.Get();
-        return _store.SaveAsync(
+        => SaveAsync(_store, _services.Get(), _subtitles, wanted, cancellationToken);
+
+    /// <summary>
+    /// Saves one title through the proxy, with what the portal says about it (container, subtitles) and its subtitle
+    /// files stored locally, so a later start needs nothing from the portal.
+    /// </summary>
+    internal static Task<VodSaveResult> SaveAsync(VodCacheStore store, PortalitoServices services, Channels.SubtitleFileCache? subtitles, WantedVod wanted, CancellationToken cancellationToken)
+        => store.SaveAsync(
             wanted.ContentId,
             wanted.SeriesId,
             wanted.Reason,
             (range, ct) => services.Proxy.OpenVodAsync(wanted.ContentId, wanted.SeriesId, HttpMethod.Get, range, null, ct),
-            cancellationToken);
-    }
+            cancellationToken,
+            () =>
+            {
+                var session = services.Proxy.FreshVod(wanted.ContentId, wanted.SeriesId);
+                if (subtitles is not null && session?.Subtitles is { Count: > 0 } files)
+                {
+                    // In the background, and a failure only means that file is fetched at the first start.
+                    _ = Task.Run(() => subtitles.LocalCopiesAsync(files, CancellationToken.None), CancellationToken.None);
+                }
+
+                return session;
+            });
 
     /// <summary>What is worth keeping right now, most pressing first; null when it can't be read.</summary>
     private IReadOnlyList<WantedVod>? Wanted(DateTimeOffset now)

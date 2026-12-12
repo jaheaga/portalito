@@ -77,6 +77,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
 
     private readonly IPortalitoServicesProvider _services;
     private readonly IVodTrackProbe _probe;
+    private readonly Cache.VodCacheStore? _vodCache;
     private readonly SubtitleFileCache _subtitles;
     private readonly CollageService _collages;
     private readonly ILogger<PortalitoVodChannel> _logger;
@@ -118,8 +119,10 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         ShowIndex? shows = null,
         ChannelLogoStore? channelLogos = null,
         CommunityLogoResolver? logoResolver = null,
-        LatinNames? latinNames = null)
+        LatinNames? latinNames = null,
+        Cache.VodCacheStore? vodCache = null)
     {
+        _vodCache = vodCache;
         _latinNames = latinNames ?? new LatinNames(null);
         _runtimes = runtimes ?? new RuntimeStore(null);
         _shows = shows ?? new ShowIndex(null);
@@ -414,12 +417,18 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         }
 
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        Portal.VodStream stream;
+
+        // A title whose whole file is on this server's disk, kept with what the portal said about it: the proxy reads
+        // the file from disk, so nothing here needs the portal either -- it starts the same with the portal down.
+        var kept = _vodCache?.Find(contentId) is { Container: not null } onDisk ? onDisk : null;
+        Portal.VodStream? stream = null;
         try
         {
             // A session the warm-up (page opened) or an earlier start left with the proxy is used as is: no portal wait.
-            stream = services.Proxy.FreshVod(contentId, seriesId)
-                ?? await services.Portal.ResolveVodAsync(contentId, seriesId, cancellationToken).ConfigureAwait(false);
+            stream = kept is not null
+                ? null
+                : services.Proxy.FreshVod(contentId, seriesId)
+                    ?? await services.Portal.ResolveVodAsync(contentId, seriesId, cancellationToken).ConfigureAwait(false);
         }
         catch (Portal.PortalException) when (mode is Configuration.PlaybackSourceMode.PortalThenIptv or Configuration.PlaybackSourceMode.Auto)
         {
@@ -435,12 +444,15 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
 
         // The probe and ffmpeg open this title through the proxy next: hand it the session just resolved, so neither
         // asks the portal again.
-        services.Proxy.SeedVod(contentId, seriesId, stream);
+        if (stream is not null)
+        {
+            services.Proxy.SeedVod(contentId, seriesId, stream);
+        }
 
         var url = item.Kind == VodItemKind.Movie
             ? services.Signer.VodUrl(item.Primary, string.Empty, MediaSources.UrlValidity)
             : services.Signer.VodUrl(item.Secondary!, item.Primary, MediaSources.UrlValidity);
-        var container = stream.VideoFormat == "ts" ? "ts" : "mp4";
+        var container = kept?.Container ?? (stream?.VideoFormat == "ts" ? "ts" : "mp4");
 
         var source = MediaSources.Vod(id, url, container);
 
@@ -456,7 +468,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         // Starting before the probe is done is only safe with a runtime from an earlier play: Jellyfin can't cut an HLS
         // playlist for a source with none ("Invalid segment length or runtime ticks (0)", measured locally 2026-12-07).
         var probing = ProbeCachedAsync(contentId, source, _runtimes.TryGet(contentId, out _), cancellationToken);
-        var subtitles = await _subtitles.LocalCopiesAsync(stream.Subtitles ?? Array.Empty<SubtitleFile>(), cancellationToken).ConfigureAwait(false);
+        var subtitles = await _subtitles.LocalCopiesAsync(kept?.Subtitles ?? stream?.Subtitles ?? Array.Empty<SubtitleFile>(), cancellationToken).ConfigureAwait(false);
         var subtitlesTook = System.Diagnostics.Stopwatch.GetElapsedTime(probeStarted);
         var tracks = await probing.ConfigureAwait(false);
         var probeTook = System.Diagnostics.Stopwatch.GetElapsedTime(probeStarted);
@@ -491,7 +503,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         var total = System.Diagnostics.Stopwatch.GetElapsedTime(started);
         _logger.Log(
             total >= SlowStart ? LogLevel.Information : LogLevel.Debug,
-            "Playback start: {Item} took {Total:0.0} s (portal {Portal:0.0} s, tracks {Tracks:0.0} s{Cached}, subtitles {Subtitles:0.0} s)",
+            "Playback start: {Item} took {Total:0.0} s (" + (kept is null ? "portal" : "on disk, portal") + " {Portal:0.0} s, tracks {Tracks:0.0} s{Cached}, subtitles {Subtitles:0.0} s)",
             id,
             total.TotalSeconds,
             resolved.TotalSeconds,

@@ -379,6 +379,20 @@ public sealed class VodCacheStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task What_the_portal_said_about_the_title_is_kept_with_it()
+    {
+        var told = new Portal.VodStream("M", "h", "a", "l", null, "ts", [new Portal.SubtitleFile("es", "http://subs.test/a.srt", "srt")]);
+        await Store().SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None, () => told);
+        await Store().SaveAsync("bare", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None);
+
+        var store = Store();
+        Assert.Equal("ts", store.Find("abc123")!.Container);
+        Assert.Equal("http://subs.test/a.srt", Assert.Single(store.Find("abc123")!.Subtitles).Url);
+        Assert.Null(store.Find("bare")!.Container);
+        Assert.Empty(store.Find("bare")!.Subtitles);
+    }
+
+    [Fact]
     public async Task Two_saves_of_one_title_share_one_download()
     {
         var store = Store();

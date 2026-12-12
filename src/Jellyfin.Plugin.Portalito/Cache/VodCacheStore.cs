@@ -11,6 +11,15 @@ public sealed record CachedVod(string ContentId, string SeriesId, string Path, l
 {
     /// <summary>Gets when somebody last had a use for it (in progress, up next...); it is deleted some time after.</summary>
     public DateTimeOffset WantedAt { get; init; } = SavedAt;
+
+    /// <summary>
+    /// Gets what the portal said about the title when it was saved -- its container ("ts" or "mp4") -- so a start
+    /// doesn't have to ask again; null when it wasn't known, and then a start asks the portal as usual.
+    /// </summary>
+    public string? Container { get; init; }
+
+    /// <summary>Gets the title's subtitle files at the portal, as noted with <see cref="Container"/>.</summary>
+    public IReadOnlyList<Portal.SubtitleFile> Subtitles { get; init; } = [];
 }
 
 /// <summary>How saving a title ended.</summary>
@@ -282,18 +291,22 @@ public sealed class VodCacheStore
     /// from a byte range ("bytes=N-"). One download per title at a time: a second caller gets the first one's result.
     /// Never throws for a portal, CDN or disk problem; cancelling stops the download and keeps what arrived.
     /// </summary>
-    public Task<VodSaveResult> SaveAsync(string contentId, string seriesId, string reason, Func<string, CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
+    /// <param name="session">
+    /// Called once the file has started to arrive, for what the portal said about the title (its container and
+    /// subtitles), which is kept with the file; null, or a null answer, keeps the file without it.
+    /// </param>
+    public Task<VodSaveResult> SaveAsync(string contentId, string seriesId, string reason, Func<string, CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken, Func<Portal.VodStream?>? session = null)
     {
         if (!Enabled || !IsSafeId(contentId))
         {
             return Task.FromResult(VodSaveResult.Off);
         }
 
-        var flight = _saving.GetOrAdd(contentId, id => new Lazy<Task<VodSaveResult>>(() => RunAsync(id, seriesId, reason, open, cancellationToken)));
+        var flight = _saving.GetOrAdd(contentId, id => new Lazy<Task<VodSaveResult>>(() => RunAsync(id, seriesId, reason, open, session, cancellationToken)));
         return flight.Value;
     }
 
-    private async Task<VodSaveResult> RunAsync(string contentId, string seriesId, string reason, Func<string, CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
+    private async Task<VodSaveResult> RunAsync(string contentId, string seriesId, string reason, Func<string, CancellationToken, Task<HttpResponseMessage>> open, Func<Portal.VodStream?>? session, CancellationToken cancellationToken)
     {
         await Task.Yield();
         try
@@ -303,7 +316,7 @@ public sealed class VodCacheStore
                 return VodSaveResult.Saved;
             }
 
-            return await DownloadAsync(contentId, seriesId, reason, open, cancellationToken).ConfigureAwait(false);
+            return await DownloadAsync(contentId, seriesId, reason, open, session, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -320,13 +333,14 @@ public sealed class VodCacheStore
         }
     }
 
-    private async Task<VodSaveResult> DownloadAsync(string contentId, string seriesId, string reason, Func<string, CancellationToken, Task<HttpResponseMessage>> open, CancellationToken cancellationToken)
+    private async Task<VodSaveResult> DownloadAsync(string contentId, string seriesId, string reason, Func<string, CancellationToken, Task<HttpResponseMessage>> open, Func<Portal.VodStream?>? session, CancellationToken cancellationToken)
     {
         var root = Root;
         Directory.CreateDirectory(root);
         var part = System.IO.Path.Combine(root, contentId + ".part");
         var sizeNote = System.IO.Path.Combine(root, contentId + ".size");
         var started = _clock.GetUtcNow();
+        Portal.VodStream? told = null;
 
         // What an earlier run was told the whole file measures: a part is only carried on while that still holds.
         long? total = File.Exists(part) && File.Exists(sizeNote) && long.TryParse(File.ReadAllText(sizeNote), out var noted) ? noted : null;
@@ -389,6 +403,9 @@ public sealed class VodCacheStore
             }
 
             total = size;
+
+            // Now, while the session that opened the file is fresh: a long download outlives it.
+            told ??= session?.Invoke();
             var restart = response.StatusCode == HttpStatusCode.OK;
             if (restart)
             {
@@ -422,7 +439,11 @@ public sealed class VodCacheStore
         File.Move(part, path, overwrite: true);
         TryDelete(sizeNote);
         var now = _clock.GetUtcNow();
-        var entry = new CachedVod(contentId, seriesId, path, total.Value, now, now, reason);
+        var entry = new CachedVod(contentId, seriesId, path, total.Value, now, now, reason)
+        {
+            Container = told is null ? null : told.VideoFormat == "ts" ? "ts" : "mp4",
+            Subtitles = told?.Subtitles ?? [],
+        };
         TryWriteMeta(entry);
         lock (_gate)
         {

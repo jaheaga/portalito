@@ -5,8 +5,9 @@
 ### Added
 
 - **Whole titles can be kept on the server's disk and played from there** (`VodCache`, off by default). A title whose
-  file is complete is read from the server's disk instead of the CDN, so starting and seeking are local reads (a start
-  from the channel's own folders still asks the portal for the title first); it works the same on the web
+  file is complete is read from the server's disk instead of the CDN, and its start doesn't ask the portal either: what
+  the portal said about the title (container, subtitles) is kept with the file. Measured on a test server, a start
+  that took 3.7-6.7 s took 0.1-0.5 s; it works the same on the web
   and with the direct playlist. A file still downloading is never played, and a download that breaks carries on from
   where it stopped. A task (every 30 minutes, and when somebody starts or stops a title) keeps what each person active
   in the last `VodCacheActiveDays` (30) is part-way through, the episode after it and their next episodes, one

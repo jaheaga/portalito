@@ -48,9 +48,11 @@ public class PortalitoAdminController : ControllerBase
     private static readonly TimeSpan IptvLiveFoldersFor = TimeSpan.FromMinutes(10);
 
     private readonly Cache.VodCacheStore _vodCache;
+    private readonly Channels.SubtitleFileCache _subtitles;
 
-    public PortalitoAdminController(ConnectionTester tester, ITaskManager tasks, ILibraryManager library, IApplicationPaths paths, LibraryCleaner cleaner, IPortalitoServicesProvider services, IUserManager users, Cache.VodCacheStore vodCache)
+    public PortalitoAdminController(ConnectionTester tester, ITaskManager tasks, ILibraryManager library, IApplicationPaths paths, LibraryCleaner cleaner, IPortalitoServicesProvider services, IUserManager users, Cache.VodCacheStore vodCache, Channels.SubtitleFileCache subtitles)
     {
+        _subtitles = subtitles;
         _vodCache = vodCache;
         _users = users;
         _tester = tester;
@@ -261,13 +263,7 @@ public class PortalitoAdminController : ControllerBase
         }
 
         // Not the request's token: the download outlives this call.
-        var services = _services.Get();
-        _ = _vodCache.SaveAsync(
-            ids.ContentId,
-            ids.SeriesId,
-            "asked",
-            (range, ct) => services.Proxy.OpenVodAsync(ids.ContentId, ids.SeriesId, HttpMethod.Get, range, null, ct),
-            CancellationToken.None);
+        _ = Cache.VodCacheTask.SaveAsync(_vodCache, _services.Get(), _subtitles, new Cache.WantedVod(ids.ContentId, ids.SeriesId, Cache.VodCachePlan.Asked), CancellationToken.None);
         return Accepted(new { ids.ContentId });
     }
 
