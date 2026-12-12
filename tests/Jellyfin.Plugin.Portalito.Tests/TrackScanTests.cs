@@ -17,17 +17,20 @@ public sealed class TrackScanTests : IDisposable
         }
     }
 
-    private static TrackScanTitle T(string id, string series = "", int season = 0, int number = 0) => new(id, series, season, number, [Guid.NewGuid()]);
+    private static readonly Guid ShowA = Guid.NewGuid(), ShowACopy = Guid.NewGuid(), ShowB = Guid.NewGuid(), ShowC = Guid.NewGuid();
+
+    private static TrackScanTitle T(string id, string series = "", int season = 0, int number = 0, params Guid[] shows)
+        => new(id, series, season, number, shows.Length == 0 ? [Guid.NewGuid()] : shows.Select(_ => Guid.NewGuid()).ToList(), shows.Length == 0 ? [Guid.Empty] : shows);
 
     [Fact]
     public void Movies_and_one_episode_of_each_season_not_read_yet_are_chosen()
     {
         var chosen = TrackScanTask.Chosen(
             [
-                T("a3", "showA", 1, 3), T("a2", "showA", 1, 2), T("b1", "showB", 2, 1), T("m1"),
-                T("a21", "showA", 2, 1), T("b2", "showB", 2, 2), T("a22", "showA", 2, 2), T("c5", "showC", 1, 5),
+                T("a3", "showA", 1, 3, ShowA), T("a2", "showA", 1, 2, ShowA), T("b1", "showB", 2, 1, ShowB), T("m1"),
+                T("a21", "showA", 2, 1, ShowA), T("b2", "showB", 2, 2, ShowB), T("a22", "showA", 2, 2, ShowA), T("c5", "showC", 1, 5, ShowC),
             ],
-            new HashSet<(string, int)> { ("showC", 1) });
+            new HashSet<(Guid, int)> { (ShowC, 1) });
 
         // One per season, the lowest unread; showC's season has an episode read already, so nothing of it.
         Assert.Equal(["m1", "a2", "a21", "b1"], chosen.Select(t => t.ContentId));
@@ -36,9 +39,30 @@ public sealed class TrackScanTests : IDisposable
     [Fact]
     public void A_season_read_last_night_is_not_read_again_through_its_next_episode()
     {
-        var chosen = TrackScanTask.Chosen([T("a2", "showA", 1, 2), T("a3", "showA", 1, 3)], new HashSet<(string, int)> { ("showA", 1) });
+        var chosen = TrackScanTask.Chosen([T("a2", "showA", 1, 2, ShowA), T("a3", "showA", 1, 3, ShowA)], new HashSet<(Guid, int)> { (ShowA, 1) });
 
         Assert.Empty(chosen);
+    }
+
+    [Fact]
+    public void A_season_read_in_one_library_is_still_read_for_its_copy_in_another()
+    {
+        // The season is read in the library of ShowA; ShowACopy is the same show in another library, unread.
+        var chosen = TrackScanTask.Chosen(
+            [T("a1", "showA", 1, 1, ShowACopy), T("a2", "showA", 1, 2, ShowA, ShowACopy), T("a3", "showA", 1, 3, ShowACopy)],
+            new HashSet<(Guid, int)> { (ShowA, 1) });
+
+        Assert.Equal(["a1"], chosen.Select(t => t.ContentId));
+    }
+
+    [Fact]
+    public void One_episode_in_two_libraries_stands_for_its_season_in_both()
+    {
+        var chosen = TrackScanTask.Chosen(
+            [T("a1", "showA", 1, 1, ShowA, ShowACopy), T("a2", "showA", 1, 2, ShowA), T("a3", "showA", 1, 3, ShowACopy)],
+            new HashSet<(Guid, int)>());
+
+        Assert.Equal(["a1"], chosen.Select(t => t.ContentId));
     }
 
     [Fact]

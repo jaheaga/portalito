@@ -47,10 +47,11 @@ public sealed class EpisodePreparer
 
     /// <summary>
     /// <see cref="PrepareAsync(BaseItem, CancellationToken)"/>, waiting <paramref name="atMost"/>: a preparation that
-    /// a silent CDN holds up is given up on (false) -- it goes on by itself -- so a task reading many titles can't hang
-    /// on one.
+    /// a silent CDN holds up is given up on (null) -- it goes on by itself -- so a task reading many titles can't hang
+    /// on one. A caller that gets null should stop reading for now: starting the next title would only add another
+    /// reading to a CDN that isn't answering.
     /// </summary>
-    public async Task<bool> PrepareAsync(BaseItem episode, TimeSpan atMost, CancellationToken cancellationToken)
+    public async Task<bool?> PrepareAsync(BaseItem episode, TimeSpan atMost, CancellationToken cancellationToken)
     {
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         wait.CancelAfter(atMost);
@@ -61,7 +62,7 @@ public sealed class EpisodePreparer
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning("Siguiendo: getting {Episode} ready took over {Seconds:0} s; left to finish by itself", episode.Path, atMost.TotalSeconds);
-            return false;
+            return null;
         }
     }
 

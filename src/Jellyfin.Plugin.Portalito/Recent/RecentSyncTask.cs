@@ -893,7 +893,7 @@ public sealed class RecentSyncTask : IScheduledTask
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(heldPath)!);
-            File.WriteAllText(heldPath, System.Text.Json.JsonSerializer.Serialize(ForYou.UpdateHeld(held, resolved.Select(r => r.Source).OfType<TmdbEntry>(), now)));
+            File.WriteAllText(heldPath, System.Text.Json.JsonSerializer.Serialize(ForYou.UpdateHeld(held, resolved.Select(r => r.Source).OfType<TmdbEntry>(), ranked.Select(e => ForYou.Key(e.IsSeries, e.Id)).ToHashSet(StringComparer.Ordinal), now)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

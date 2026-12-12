@@ -42,13 +42,13 @@ public enum ForYouModel
     Legacy,
 }
 
+/// <summary>A title a "Para ti" library holds, since when, and whether it came from the recommendations (not the trending fill).</summary>
+public sealed record ForYouHeld(TmdbEntry Entry, DateTime Since, bool Recommended = true);
+
 /// <summary>
 /// What a user's "Para ti" library recommends, from what they watched: TMDB's recommendations for their recent and
 /// favorite titles, merged and ranked, the movie/series mix following theirs. Pure: no TMDB, portal or Jellyfin calls.
 /// </summary>
-/// <summary>A title a "Para ti" library holds, and since when.</summary>
-public sealed record ForYouHeld(TmdbEntry Entry, DateTime Since);
-
 public static class ForYou
 {
     /// <summary>How many titles a "Para ti" library holds: the home row shows 16, the rest cover titles that fail to write.</summary>
@@ -352,11 +352,21 @@ public static class ForYou
     public static readonly TimeSpan HoldFor = TimeSpan.FromHours(24);
 
     /// <summary>
-    /// The candidates to look for in the portal: the titles held (in the library since less than <see cref="HoldFor"/>
-    /// and not in <paramref name="exclude"/>) first, so they are found before the list is full, then the ranked ones.
+    /// How many titles are held at most (the ones that came in last): the rest of the library stays open to what ranks
+    /// best now, so a library whose titles all came in together -- a new user's, or the first run with this -- doesn't
+    /// stand still for a day.
+    /// </summary>
+    public const int HeldAtMost = Cap / 3;
+
+    /// <summary>
+    /// The candidates to look for in the portal: the titles held first, so they are found before the list is full,
+    /// then the ranked ones. Held: a recommendation (never the trending fill) in the library since less than
+    /// <see cref="HoldFor"/> and not in <paramref name="exclude"/>; the <see cref="HeldAtMost"/> that came in last.
     /// </summary>
     public static IReadOnlyList<TmdbEntry> WithHeld(IReadOnlyList<TmdbEntry> ranked, IEnumerable<ForYouHeld> held, IReadOnlySet<string> exclude, DateTime now)
-        => held.Where(h => now - h.Since < HoldFor && !exclude.Contains(Key(h.Entry.IsSeries, h.Entry.Id)))
+        => held.Where(h => h.Recommended && now - h.Since < HoldFor && !exclude.Contains(Key(h.Entry.IsSeries, h.Entry.Id)))
+            .OrderByDescending(h => h.Since)
+            .Take(HeldAtMost)
             .Select(h => h.Entry)
             .Concat(ranked)
             .DistinctBy(e => Key(e.IsSeries, e.Id), StringComparer.Ordinal)
@@ -381,12 +391,20 @@ public static class ForYou
         return int.MaxValue;
     }
 
-    /// <summary>What the library holds after a run: each title with when it came in (kept from <paramref name="known"/> when it was there already).</summary>
-    public static List<ForYouHeld> UpdateHeld(IEnumerable<ForYouHeld> known, IEnumerable<TmdbEntry> now, DateTime at)
+    /// <summary>
+    /// What the library holds after a run: each title with when it came in (kept from <paramref name="known"/> when it
+    /// was there already) and whether it is one of <paramref name="recommended"/> (or was, when it is held).
+    /// </summary>
+    public static List<ForYouHeld> UpdateHeld(IEnumerable<ForYouHeld> known, IEnumerable<TmdbEntry> now, IReadOnlySet<string> recommended, DateTime at)
     {
-        var since = known.ToDictionary(h => Key(h.Entry.IsSeries, h.Entry.Id), h => h.Since, StringComparer.Ordinal);
+        var before = known.GroupBy(h => Key(h.Entry.IsSeries, h.Entry.Id), StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         return now.DistinctBy(e => Key(e.IsSeries, e.Id), StringComparer.Ordinal)
-            .Select(e => new ForYouHeld(e, since.TryGetValue(Key(e.IsSeries, e.Id), out var was) ? was : at))
+            .Select(e =>
+            {
+                var key = Key(e.IsSeries, e.Id);
+                var was = before.GetValueOrDefault(key);
+                return new ForYouHeld(e, was?.Since ?? at, recommended.Contains(key) || (was?.Recommended ?? false));
+            })
             .ToList();
     }
 

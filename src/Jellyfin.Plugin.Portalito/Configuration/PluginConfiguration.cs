@@ -307,6 +307,13 @@ public class PluginConfiguration : BasePluginConfiguration
             changed = true;
         }
 
+        // 1.3.7.0's default, from when the scan read every title: the smaller scan's default replaces it.
+        if (TrackScanPerRun == 3000)
+        {
+            TrackScanPerRun = 300;
+            changed = true;
+        }
+
         foreach (var superseded in SupersededDefaultFeaturedRows)
         {
             if (string.Equals(FeaturedRows.Trim(), superseded, StringComparison.Ordinal))

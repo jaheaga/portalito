@@ -481,15 +481,31 @@ public class ForYouTests
     private static TmdbEntry E(string id, bool series = true) => new(id, series, "T" + id, null, null, 2020, null);
 
     [Fact]
-    public void A_title_in_the_library_since_less_than_a_day_is_looked_for_first()
+    public void A_recommendation_in_the_library_since_less_than_a_day_is_looked_for_first()
     {
         var now = new DateTime(2026, 12, 12, 10, 0, 0, DateTimeKind.Utc);
-        var held = new[] { new ForYouHeld(E("9"), now.AddHours(-3)), new ForYouHeld(E("8"), now.AddHours(-30)), new ForYouHeld(E("7"), now.AddHours(-1)) };
+        var held = new[]
+        {
+            new ForYouHeld(E("9"), now.AddHours(-3)), new ForYouHeld(E("8"), now.AddHours(-30)), new ForYouHeld(E("7"), now.AddHours(-1)),
+            new ForYouHeld(E("6"), now.AddHours(-2), Recommended: false),
+        };
 
         var candidates = ForYou.WithHeld([E("1"), E("9"), E("2")], held, new HashSet<string> { ForYou.Key(true, "7") }, now);
 
-        // 9 is held; 8 has had its day and 7 was watched since: neither is forced in.
+        // 9 is held; 8 has had its day, 7 was watched since and 6 was only the trending fill: none is forced in.
         Assert.Equal(["9", "1", "2"], candidates.Select(e => e.Id));
+    }
+
+    [Fact]
+    public void A_library_whose_titles_all_came_in_together_is_not_frozen()
+    {
+        var now = new DateTime(2026, 12, 12, 10, 0, 0, DateTimeKind.Utc);
+        var held = Enumerable.Range(100, ForYou.Cap).Select(i => new ForYouHeld(E(i.ToString()), now.AddMinutes(-i))).ToList();
+
+        var candidates = ForYou.WithHeld([E("1"), E("2")], held, new HashSet<string>(), now);
+
+        Assert.Equal(ForYou.HeldAtMost + 2, candidates.Count);
+        Assert.Equal("100", candidates[0].Id);
     }
 
     [Fact]
@@ -500,10 +516,12 @@ public class ForYouTests
 
         Assert.Equal(["1", "3", "9"], new[] { E("9"), E("3"), E("1") }.OrderBy(e => ForYou.Place(ranked, e)).Select(e => e.Id));
 
-        var held = ForYou.UpdateHeld([new ForYouHeld(E("3"), now.AddHours(-5))], [E("1"), E("3")], now);
+        var held = ForYou.UpdateHeld([new ForYouHeld(E("3"), now.AddHours(-5))], [E("1"), E("3"), E("5")], new HashSet<string> { ForYou.Key(true, "1") }, now);
         Assert.Equal(now, held.Single(h => h.Entry.Id == "1").Since);
         Assert.Equal(now.AddHours(-5), held.Single(h => h.Entry.Id == "3").Since);
-        Assert.Equal(2, ForYou.ParseHeld(System.Text.Json.JsonSerializer.Serialize(held)).Count);
+        Assert.True(held.Single(h => h.Entry.Id == "3").Recommended);
+        Assert.False(held.Single(h => h.Entry.Id == "5").Recommended);
+        Assert.Equal(3, ForYou.ParseHeld(System.Text.Json.JsonSerializer.Serialize(held)).Count);
         Assert.Empty(ForYou.ParseHeld("{ not json"));
     }
 }

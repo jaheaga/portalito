@@ -441,7 +441,13 @@ public sealed class FollowSyncTask : IScheduledTask
         foreach (var episode in pending)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            prepared += await _preparer.PrepareAsync(episode, TrackScanTask.ReadAtMost, cancellationToken).ConfigureAwait(false) ? 1 : 0;
+            if (await _preparer.PrepareAsync(episode, TrackScanTask.ReadAtMost, cancellationToken).ConfigureAwait(false) is not { } ready)
+            {
+                // The CDN isn't answering: the rest wait for the next sync.
+                break;
+            }
+
+            prepared += ready ? 1 : 0;
         }
 
         return prepared;

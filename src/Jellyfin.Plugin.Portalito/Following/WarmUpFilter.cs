@@ -136,6 +136,31 @@ public sealed class WarmUpFilter : IAsyncActionFilter
         }
     }
 
+    /// <summary>How long the next episode's index waits for the file to be saved to disk before it is built from the CDN.</summary>
+    internal static readonly TimeSpan SaveAheadWait = TimeSpan.FromSeconds(60);
+
+    // One try at saving a title ahead per this long: a start asks for its page several times, and a title that
+    // doesn't fit or can't be fetched isn't asked for at each of them.
+    private static readonly TimeSpan SaveAheadEvery = TimeSpan.FromMinutes(10);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> SavedAhead = new(StringComparer.Ordinal);
+
+    private static bool TrySaveAhead(string contentId)
+    {
+        var now = DateTime.UtcNow;
+        if (SavedAhead.Count > 500)
+        {
+            foreach (var old in SavedAhead.Where(pair => now - pair.Value >= SaveAheadEvery).ToList())
+            {
+                SavedAhead.TryRemove(old);
+            }
+        }
+
+        return SavedAhead.TryGetValue(contentId, out var at)
+            ? now - at >= SaveAheadEvery && SavedAhead.TryUpdate(contentId, now, at)
+            : SavedAhead.TryAdd(contentId, now);
+    }
+
     private void Warm(Configuration.PluginConfiguration config, BaseItem? item, User user, bool wholphin, bool indexKeyframes = false)
     {
         if (item is not null
@@ -154,7 +179,8 @@ public sealed class WarmUpFilter : IAsyncActionFilter
             if (indexKeyframes && _keyframes is not null && wholphin && StreamSubtitlesFilter.Includes(config.DirectHlsUsers, user.Username)
                 && (mirrored || Configuration.PlaybackSourceModeExtensions.PlaybackSourceMode(config) == Configuration.PlaybackSourceMode.PortalOnly))
             {
-                if (_vodCache is { Enabled: true } cache && _services is not null && _keyframes.Get(ids.ContentId) is null)
+                if (_vodCache is { Enabled: true } cache && _services is not null && _keyframes.Get(ids.ContentId) is null
+                    && TrySaveAhead(ids.ContentId))
                 {
                     // With the video cache on, the next episode is fetched once: saved to disk first (it is the
                     // cache's most pressing title anyway), then indexed from there. Indexed from the CDN as before
@@ -164,7 +190,10 @@ public sealed class WarmUpFilter : IAsyncActionFilter
                     {
                         try
                         {
-                            await Cache.VodCacheTask.SaveAsync(cache, _services.Get(), _subtitles, new Cache.WantedVod(ids.ContentId, ids.SeriesId, Cache.VodCachePlan.After), CancellationToken.None).ConfigureAwait(false);
+                            // A fast file is on disk in seconds and is indexed from there. One that takes longer is
+                            // indexed from the CDN meanwhile, as before: the index has to be there when it starts.
+                            var save = Cache.VodCacheTask.SaveAsync(cache, _services.Get(), _subtitles, new Cache.WantedVod(ids.ContentId, ids.SeriesId, Cache.VodCachePlan.After), CancellationToken.None);
+                            await Task.WhenAny(save, Task.Delay(SaveAheadWait)).ConfigureAwait(false);
                         }
                         catch (Exception ex) when (ex is not OutOfMemoryException)
                         {

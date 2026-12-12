@@ -510,4 +510,18 @@ public sealed class LocalDuplicateTests
 
         Assert.Equal([(1, 1094), (2, 3)], numbers.OrderBy(n => n.Season));
     }
+
+    [Fact]
+    public void An_episode_in_progress_is_looked_up_when_numbered_like_one_listed_or_when_it_has_no_plain_number()
+    {
+        var numbers = new HashSet<(int, int)> { (1, 1094) };
+
+        Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 1094 }, numbers));
+        Assert.False(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7 }, numbers));
+
+        // Found some other way than by number: always looked up.
+        Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = null, IndexNumber = 7 }, numbers));
+        Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7, IndexNumberEnd = 8 }, numbers));
+        Assert.True(LocalDuplicateFilter.MayBeListed(new MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber = 1, IndexNumber = 7, ChannelId = Guid.NewGuid() }, numbers));
+    }
 }

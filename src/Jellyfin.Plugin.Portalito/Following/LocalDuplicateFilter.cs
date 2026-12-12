@@ -130,10 +130,6 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
     private HashSet<Guid> InProgressCopies(Jellyfin.Database.Implementations.Entities.User user, IReadOnlyList<BaseItemDto> listed)
     {
         var numbers = Numbers(listed);
-        if (numbers.Count == 0)
-        {
-            return new HashSet<Guid>();
-        }
 
         var started = _library.GetItemList(new InternalItemsQuery(user)
         {
@@ -144,11 +140,22 @@ public sealed class LocalDuplicateFilter : IAsyncActionFilter
             Limit = InProgressLooked,
         });
         return started
-            .Where(item => item is MediaBrowser.Controller.Entities.TV.Episode { ParentIndexNumber: { } season, IndexNumber: { } number } && numbers.Contains((season, number)))
+            .Where(item => MayBeListed(item, numbers))
             .SelectMany(_copies.Of)
             .Select(copy => copy.Id)
             .ToHashSet();
     }
+
+    /// <summary>
+    /// Whether an episode in progress could be a copy of one listed: a library episode with a show and numbers only
+    /// when one listed has them too; anything found some other way (the channel's own item, by its portal id; an
+    /// episode with no number, or a file of two) always.
+    /// </summary>
+    internal static bool MayBeListed(BaseItem item, IReadOnlySet<(int Season, int Number)> numbers)
+        => item is not MediaBrowser.Controller.Entities.TV.Episode episode
+            || !episode.ChannelId.Equals(Guid.Empty)
+            || episode.ParentIndexNumber is not { } season || episode.IndexNumber is not { } number || episode.IndexNumberEnd is not null
+            || numbers.Contains((season, number));
 
     /// <summary>The season and number of each episode listed.</summary>
     internal static HashSet<(int Season, int Number)> Numbers(IReadOnlyList<BaseItemDto> listed)
