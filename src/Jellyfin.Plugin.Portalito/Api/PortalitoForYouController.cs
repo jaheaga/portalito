@@ -118,6 +118,9 @@ public class PortalitoForYouController : ControllerBase
         return new QueryResult<BaseItemDto>(0, dtos.Count, dtos);
     }
 
+    /// <summary>How long the web home waits for a person's first rows to be worked out.</summary>
+    private static readonly TimeSpan RowsWait = TimeSpan.FromSeconds(3);
+
     /// <summary>All the caller's "Porque viste X" rows with their titles: what the web client's home adds.</summary>
     [HttpGet("~/Portalito/BecauseYouWatched/Rows")]
     public async Task<ActionResult<IReadOnlyList<BecauseRowDto>>> BecauseRows(CancellationToken cancellationToken)
@@ -127,7 +130,8 @@ public class PortalitoForYouController : ControllerBase
             return StatusCode(StatusCodes.Status401Unauthorized);
         }
 
-        var rows = Plugin.Instance?.Configuration.BecauseYouWatchedRows == true ? await _because.RowsAsync(user, cancellationToken).ConfigureAwait(false) : Array.Empty<BecauseRow>();
+        // Never waits on a whole build: the rows known, refreshed in the background, or what a first build brings in a few seconds.
+        var rows = Plugin.Instance?.Configuration.BecauseYouWatchedRows == true ? await _because.RowsWithinAsync(user, RowsWait, cancellationToken).ConfigureAwait(false) : Array.Empty<BecauseRow>();
         return rows.Select(r => new BecauseRowDto(r.Title, Dtos(r.Items, user))).ToList();
     }
 

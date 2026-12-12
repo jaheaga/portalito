@@ -79,6 +79,32 @@ public sealed class BecauseYouWatched
         return kept.Rows ?? Array.Empty<BecauseRow>();
     }
 
+    /// <summary>
+    /// The person's rows for a home that waits on them (the web client's): the ones known, however old -- worked out
+    /// again in the background when old -- and, when none are known yet, the ones a build brings within
+    /// <paramref name="wait"/> (none if it takes longer; it carries on for the next time). A build takes tens of seconds
+    /// on a large server (24 s measured, 2026-12-12), and the web home waited for it whenever its rows were older
+    /// than half an hour.
+    /// </summary>
+    public async Task<IReadOnlyList<BecauseRow>> RowsWithinAsync(User user, TimeSpan wait, CancellationToken cancellationToken)
+    {
+        if (_byUser.ContainsKey(user.Id))
+        {
+            return RowsIfReady(user);
+        }
+
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(wait);
+        try
+        {
+            return await RowsAsync(user, limit.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return Array.Empty<BecauseRow>();
+        }
+    }
+
     /// <summary>The person's rows as last worked out, however old, without working them out again (none if never).</summary>
     public IReadOnlyList<BecauseRow> Kept(User user)
         => _byUser.TryGetValue(user.Id, out var kept) ? kept.Rows : Array.Empty<BecauseRow>();
@@ -106,10 +132,18 @@ public sealed class BecauseYouWatched
     private async Task<IReadOnlyList<BecauseRow>> BuildAndKeepAsync(User user)
     {
         _byUser.TryGetValue(user.Id, out var kept);
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             var rows = await BuildAsync(user, CancellationToken.None).ConfigureAwait(false);
             _byUser[user.Id] = (DateTime.UtcNow, rows);
+            var took = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+            _logger.Log(
+                took >= TimeSpan.FromSeconds(5) ? LogLevel.Information : LogLevel.Debug,
+                "\"Porque viste\" rows for {User} worked out in {Seconds:0.0} s ({Rows} rows)",
+                user.Username,
+                took.TotalSeconds,
+                rows.Count);
             return rows;
         }
         catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException or Portal.PortalException or IOException or OperationCanceledException)
@@ -352,14 +386,33 @@ public sealed class BecauseYouWatched
         return index;
     }
 
+    // A show's TMDB id by its nfo's path, with when the file was written: the index is rebuilt every half hour, and
+    // reading thousands of nfo files each time is most of its cost while hardly any of them change.
+    private static readonly ConcurrentDictionary<string, (DateTime Written, string? Id)> NfoIds = new(StringComparer.Ordinal);
+
     private static string? ShowTmdbId(string folder)
     {
         var nfo = Path.Combine(folder, "tvshow.nfo");
         try
         {
-            return File.Exists(nfo) && XDocument.Load(nfo).Root?.Element(FollowFiles.TmdbElement)?.Value is { Length: > 0 } id ? id : null;
+            var written = File.GetLastWriteTimeUtc(nfo);
+            if (written.Year < 1700)
+            {
+                // No such file.
+                NfoIds.TryRemove(nfo, out _);
+                return null;
+            }
+
+            if (NfoIds.TryGetValue(nfo, out var known) && known.Written == written)
+            {
+                return known.Id;
+            }
+
+            var id = XDocument.Load(nfo).Root?.Element(FollowFiles.TmdbElement)?.Value is { Length: > 0 } read ? read : null;
+            NfoIds[nfo] = (written, id);
+            return id;
         }
-        catch (Exception ex) when (ex is IOException or System.Xml.XmlException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
         {
             return null;
         }
