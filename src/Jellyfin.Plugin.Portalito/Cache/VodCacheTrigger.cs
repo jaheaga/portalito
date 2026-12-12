@@ -18,6 +18,7 @@ public sealed class VodCacheTrigger : IHostedService
     // playing on its own -- must still queue a run, for the episode after it.
     private long _lastStartTicks;
     private long _lastStopTicks;
+    private readonly CancellationTokenSource _stopping = new();
 
     public VodCacheTrigger(ISessionManager sessions, ITaskManager tasks, VodCacheStore store)
     {
@@ -37,6 +38,7 @@ public sealed class VodCacheTrigger : IHostedService
     {
         _sessions.PlaybackStart -= OnStart;
         _sessions.PlaybackStopped -= OnStop;
+        _stopping.Cancel();
         return Task.CompletedTask;
     }
 
@@ -44,11 +46,33 @@ public sealed class VodCacheTrigger : IHostedService
 
     private void OnStop(object? sender, PlaybackStopEventArgs e) => Queue(ref _lastStopTicks);
 
+    /// <summary>
+    /// How long after a start or stop the run is queued: reading what people are watching is seconds of database
+    /// work, kept out of the moment a title is starting.
+    /// </summary>
+    internal static readonly TimeSpan Delay = TimeSpan.FromSeconds(45);
+
+    private async Task QueueLaterAsync()
+    {
+        try
+        {
+            await Task.Delay(Delay, _stopping.Token).ConfigureAwait(false);
+            if (_store.Enabled)
+            {
+                _tasks.QueueScheduledTask<VodCacheTask>();
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // The server is stopping, or the task couldn't be queued: the half-hourly run covers it.
+        }
+    }
+
     private void Queue(ref long stamp)
     {
         if (_store.Enabled && Following.FollowTrigger.ShouldQueue(ref stamp, DateTime.UtcNow.Ticks))
         {
-            _tasks.QueueScheduledTask<VodCacheTask>();
+            _ = QueueLaterAsync();
         }
     }
 }
