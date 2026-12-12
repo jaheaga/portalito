@@ -447,6 +447,30 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         if (stream is not null)
         {
             services.Proxy.SeedVod(contentId, seriesId, stream);
+
+            // A file kept without what the portal says about it gets it now, for its next start.
+            _vodCache?.Tell(contentId, stream);
+        }
+        else if (kept is { } note && DateTimeOffset.UtcNow - (note.ToldAt ?? note.SavedAt) >= KeptNoteFor)
+        {
+            // The portal may list subtitles it didn't have when the file was saved: asked again in the background,
+            // for the next start. This one doesn't wait for it.
+            _ = Task.Run(
+                async () =>
+                {
+                    try
+                    {
+                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                        var told = await services.Portal.ResolveVodAsync(contentId, seriesId, timeout.Token).ConfigureAwait(false);
+                        _vodCache?.Tell(contentId, told);
+                        await _subtitles.LocalCopiesAsync(told.Subtitles ?? Array.Empty<SubtitleFile>(), timeout.Token).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        _logger.LogDebug("Video cache: couldn't ask the portal about {Content} again ({Reason})", contentId, ex.Message);
+                    }
+                },
+                CancellationToken.None);
         }
 
         var url = item.Kind == VodItemKind.Movie
@@ -513,6 +537,9 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
 
         return new[] { source };
     }
+
+    /// <summary>How long what the portal said about a kept title is used before it is asked again (in the background).</summary>
+    internal static readonly TimeSpan KeptNoteFor = TimeSpan.FromHours(24);
 
     private static readonly HashSet<string> KnownContainers = new(StringComparer.Ordinal) { "mp4", "ts" };
 

@@ -20,6 +20,9 @@ public sealed record CachedVod(string ContentId, string SeriesId, string Path, l
 
     /// <summary>Gets the title's subtitle files at the portal, as noted with <see cref="Container"/>.</summary>
     public IReadOnlyList<Portal.SubtitleFile> Subtitles { get; init; } = [];
+
+    /// <summary>Gets when the portal last said it (<see cref="Container"/>, <see cref="Subtitles"/>); null when never.</summary>
+    public DateTimeOffset? ToldAt { get; init; }
 }
 
 /// <summary>How saving a title ended.</summary>
@@ -194,6 +197,25 @@ public sealed class VodCacheStore
 
         changed.ForEach(TryWriteMeta);
     }
+
+    /// <summary>
+    /// Notes what the portal says about a kept title now -- its container and subtitle files -- so its next start
+    /// needs nothing from the portal and offers the subtitles there are today. Nothing happens for a title not kept.
+    /// </summary>
+    public void Tell(string contentId, Portal.VodStream told)
+    {
+        lock (_gate)
+        {
+            var entries = Load();
+            if (entries.TryGetValue(contentId, out var entry))
+            {
+                entries[contentId] = entry = entry with { Container = ContainerOf(told), Subtitles = told.Subtitles ?? [], ToldAt = _clock.GetUtcNow() };
+                TryWriteMeta(entry);
+            }
+        }
+    }
+
+    private static string ContainerOf(Portal.VodStream told) => told.VideoFormat == "ts" ? "ts" : "mp4";
 
     /// <summary>Forgets the kept titles whose file is gone (deleted by hand), so they can be saved again; returns how many.</summary>
     public int Prune()
@@ -377,7 +399,7 @@ public sealed class VodCacheStore
                 _ => (long?)null,
             };
             var type = response.Content.Headers.ContentType?.MediaType;
-            if (size < MinFileBytes || (type is not null && (type.StartsWith("text/", StringComparison.OrdinalIgnoreCase) || type.EndsWith("json", StringComparison.OrdinalIgnoreCase))))
+            if (size < MinFileBytes || (type is not null && (type.Equals("text/html", StringComparison.OrdinalIgnoreCase) || type.Equals("text/plain", StringComparison.OrdinalIgnoreCase) || type.EndsWith("json", StringComparison.OrdinalIgnoreCase))))
             {
                 // An error page with a good status: not the file, and no reason to doubt the part.
                 size = null;
@@ -441,8 +463,9 @@ public sealed class VodCacheStore
         var now = _clock.GetUtcNow();
         var entry = new CachedVod(contentId, seriesId, path, total.Value, now, now, reason)
         {
-            Container = told is null ? null : told.VideoFormat == "ts" ? "ts" : "mp4",
+            Container = told is null ? null : ContainerOf(told),
             Subtitles = told?.Subtitles ?? [],
+            ToldAt = told is null ? null : now,
         };
         TryWriteMeta(entry);
         lock (_gate)
@@ -481,7 +504,7 @@ public sealed class VodCacheStore
                             return true;
                         }
 
-                        if (file.Position == 0 && buffer[0] != TsSync)
+                        if (file.Position == 0 && !LooksLikeVideo(buffer.AsSpan(0, n)))
                         {
                             throw new InvalidDataException("what the CDN sent is not a video file");
                         }
@@ -496,6 +519,10 @@ public sealed class VodCacheStore
             return false;
         }
     }
+
+    /// <summary>Whether a file's first bytes are a video's: an MPEG-TS packet, or an MP4's first box. Too few to tell passes.</summary>
+    internal static bool LooksLikeVideo(ReadOnlySpan<byte> start)
+        => start.Length < 8 || start[0] == TsSync || start[4..8].SequenceEqual("ftyp"u8);
 
     private bool HasRoom(string root, long more)
     {
@@ -525,6 +552,7 @@ public sealed class VodCacheStore
         }
 
         var entries = new Dictionary<string, CachedVod>(StringComparer.Ordinal);
+        var readAll = true;
         try
         {
             if (Directory.Exists(root))
@@ -541,6 +569,7 @@ public sealed class VodCacheStore
                     }
                     catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
                     {
+                        readAll = false;
                         _logger.LogWarning("Video cache: couldn't read {File} ({Reason})", meta, ex.Message);
                     }
                 }
@@ -548,6 +577,7 @@ public sealed class VodCacheStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            readAll = false;
             _logger.LogWarning("Video cache: couldn't read {Root} ({Reason})", root, ex.Message);
         }
 
@@ -555,10 +585,11 @@ public sealed class VodCacheStore
         try
         {
             folder = Directory.Exists(root);
-            if (folder)
+            if (folder && readAll)
             {
                 // A file whose note was never written (a full disk, a stop at the wrong moment) can't be told whole.
-                foreach (var orphan in Directory.EnumerateFiles(root, "*.ts").Where(f => !entries.ContainsKey(System.IO.Path.GetFileNameWithoutExtension(f))))
+                // Only when there is no note at all: one that couldn't be read just now doesn't cost the file.
+                foreach (var orphan in Directory.EnumerateFiles(root, "*.ts").Where(f => !File.Exists(System.IO.Path.ChangeExtension(f, ".json"))))
                 {
                     TryDelete(orphan);
                 }

@@ -33,6 +33,12 @@ public sealed class VodCacheTask : IScheduledTask
     /// <summary>A run ends after this many titles in a row weren't saved: the portal is down, or nothing fits.</summary>
     internal const int GiveUpAfter = 3;
 
+    /// <summary>A title that couldn't be saved is left alone this long, so the same few don't hold up every run.</summary>
+    internal static readonly TimeSpan RetryAfter = TimeSpan.FromHours(2);
+
+    // Since the server started: content id to when it may be tried again.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> NotBefore = new(StringComparer.Ordinal);
+
     private readonly VodCacheStore _store;
     private readonly ILibraryManager _library;
     private readonly IUserManager _users;
@@ -81,14 +87,16 @@ public sealed class VodCacheTask : IScheduledTask
         while (misses < GiveUpAfter)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Wanted(DateTimeOffset.UtcNow) is not { } wanted)
+            if (Wanted(DateTimeOffset.UtcNow) is not { } all)
             {
                 // Not known is not "nobody wants anything": nothing is deleted or left to age on a run that can't tell.
                 break;
             }
 
-            var ids = wanted.Select(w => w.ContentId).ToHashSet(StringComparer.Ordinal);
-            _store.MarkWanted(wanted.ToDictionary(w => w.ContentId, w => w.Reason, StringComparer.Ordinal));
+            // What is playing is wanted -- never deleted under the player -- but not fetched for being played.
+            var ids = all.Select(w => w.ContentId).ToHashSet(StringComparer.Ordinal);
+            _store.MarkWanted(all.ToDictionary(w => w.ContentId, w => w.Reason, StringComparer.Ordinal));
+            var wanted = all.Where(w => w.Reason != VodCachePlan.Playing).ToList();
             foreach (var old in VodCachePlan.Expired(_store.Entries(), ids, DateTimeOffset.UtcNow))
             {
                 dropped += _store.Remove(old.ContentId) ? 1 : 0;
@@ -101,7 +109,8 @@ public sealed class VodCacheTask : IScheduledTask
             }
 
             var kept = _store.Entries().Select(e => e.ContentId).ToHashSet(StringComparer.Ordinal);
-            if (wanted.FirstOrDefault(w => !kept.Contains(w.ContentId) && !failed.Contains(w.ContentId)) is not { } next)
+            var now = DateTimeOffset.UtcNow;
+            if (wanted.FirstOrDefault(w => !kept.Contains(w.ContentId) && !failed.Contains(w.ContentId) && !(NotBefore.TryGetValue(w.ContentId, out var at) && now < at)) is not { } next)
             {
                 break;
             }
@@ -127,13 +136,17 @@ public sealed class VodCacheTask : IScheduledTask
             {
                 saved++;
                 misses = 0;
+                NotBefore.TryRemove(next.ContentId, out _);
             }
             else
             {
                 // Not again this run: the next one tries it (a part file carries on from where it stopped). One that
                 // doesn't fit doesn't stop the rest: a smaller title after it may.
                 failed.Add(next.ContentId);
-                misses++;
+                NotBefore[next.ContentId] = DateTimeOffset.UtcNow + RetryAfter;
+
+                // Only what looks like the portal or CDN being down ends the run early.
+                misses += result == VodSaveResult.Failed ? 1 : 0;
             }
 
             progress.Report(100.0 * (wanted.Count(w => kept.Contains(w.ContentId)) + (result == VodSaveResult.Saved ? 1 : 0)) / Math.Max(1, wanted.Count));
@@ -186,15 +199,15 @@ public sealed class VodCacheTask : IScheduledTask
             // The episode after what is playing this minute goes first: it should be on disk before this one ends, and
             // an episode just started has no resume point yet. The one playing isn't fetched for being played -- it
             // is already coming from the portal.
-            var afterPlaying = _sessions.Sessions
+            var playing = _sessions.Sessions
                 .Select(session => session.NowPlayingItem?.Id)
                 .OfType<Guid>()
                 .Distinct()
                 .Select(id => _library.GetItemById(id))
-                .OfType<Episode>()
-                .Where(episode => Want(episode, VodCachePlan.InProgress) is not null)
-                .Select(EpisodeAfter)
+                .Where(item => Want(item, VodCachePlan.Playing) is not null)
+                .Select(item => item!)
                 .ToList();
+            var afterPlaying = playing.OfType<Episode>().Select(EpisodeAfter).ToList();
             var inProgress = new List<(BaseItem Item, DateTime Played)>();
             var next = new List<BaseItem>();
             foreach (var user in FollowLibrary.AllUsers(_users).Where(user => IsActive(user.LastActivityDate, since)))
@@ -224,7 +237,8 @@ public sealed class VodCacheTask : IScheduledTask
                 afterPlaying.Select(item => Want(item, VodCachePlan.After)).OfType<WantedVod>(),
                 progress.Select(item => Want(item, VodCachePlan.InProgress)).OfType<WantedVod>(),
                 progress.OfType<Episode>().Select(EpisodeAfter).Select(item => Want(item, VodCachePlan.After)).OfType<WantedVod>(),
-                next.Select(item => Want(item, VodCachePlan.Next)).OfType<WantedVod>());
+                next.Select(item => Want(item, VodCachePlan.Next)).OfType<WantedVod>(),
+                playing.Select(item => Want(item, VodCachePlan.Playing)).OfType<WantedVod>());
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {

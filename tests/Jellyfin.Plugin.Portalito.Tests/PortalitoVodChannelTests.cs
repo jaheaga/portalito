@@ -491,6 +491,15 @@ public sealed class PortalitoVodChannelTests : IDisposable
             Assert.Contains("/Portalito/vod/MOVIE1", source.Path);
 
             // Kept without what the portal said about it (an older note): the start asks the portal as before.
+            await store.SaveAsync(
+                "MOVIE2",
+                string.Empty,
+                "asked",
+                (_, _) => Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(file) }),
+                default);
+            await Assert.ThrowsAsync<PortalException>(() => channel.GetChannelItemMediaInfo("mov:MOVIE2", default));
+
+            // And with the setting off nothing is taken from disk.
             config.VodCache = false;
             await Assert.ThrowsAsync<PortalException>(() => channel.GetChannelItemMediaInfo("mov:MOVIE1", default));
         }

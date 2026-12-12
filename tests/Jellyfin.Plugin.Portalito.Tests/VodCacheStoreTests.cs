@@ -349,7 +349,7 @@ public sealed class VodCacheStoreTests : IDisposable
         Assert.Equal(part, new FileInfo(Path.Combine(_root, "abc123.part")).Length);
 
         // No type to go by: what arrives doesn't start like a video file.
-        Assert.Equal(VodSaveResult.Failed, await store.SaveAsync("other", string.Empty, "asked", (_, _) => Task.FromResult(Page("application/octet-stream", new byte[5000])), CancellationToken.None));
+        Assert.Equal(VodSaveResult.Failed, await store.SaveAsync("other", string.Empty, "asked", (_, _) => Task.FromResult(Page("application/octet-stream", Enumerable.Repeat((byte)'<', 5000).ToArray())), CancellationToken.None));
         Assert.Null(store.Find("other"));
 
         var real = Store();
@@ -390,6 +390,42 @@ public sealed class VodCacheStoreTests : IDisposable
         Assert.Equal("http://subs.test/a.srt", Assert.Single(store.Find("abc123")!.Subtitles).Url);
         Assert.Null(store.Find("bare")!.Container);
         Assert.Empty(store.Find("bare")!.Subtitles);
+    }
+
+    [Fact]
+    public async Task A_kept_title_is_told_what_the_portal_says_later()
+    {
+        await Store().SaveAsync("bare", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None);
+        var store = Store();
+
+        _clock.Now += TimeSpan.FromHours(1);
+        store.Tell("bare", new Portal.VodStream("M", "h", "a", "l", null, null, [new Portal.SubtitleFile("en", "http://subs.test/b.vtt", "vtt")]));
+        store.Tell("not-kept", new Portal.VodStream("M", "h", "a", "l", null, "ts"));
+
+        var kept = Store().Find("bare")!;
+        Assert.Equal("mp4", kept.Container);
+        Assert.Single(kept.Subtitles);
+        Assert.Equal(_clock.Now, kept.ToldAt);
+        Assert.Single(Store().Entries());
+    }
+
+    [Fact]
+    public void A_video_starts_like_a_transport_stream_or_an_mp4()
+    {
+        Assert.True(VodCacheStore.LooksLikeVideo([0x47, 1, 2, 3, 4, 5, 6, 7, 8]));
+        Assert.True(VodCacheStore.LooksLikeVideo([0, 0, 0, 0x20, (byte)'f', (byte)'t', (byte)'y', (byte)'p', 1]));
+        Assert.False(VodCacheStore.LooksLikeVideo("<!DOCTYPE html>"u8));
+        Assert.True(VodCacheStore.LooksLikeVideo([1, 2]));
+    }
+
+    [Fact]
+    public async Task A_note_that_cannot_be_read_does_not_cost_the_file()
+    {
+        await Store().SaveAsync("abc123", string.Empty, "asked", Cdn(Bytes(100), []), CancellationToken.None);
+        File.WriteAllText(Path.Combine(_root, "abc123.json"), "{ not json");
+
+        Assert.Empty(Store().Entries());
+        Assert.True(File.Exists(Path.Combine(_root, "abc123.ts")));
     }
 
     [Fact]

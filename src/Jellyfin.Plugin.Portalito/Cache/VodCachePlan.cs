@@ -15,6 +15,9 @@ public static class VodCachePlan
     /// <summary>Somebody's next episode.</summary>
     public const string Next = "next";
 
+    /// <summary>It is playing right now: kept if it is on disk, not fetched for it.</summary>
+    public const string Playing = "playing";
+
     /// <summary>An administrator asked for it.</summary>
     public const string Asked = "asked";
 
