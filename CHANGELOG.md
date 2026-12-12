@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.5.2 — 2026-12-11
+
+### Fixed
+
+- **A title you watched no longer waits a day to be marked on a copy that just arrived** (`ShareWatchState`). A title
+  added to another library, or to your "Para ti" when it is rebuilt, was a new copy with no mark until the daily pass:
+  watched shows were offered again as unwatched. The pass over what arrived now runs ten minutes after titles stop
+  being added.
+- **The daily pass is made up on a start when it was missed.** A server that was restarting at its hour skipped it
+  until the next day.
+- **A movie or episode watched from the channel's own folders is marked on its library copies.** The channel's item
+  carries no provider id, so its copies weren't found; they are now told by the portal id in its channel id. What was
+  already watched that way is carried over on the next pass. "Next Up" likewise leaves out an episode that is in
+  progress on the channel's item.
+
 ## 1.3.5.1 — 2026-12-11
 
 ### Changed

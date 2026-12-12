@@ -65,6 +65,21 @@ public sealed class CopyIndex
         }
 
         var kind = item.GetBaseItemKind();
+        if (item.SourceType == SourceType.Channel && ChannelPortalId(kind, item.ExternalId) is { } portalId)
+        {
+            // The channel's own item of a title (played from the channel's folders, a search result): it carries no
+            // provider id, only the portal's id in its channel id. Its copies are the library copies with that id, and
+            // theirs (the same episode in the show's other copies, a local file).
+            var direct = WithProviderId(kind, FollowFiles.ProviderKey, portalId);
+            Add(direct);
+            foreach (var inLibrary in direct.Where(d => d.SourceType != SourceType.Channel))
+            {
+                Add(Of(inLibrary));
+            }
+
+            return found.Values.ToList();
+        }
+
         if (kind is BaseItemKind.Movie)
         {
             Add(WithProviderId(kind, FollowFiles.ProviderKey, item.GetProviderId(FollowFiles.ProviderKey)));
@@ -95,6 +110,13 @@ public sealed class CopyIndex
 
         return found.Values.ToList();
     }
+
+    /// <summary>The portal id a channel item's library copies carry: a movie's content id, an episode's own id; null for anything else.</summary>
+    internal static string? ChannelPortalId(BaseItemKind kind, string? externalId)
+        => !Catalog.VodItemId.TryParse(externalId, out var id) ? null
+            : kind is BaseItemKind.Movie && id.Kind is Catalog.VodItemKind.Movie ? id.Primary
+            : kind is BaseItemKind.Episode && id.Kind is Catalog.VodItemKind.Episode ? id.Secondary
+            : null;
 
     private IReadOnlyList<BaseItem> WithProviderId(BaseItemKind kind, string provider, string? id)
         => id is { Length: > 0 }

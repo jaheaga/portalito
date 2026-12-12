@@ -1,3 +1,4 @@
+using Jellyfin.Data.Enums;
 using Jellyfin.Plugin.Portalito.Following;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Model.Entities;
@@ -179,5 +180,41 @@ public sealed class WatchShareTests
         Assert.True(back.Saved.Played);
         Assert.Equal(Aired, back.Saved.LastPlayedDate);
         Assert.Equal(2, back.Saved.PlayCount);
+    }
+
+    [Fact]
+    public void A_channel_item_is_matched_to_its_library_copies_by_the_portal_id_in_its_channel_id()
+    {
+        Assert.Equal("AAA111", CopyIndex.ChannelPortalId(BaseItemKind.Movie, "mov:AAA111"));
+        Assert.Equal("EEE222", CopyIndex.ChannelPortalId(BaseItemKind.Episode, "epi:SSS111:EEE222"));
+
+        // Not a title's id, or the other kind's.
+        Assert.Null(CopyIndex.ChannelPortalId(BaseItemKind.Movie, "epi:SSS111:EEE222"));
+        Assert.Null(CopyIndex.ChannelPortalId(BaseItemKind.Episode, "mov:AAA111"));
+        Assert.Null(CopyIndex.ChannelPortalId(BaseItemKind.Movie, null));
+        Assert.Null(CopyIndex.ChannelPortalId(BaseItemKind.Movie, "cat:3"));
+    }
+
+    [Fact]
+    public void A_pass_is_queued_on_a_start_only_when_the_daily_one_was_missed()
+    {
+        var now = new DateTime(2026, 5, 10, 12, 0, 0, DateTimeKind.Utc);
+
+        Assert.True(WatchShare.Missed(now.AddHours(-30).ToString("o"), now));
+        Assert.True(WatchShare.Missed(now.AddHours(-24).ToString("o"), now)); // down at its hour, back a minute later
+        Assert.False(WatchShare.Missed(now.AddHours(-20).ToString("o"), now));
+        Assert.False(WatchShare.Missed(null, now));        // no first pass yet: queued on its own
+        Assert.False(WatchShare.Missed("not a date", now));
+    }
+
+    [Fact]
+    public void The_pass_over_arrivals_waits_for_additions_to_stop_but_not_past_the_cap()
+    {
+        var since = new DateTime(2026, 5, 10, 4, 0, 0, DateTimeKind.Utc);
+
+        Assert.Equal(WatchShare.ArrivalsWait, WatchShare.WaitFor(since, since));
+        Assert.Equal(WatchShare.ArrivalsWait, WatchShare.WaitFor(since, since.AddMinutes(30)));
+        Assert.Equal(TimeSpan.FromMinutes(4), WatchShare.WaitFor(since, since.AddMinutes(56)));
+        Assert.Equal(TimeSpan.Zero, WatchShare.WaitFor(since, since.AddHours(2)));
     }
 }
