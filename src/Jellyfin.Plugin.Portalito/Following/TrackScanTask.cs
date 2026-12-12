@@ -79,6 +79,7 @@ public sealed class TrackScanTask : IScheduledTask
         // Listing what is left reads the whole library: not while somebody is watching either.
         if (!await WaitUntilQuietAsync(started, cancellationToken).ConfigureAwait(false))
         {
+            _logger.LogInformation("Track scan: somebody was watching all night; nothing read");
             return;
         }
 
@@ -168,11 +169,17 @@ public sealed class TrackScanTask : IScheduledTask
             {
                 ready = (ready ?? false) | await _preparer.PrepareAsync(copy, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+            catch (Exception ex) when (ex is not OutOfMemoryException && !(ex is OperationCanceledException && cancellationToken.IsCancellationRequested))
             {
                 // Noted as a title that couldn't be read, so it isn't first in line again tomorrow.
                 _logger.LogWarning("Track scan: reading {Path} failed ({Reason})", copy.Path, ex.Message);
                 ready ??= false;
+            }
+
+            if (ready == false)
+            {
+                // Its other copies would only ask the portal for the same title again.
+                break;
             }
         }
 

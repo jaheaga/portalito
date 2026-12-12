@@ -64,24 +64,21 @@ public sealed class TrackStore
             return;
         }
 
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(new Saved(kept.At, tracks.RunTimeTicks, tracks.Bitrate, kept.Tracks.Streams.ToList()), JsonDefaults.Options));
             File.Move(temp, path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            foreach (var left in Directory.Exists(Path.GetDirectoryName(path)) ? Directory.GetFiles(Path.GetDirectoryName(path)!, Path.GetFileName(path) + ".*.tmp") : [])
+            try
             {
-                try
-                {
-                    File.Delete(left);
-                }
-                catch (Exception again) when (again is IOException or UnauthorizedAccessException)
-                {
-                }
+                File.Delete(temp);
+            }
+            catch (Exception again) when (again is IOException or UnauthorizedAccessException)
+            {
             }
         }
     }
@@ -90,8 +87,17 @@ public sealed class TrackStore
     {
         if (_memory.Count >= MemoryLimit)
         {
-            // Rare, and everything is on disk: start the memory over rather than track what was used last.
-            _memory.Clear();
+            // Rare. What is on disk is dropped from memory (it is read again when asked for); what lives only in
+            // memory -- the IPTV titles -- stays unless it alone fills it.
+            foreach (var known in _memory.Keys.Where(k => PathOf(k) is not null).ToList())
+            {
+                _memory.TryRemove(known, out _);
+            }
+
+            if (_memory.Count >= MemoryLimit)
+            {
+                _memory.Clear();
+            }
         }
 
         _memory[key] = kept;
