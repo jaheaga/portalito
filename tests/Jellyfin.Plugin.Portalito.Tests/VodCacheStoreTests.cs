@@ -241,6 +241,21 @@ public sealed class VodCacheStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Marking_a_title_wanted_is_remembered_across_a_restart()
+    {
+        var store = Store();
+        await store.SaveAsync("abc123", string.Empty, "next", Cdn(Bytes(100), []), CancellationToken.None);
+        Assert.Equal(_clock.Now, store.Entries().Single().WantedAt);
+
+        _clock.Now += TimeSpan.FromHours(3);
+        store.MarkWanted(new Dictionary<string, string> { ["abc123"] = "progress", ["not-kept"] = "next" });
+
+        var kept = Store().Entries().Single();
+        Assert.Equal(_clock.Now, kept.WantedAt);
+        Assert.Equal("progress", kept.Reason);
+    }
+
+    [Fact]
     public async Task Two_saves_of_one_title_share_one_download()
     {
         var store = Store();

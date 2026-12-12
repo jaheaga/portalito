@@ -1,0 +1,201 @@
+using Jellyfin.Data.Enums;
+using Jellyfin.Database.Implementations.Entities;
+using Jellyfin.Plugin.Portalito.Following;
+using MediaBrowser.Controller.Dto;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Entities.TV;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.TV;
+using MediaBrowser.Model.Querying;
+using MediaBrowser.Model.Tasks;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.Portalito.Cache;
+
+/// <summary>
+/// Keeps on disk (<see cref="VodCacheStore"/>, setting <c>VodCache</c>) the portal titles people are about to play:
+/// what each person active lately is part-way through, the episode after it, and their next episodes. One download at
+/// a time, most pressing first, and the list is read again after each one, so an episode somebody just started comes
+/// before older ones. A kept title nobody has a use for any more is deleted after
+/// <see cref="VodCachePlan.KeepUnwanted"/>, or sooner when a wanted one needs its room.
+/// </summary>
+public sealed class VodCacheTask : IScheduledTask
+{
+    /// <summary>How many titles in progress count per person, most recent first.</summary>
+    internal const int InProgressPerUser = 10;
+
+    /// <summary>How many next episodes count per person.</summary>
+    internal const int NextPerUser = 10;
+
+    private readonly VodCacheStore _store;
+    private readonly ILibraryManager _library;
+    private readonly IUserManager _users;
+    private readonly ITVSeriesManager _tvSeries;
+    private readonly IPortalitoServicesProvider _services;
+    private readonly ILogger<VodCacheTask> _logger;
+
+    public VodCacheTask(VodCacheStore store, ILibraryManager library, IUserManager users, ITVSeriesManager tvSeries, IPortalitoServicesProvider services, ILogger<VodCacheTask> logger)
+    {
+        _store = store;
+        _library = library;
+        _users = users;
+        _tvSeries = tvSeries;
+        _services = services;
+        _logger = logger;
+    }
+
+    public string Name => "Guardar títulos Portalito en disco";
+
+    public string Key => "PortalitoVideoCache";
+
+    public string Description => "Guarda en el disco del servidor lo que cada persona tiene a medias y su siguiente episodio, para que empiece al instante.";
+
+    public string Category => "Portalito";
+
+    public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[]
+    {
+        new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromMinutes(30).Ticks },
+    };
+
+    public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
+    {
+        if (!_store.Enabled)
+        {
+            return;
+        }
+
+        var failed = new HashSet<string>(StringComparer.Ordinal);
+        var saved = 0;
+        var dropped = 0;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var wanted = Wanted(DateTimeOffset.UtcNow);
+            var ids = wanted.Select(w => w.ContentId).ToHashSet(StringComparer.Ordinal);
+            _store.MarkWanted(wanted.ToDictionary(w => w.ContentId, w => w.Reason, StringComparer.Ordinal));
+            foreach (var old in VodCachePlan.Expired(_store.Entries(), ids, DateTimeOffset.UtcNow))
+            {
+                dropped += _store.Remove(old.ContentId) ? 1 : 0;
+            }
+
+            var kept = _store.Entries().Select(e => e.ContentId).ToHashSet(StringComparer.Ordinal);
+            if (wanted.FirstOrDefault(w => !kept.Contains(w.ContentId) && !failed.Contains(w.ContentId)) is not { } next)
+            {
+                break;
+            }
+
+            var result = await SaveAsync(next, cancellationToken).ConfigureAwait(false);
+            while (result == VodSaveResult.NoRoom && VodCachePlan.Victim(_store.Entries(), ids) is { } victim && _store.Remove(victim.ContentId))
+            {
+                dropped++;
+                result = await SaveAsync(next, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (result == VodSaveResult.Off)
+            {
+                break;
+            }
+
+            if (result == VodSaveResult.Saved)
+            {
+                saved++;
+            }
+            else
+            {
+                // Not again this run: the next one tries it (a part file carries on from where it stopped).
+                failed.Add(next.ContentId);
+                if (result == VodSaveResult.NoRoom)
+                {
+                    // Everything kept is wanted, and the list is most pressing first: nothing after it fits either.
+                    break;
+                }
+            }
+
+            progress.Report(100.0 * (wanted.Count - wanted.Count(w => !kept.Contains(w.ContentId)) + saved) / Math.Max(1, wanted.Count));
+        }
+
+        if (saved > 0 || dropped > 0 || failed.Count > 0)
+        {
+            _logger.LogInformation(
+                "Video cache: {Saved} saved, {Dropped} deleted, {Failed} not saved this time; {Kept} kept, {Gb:0.0} GB",
+                saved,
+                dropped,
+                failed.Count,
+                _store.Entries().Count,
+                _store.UsedBytes() / (1024.0 * 1024 * 1024));
+        }
+    }
+
+    private Task<VodSaveResult> SaveAsync(WantedVod wanted, CancellationToken cancellationToken)
+    {
+        var services = _services.Get();
+        return _store.SaveAsync(
+            wanted.ContentId,
+            wanted.SeriesId,
+            wanted.Reason,
+            (range, ct) => services.Proxy.OpenVodAsync(wanted.ContentId, wanted.SeriesId, HttpMethod.Get, range, null, ct),
+            cancellationToken);
+    }
+
+    /// <summary>What is worth keeping right now, most pressing first; empty when it can't be read.</summary>
+    private IReadOnlyList<WantedVod> Wanted(DateTimeOffset now)
+    {
+        try
+        {
+            var since = now.UtcDateTime - TimeSpan.FromDays(Math.Max(1, Plugin.Instance?.Configuration.VodCacheActiveDays ?? 30));
+            var inProgress = new List<(BaseItem Item, DateTime Played)>();
+            var next = new List<BaseItem>();
+            foreach (var user in FollowLibrary.AllUsers(_users).Where(user => IsActive(user.LastActivityDate, since)))
+            {
+                var resumable = _library.GetItemList(new InternalItemsQuery(user)
+                {
+                    IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Episode },
+                    IsResumable = true,
+                    Recursive = true,
+                    OrderBy = new[] { (ItemSortBy.DatePlayed, Jellyfin.Database.Implementations.Enums.SortOrder.Descending) },
+                    Limit = InProgressPerUser,
+                });
+                inProgress.AddRange(resumable.Select(item => (item, user.LastActivityDate ?? since)));
+                next.AddRange(_tvSeries.GetNextUp(
+                    new NextUpQuery { User = user, Limit = NextPerUser, NextUpDateCutoff = since, EnableTotalRecordCount = false },
+                    new DtoOptions(false)).Items);
+            }
+
+            // Whoever was here last comes first.
+            var progress = inProgress.OrderByDescending(p => p.Played).Select(p => p.Item).ToList();
+            return VodCachePlan.Order(
+                progress.Select(item => Want(item, VodCachePlan.InProgress)).OfType<WantedVod>(),
+                progress.OfType<Episode>().Select(EpisodeAfter).Select(item => Want(item, VodCachePlan.After)).OfType<WantedVod>(),
+                next.Select(item => Want(item, VodCachePlan.Next)).OfType<WantedVod>());
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        {
+            _logger.LogWarning(ex, "Video cache: couldn't read what people are watching");
+            return Array.Empty<WantedVod>();
+        }
+    }
+
+    /// <summary>Whether a person last seen at <paramref name="lastActivity"/> counts (never seen doesn't).</summary>
+    internal static bool IsActive(DateTime? lastActivity, DateTime since) => lastActivity is { } at && at >= since;
+
+    private static WantedVod? Want(BaseItem? item, string reason)
+        => item is not null && (PlaybackWarmUp.PortalIds(item, mirrored: true) ?? PlaybackWarmUp.PortalIds(item, mirrored: false)) is { } ids
+            && VodCacheStore.IsSafeId(ids.ContentId)
+            ? new WantedVod(ids.ContentId, ids.SeriesId, reason)
+            : null;
+
+    /// <summary>The episode after <paramref name="episode"/> in its own copy of the series (same folder or channel); null for the last one.</summary>
+    private Episode? EpisodeAfter(Episode episode)
+    {
+        if (episode.SeriesId.Equals(Guid.Empty))
+        {
+            return null;
+        }
+
+        var at = (episode.ParentIndexNumber ?? 0, episode.IndexNumber ?? 0);
+        return _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Episode }, AncestorIds = new[] { episode.SeriesId } })
+            .OfType<Episode>()
+            .Where(e => (e.ParentIndexNumber ?? 0, e.IndexNumber ?? 0).CompareTo(at) > 0)
+            .MinBy(e => (e.ParentIndexNumber ?? 0, e.IndexNumber ?? 0));
+    }
+}

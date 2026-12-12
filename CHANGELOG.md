@@ -7,9 +7,11 @@
 - **Whole titles can be kept on the server's disk and played from there** (`VodCache`, off by default). A title whose
   file is complete starts without a portal call or the CDN, and seeking is a local read; it works the same on the web
   and with the direct playlist. A file still downloading is never played, and a download that breaks carries on from
-  where it stopped. In this version a title is kept only when an administrator asks
-  (`POST /Portalito/Admin/VideoCache/Save?itemId=`). `VodCacheMaxGb` (150) limits the disk used, nothing is saved when
-  the disk would be left with less than 50 GB free, and `VodCachePath` chooses the folder. The settings page shows what
+  where it stopped. A task (every 30 minutes, and when somebody starts or stops a title) keeps what each person active
+  in the last `VodCacheActiveDays` (30) is part-way through, the episode after it and their next episodes, one
+  download at a time, and deletes a kept title nobody needs any more after two days. `VodCacheMaxGb` (150) limits the
+  disk used, nothing is saved when the disk would be left with less than 50 GB free, and `VodCachePath` chooses the
+  folder. The settings page shows what
   is kept and can delete it.
 
 ## 1.3.5.2 — 2026-12-11

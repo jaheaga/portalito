@@ -7,7 +7,11 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.Portalito.Cache;
 
 /// <summary>One title's file kept on disk.</summary>
-public sealed record CachedVod(string ContentId, string SeriesId, string Path, long Length, DateTimeOffset SavedAt, DateTimeOffset LastUsed, string Reason);
+public sealed record CachedVod(string ContentId, string SeriesId, string Path, long Length, DateTimeOffset SavedAt, DateTimeOffset LastUsed, string Reason)
+{
+    /// <summary>Gets when somebody last had a use for it (in progress, up next...); it is deleted some time after.</summary>
+    public DateTimeOffset WantedAt { get; init; } = SavedAt;
+}
 
 /// <summary>How saving a title ended.</summary>
 public enum VodSaveResult
@@ -135,6 +139,31 @@ public sealed class VodCacheStore
         }
 
         return entry;
+    }
+
+    /// <summary>
+    /// Notes that the kept titles in <paramref name="wanted"/> (content id to why) still have a use, as of now. Written
+    /// to disk at most every <see cref="TouchEvery"/> per title, or when the reason changes.
+    /// </summary>
+    public void MarkWanted(IReadOnlyDictionary<string, string> wanted)
+    {
+        var now = _clock.GetUtcNow();
+        var changed = new List<CachedVod>();
+        lock (_gate)
+        {
+            var entries = Load();
+            foreach (var (contentId, reason) in wanted)
+            {
+                if (entries.TryGetValue(contentId, out var entry)
+                    && (now - entry.WantedAt >= TouchEvery || !string.Equals(entry.Reason, reason, StringComparison.Ordinal)))
+                {
+                    entries[contentId] = entry = entry with { WantedAt = now, Reason = reason };
+                    changed.Add(entry);
+                }
+            }
+        }
+
+        changed.ForEach(TryWriteMeta);
     }
 
     /// <summary>Every complete file, whatever the setting says (so a cache turned off can still be listed and emptied).</summary>
