@@ -167,6 +167,7 @@ public sealed partial class PortalClient : IStreamResolver
         CancellationToken cancellationToken,
         JsonObject? deviceOverride = null)
     {
+        PortalMeter.Add(PortalMeter.Api, path);
         var body = new JsonObject();
         if (baseFields)
         {
@@ -851,6 +852,7 @@ public sealed partial class PortalClient : IStreamResolver
     /// <summary>play_vod + get_slb → the cfl CDN entry, license and media code for a VOD item.</summary>
     public async Task<VodStream> ResolveVodAsync(string contentId, string seriesContentId = "", CancellationToken cancellationToken = default)
     {
+        PortalMeter.Add(PortalMeter.Permit, PortalMeter.Feature ?? "proxy");
         var play = (await PlayVodAsync(contentId, seriesContentId, cancellationToken: cancellationToken).ConfigureAwait(false)).Require();
         var episode = (play["episodeList"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault();
         var movie = SelectBestMovie(episode?["totalMovieList"] as JsonArray);

@@ -98,6 +98,7 @@ public sealed class PlaybackWarmUp
     {
         try
         {
+            using var asking = Portal.PortalMeter.As("warm-up");
             using var timeout = new CancellationTokenSource(ResolveTimeout);
             var services = _services.Get();
             var stream = await services.Portal.ResolveVodAsync(contentId, seriesId, timeout.Token).ConfigureAwait(false);
@@ -147,6 +148,8 @@ public sealed class PlaybackWarmUp
             {
                 read += n;
             }
+
+            Portal.PortalMeter.AddCdnBytes("warm-up", read);
         }
 
         return response.Content.Headers.ContentRange?.Length;

@@ -138,6 +138,8 @@ public sealed class ImageStore
                 _downloaded++;
             }
 
+            Portal.PortalMeter.Add(Portal.PortalMeter.Images, fromDisk ? "disk" : "downloaded");
+
             var now = _clock.GetUtcNow();
             if (now - _reported < ReportEvery)
             {

@@ -1069,7 +1069,8 @@ public sealed partial class PortalitoProxyService
         HttpMethod method,
         string? range,
         string? ifRange,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? reader = null)
     {
         RequireSafeId(contentId);
         var key = contentId + "|" + seriesId;
@@ -1111,6 +1112,11 @@ public sealed partial class PortalitoProxyService
                 _vod.Invalidate(key, session);
                 _resolver.ForgetVodRoute();
                 continue;
+            }
+
+            if (method == HttpMethod.Get)
+            {
+                PortalMeter.Add(PortalMeter.CdnRequests, PortalMeter.Feature ?? reader);
             }
 
             return response;

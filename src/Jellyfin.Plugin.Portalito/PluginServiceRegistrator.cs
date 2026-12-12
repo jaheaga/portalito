@@ -104,6 +104,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
             () => Plugin.Instance?.Configuration ?? new Configuration.PluginConfiguration(),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<Cache.VodCacheStore>()));
         serviceCollection.AddHostedService<Cache.VodCacheTrigger>();
+        // What is asked of the portal and its CDN, by who asks, written to the log every hour.
+        serviceCollection.AddHostedService<Portal.PortalMeterLog>();
         // Subtitles inside the stream for the people chosen, so they keep step with the picture after a jump.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.StreamSubtitlesFilter>());
         // Each Portalito title once in search (the channel's item and its copies in the home-screen libraries are one title).

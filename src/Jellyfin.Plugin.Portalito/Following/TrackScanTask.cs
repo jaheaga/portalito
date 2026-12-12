@@ -209,6 +209,7 @@ public sealed class TrackScanTask : IScheduledTask
     /// </summary>
     private async Task<(bool? Ready, bool Silent)> ReadAsync(TrackScanTitle title, CancellationToken cancellationToken)
     {
+        using var asking = Portal.PortalMeter.As("track-scan");
         bool? ready = null;
         foreach (var id in title.Copies)
         {

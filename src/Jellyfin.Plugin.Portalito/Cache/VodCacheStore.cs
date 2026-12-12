@@ -258,6 +258,7 @@ public sealed class VodCacheStore
         {
             try
             {
+                using var asking = Portal.PortalMeter.As("cache-note");
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
                 var told = await resolve(timeout.Token).ConfigureAwait(false);
                 Tell(kept.ContentId, told);
@@ -574,6 +575,7 @@ public sealed class VodCacheStore
                         }
 
                         await file.WriteAsync(buffer.AsMemory(0, n), cancellationToken).ConfigureAwait(false);
+                        Portal.PortalMeter.AddCdnBytes("cache", n);
                     }
                 }
             }

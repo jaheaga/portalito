@@ -32,6 +32,9 @@ public class PortalitoProxyController : ControllerBase
 
     private readonly Cache.VodCacheStore? _vodCache;
 
+    // Who is reading a portal title's file in this request, for the count of what is read from the CDN; null otherwise.
+    private string? _cdnReader;
+
     public PortalitoProxyController(IPortalitoServicesProvider provider, ILogger<PortalitoProxyController> logger, Following.KeyframeIndexes? keyframes = null, Cache.VodCacheStore? vodCache = null)
     {
         _vodCache = vodCache;
@@ -266,8 +269,10 @@ public class PortalitoProxyController : ControllerBase
 
     private async Task<IActionResult> RelayVodAsync(PortalitoServices services, string contentId, string seriesId, CancellationToken cancellationToken, string contentType = "video/mp4")
     {
+        var reader = Portal.PortalMeter.Reader(Request.Headers.UserAgent.ToString());
         if (_vodCache?.Find(contentId) is { } kept)
         {
+            Portal.PortalMeter.Add(Portal.PortalMeter.DiskRequests, reader);
             // The whole file is on this server's disk: no portal, no CDN. Ranges (seeking, the HLS parts) are served by
             // the framework; the type is the CDN's own for these files. ffmpeg reads in bursts and stops for minutes:
             // Kestrel's minimum send rate would cut the file short (see RelayAsync).
@@ -279,6 +284,7 @@ public class PortalitoProxyController : ControllerBase
             return PhysicalFile(kept.Path, kept.Container == "mp4" ? "video/mp4" : MpegTs, enableRangeProcessing: true);
         }
 
+        _cdnReader = reader;
         var method = HttpMethods.IsHead(Request.Method) ? HttpMethod.Head : HttpMethod.Get;
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var upstream = await services.Proxy.OpenVodAsync(
@@ -287,7 +293,8 @@ public class PortalitoProxyController : ControllerBase
             method,
             Request.Headers.Range.ToString(),
             Request.Headers.IfRange.ToString(),
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            reader).ConfigureAwait(false);
         var waited = System.Diagnostics.Stopwatch.GetElapsedTime(started);
         if (waited >= SlowVodOpen)
         {
@@ -300,7 +307,7 @@ public class PortalitoProxyController : ControllerBase
             contentType,
             forwardRangeHeaders: true,
             cancellationToken,
-            (range, ct) => services.Proxy.OpenVodAsync(contentId, seriesId, HttpMethod.Get, range, null, ct)).ConfigureAwait(false);
+            (range, ct) => services.Proxy.OpenVodAsync(contentId, seriesId, HttpMethod.Get, range, null, ct, reader)).ConfigureAwait(false);
     }
 
     // The container extension is in the PATH (xvod/{id}.{ext}) so ffmpeg can detect the format; the kind, expiry and
@@ -648,6 +655,10 @@ public class PortalitoProxyController : ControllerBase
                 HttpContext.Items[StreamingKey] = true;
                 await Response.Body.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                 position += read;
+                if (_cdnReader is not null)
+                {
+                    Portal.PortalMeter.AddCdnBytes(_cdnReader, read);
+                }
             }
         }
         finally
