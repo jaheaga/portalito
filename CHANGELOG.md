@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.9.6 — 2026-12-12
+
+### Changed
+
+- **The "Comedia" row leaves out horror and animation.** Horror comedies ("Boda sangrienta", a slasher at a summer
+  camp) read as horror in a comedy row, and animated films (PAW Patrol, Minions, Hoppers…) filled much of it while they
+  have their own "Animación" row. The row's TMDB list now excludes both genres; live-action family comedies stay. The
+  library follows at the next nightly sync.
+
 ## 1.3.9.5 — 2026-12-12
 
 ### Fixed
