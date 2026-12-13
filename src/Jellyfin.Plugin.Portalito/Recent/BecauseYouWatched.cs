@@ -50,6 +50,7 @@ public sealed class BecauseYouWatched
     private readonly ILogger<BecauseYouWatched> _logger;
     private readonly ConcurrentDictionary<Guid, (DateTime At, IReadOnlyList<BecauseRow> Rows)> _byUser = new();
     private readonly ConcurrentDictionary<Guid, Lazy<Task<IReadOnlyList<BecauseRow>>>> _building = new();
+    private readonly ConcurrentDictionary<Guid, Lazy<bool>> _read = new();
     private volatile Index? _index;
     private readonly object _indexGate = new();
 
@@ -71,7 +72,7 @@ public sealed class BecauseYouWatched
     /// </summary>
     public IReadOnlyList<BecauseRow> RowsIfReady(User user)
     {
-        if (!_byUser.TryGetValue(user.Id, out var kept) || DateTime.UtcNow - kept.At >= KeptFor)
+        if (!Known(user, out var kept) || DateTime.UtcNow - kept.At >= KeptFor)
         {
             _ = RowsAsync(user, CancellationToken.None);
         }
@@ -88,7 +89,7 @@ public sealed class BecauseYouWatched
     /// </summary>
     public async Task<IReadOnlyList<BecauseRow>> RowsWithinAsync(User user, TimeSpan wait, CancellationToken cancellationToken)
     {
-        if (_byUser.ContainsKey(user.Id))
+        if (Known(user, out _))
         {
             return RowsIfReady(user);
         }
@@ -105,9 +106,106 @@ public sealed class BecauseYouWatched
         }
     }
 
-    /// <summary>The person's rows as last worked out, however old, without working them out again (none if never).</summary>
-    public IReadOnlyList<BecauseRow> Kept(User user)
-        => _byUser.TryGetValue(user.Id, out var kept) ? kept.Rows : Array.Empty<BecauseRow>();
+    /// <summary>
+    /// One of the person's rows for a home that was given its titles earlier (Wholphin's keeps them for hours): the row
+    /// with <paramref name="title"/> when one is given (none if the rows changed since -- never another row's titles under
+    /// that title), otherwise the one at <paramref name="slot"/>. Rows not known or old are worked out again in the
+    /// background, so a home kept across a restart fills again.
+    /// </summary>
+    public BecauseRow? Row(User user, int slot, string? title) => Pick(RowsIfReady(user), slot, title);
+
+    /// <summary>The row titled <paramref name="title"/> when one is given, otherwise the one at <paramref name="slot"/>.</summary>
+    /// The one at the slot first, so two rows that share a title (two films named alike) stay apart.
+    public static BecauseRow? Pick(IReadOnlyList<BecauseRow> rows, int slot, string? title)
+    {
+        var atSlot = slot >= 0 && slot < rows.Count ? rows[slot] : null;
+        return string.IsNullOrEmpty(title) || (atSlot is not null && string.Equals(atSlot.Title, title, StringComparison.Ordinal))
+            ? atSlot
+            : rows.FirstOrDefault(r => string.Equals(r.Title, title, StringComparison.Ordinal));
+    }
+
+    /// <summary>Where a person's rows are kept between restarts: <c>portalito/porque-viste/&lt;user id&gt;.json</c>.</summary>
+    public static string SavedPath(string dataPath, Guid user)
+        => Path.Combine(dataPath, "portalito", "porque-viste", user.ToString("N", CultureInfo.InvariantCulture) + ".json");
+
+    private sealed record Saved(DateTime At, List<BecauseRow>? Rows);
+
+    /// <summary>A person's kept rows as their file holds them.</summary>
+    public static string Write(DateTime at, IReadOnlyList<BecauseRow> rows)
+        => System.Text.Json.JsonSerializer.Serialize(new Saved(at, rows.ToList()));
+
+    /// <summary>A person's kept rows from their file's text; null when it is unreadable (rows without a title or titles dropped).</summary>
+    public static (DateTime At, IReadOnlyList<BecauseRow> Rows)? Read(string json)
+    {
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<Saved>(json) is { Rows: not null } saved
+                ? (saved.At, saved.Rows.Where(r => r is { Title: not null, Items: not null }).ToList())
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The person's rows and when they were worked out: from memory, or, the first time after a restart, from their file
+    /// (a restart used to leave every home without these rows until something asked for a whole new build).
+    /// </summary>
+    private bool Known(User user, out (DateTime At, IReadOnlyList<BecauseRow> Rows) kept)
+    {
+        if (_byUser.TryGetValue(user.Id, out kept))
+        {
+            return true;
+        }
+
+        // Every caller waits for the one read of the file (Wholphin asks for both rows at once after a restart).
+        _ = _read.GetOrAdd(user.Id, _ => new Lazy<bool>(() => ReadSaved(user))).Value;
+        return _byUser.TryGetValue(user.Id, out kept);
+    }
+
+    private bool ReadSaved(User user)
+    {
+        try
+        {
+            var path = SavedPath(_paths.DataPath, user.Id);
+            if (File.Exists(path) && Read(File.ReadAllText(path)) is { } saved)
+            {
+                _byUser.TryAdd(user.Id, saved);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            _logger.LogDebug("Couldn't read the kept \"Porque viste\" rows for {User} ({Reason})", user.Username, ex.Message);
+        }
+
+        return true;
+    }
+
+    private void Save(User user, DateTime at, IReadOnlyList<BecauseRow> rows)
+    {
+        var path = SavedPath(_paths.DataPath, user.Id);
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(temp, Write(at, rows));
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Not fatal: only a restart's homes are left waiting for a new build.
+            _logger.LogDebug("Couldn't keep the \"Porque viste\" rows for {User} ({Reason})", user.Username, ex.Message);
+            try
+            {
+                File.Delete(temp);
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
 
     /// <summary>A watched title's name for a row's title: without a trailing year ("Scrubs (2026)" is "Scrubs").</summary>
     public static string CleanTitle(string name)
@@ -120,7 +218,7 @@ public sealed class BecauseYouWatched
     /// </summary>
     public Task<IReadOnlyList<BecauseRow>> RowsAsync(User user, CancellationToken cancellationToken)
     {
-        if (_byUser.TryGetValue(user.Id, out var kept) && DateTime.UtcNow - kept.At < KeptFor)
+        if (Known(user, out var kept) && DateTime.UtcNow - kept.At < KeptFor)
         {
             return Task.FromResult(kept.Rows);
         }
@@ -136,7 +234,9 @@ public sealed class BecauseYouWatched
         try
         {
             var rows = await BuildAsync(user, CancellationToken.None).ConfigureAwait(false);
-            _byUser[user.Id] = (DateTime.UtcNow, rows);
+            var at = DateTime.UtcNow;
+            _byUser[user.Id] = (at, rows);
+            Save(user, at, rows);
             var took = System.Diagnostics.Stopwatch.GetElapsedTime(started);
             _logger.Log(
                 took >= TimeSpan.FromSeconds(5) ? LogLevel.Information : LogLevel.Debug,
@@ -156,7 +256,7 @@ public sealed class BecauseYouWatched
                 "No \"Porque viste\" rows for {User} right now ({Reason})",
                 user.Username,
                 ex.Message);
-            var rows = kept.Rows ?? Array.Empty<BecauseRow>();
+            var rows = (_byUser.TryGetValue(user.Id, out var now) ? now.Rows : kept.Rows) ?? Array.Empty<BecauseRow>();
             _byUser[user.Id] = (DateTime.UtcNow - KeptFor + RetryAfter, rows);
             return rows;
         }
@@ -208,8 +308,9 @@ public sealed class BecauseYouWatched
                 .Distinct()
                 .ToList();
             var visible = Visible(user, found);
+            var started = Started(user, found.Where(visible.Contains).ToList());
             var items = found
-                .Where(id => visible.Contains(id) && !Watched(user, id))
+                .Where(id => visible.Contains(id) && !Watched(user, id, started))
                 .Take(MaxItems)
                 .ToList();
             if (items.Count >= MinItems)
@@ -321,9 +422,34 @@ public sealed class BecauseYouWatched
                 .Select(i => i.Id)
                 .ToHashSet();
 
-    private bool Watched(User user, Guid id)
+    /// <summary>
+    /// Which of the series among <paramref name="ids"/> the person has played an episode of, in one query (an episode per
+    /// series). Asking every series for an unplayed episode took about half a second each, most of a build (measured
+    /// 2026-12-12); a series never started can't be watched, so only the started ones are asked one by one.
+    /// </summary>
+    private HashSet<string> Started(User user, IReadOnlyList<Guid> ids)
+    {
+        var series = ids.Where(id => _library.GetItemById(id) is Series).ToArray();
+        return series.Length == 0
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : _library.GetItemList(new InternalItemsQuery(user)
+                {
+                    IncludeItemTypes = new[] { BaseItemKind.Episode },
+                    AncestorIds = series,
+                    IsPlayed = true,
+                    GroupBySeriesPresentationUniqueKey = true,
+                    Recursive = true,
+                })
+                .OfType<Episode>()
+                .Select(e => e.SeriesPresentationUniqueKey)
+                .OfType<string>()
+                .ToHashSet(StringComparer.Ordinal);
+    }
+
+    // Matched by the key the grouping uses, so the series asked about is the one found started.
+    private bool Watched(User user, Guid id, IReadOnlySet<string> started)
         => _library.GetItemById(id) is { } item && (item is Series series
-            ? _library.GetItemList(new InternalItemsQuery(user) { IncludeItemTypes = new[] { BaseItemKind.Episode }, AncestorIds = new[] { series.Id }, IsPlayed = false, Limit = 1 }).Count == 0
+            ? (series.PresentationUniqueKey is not { } key || started.Contains(key)) && _library.GetItemList(new InternalItemsQuery(user) { IncludeItemTypes = new[] { BaseItemKind.Episode }, AncestorIds = new[] { series.Id }, IsPlayed = false, Limit = 1 }).Count == 0
             : _userData.GetUserData(user, item)?.Played == true);
 
     /// <summary>

@@ -509,7 +509,11 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   (played, in progress, then imported) are tried in turn, each one's TMDB recommendations kept when 5+ are in the index,
   unwatched and visible to the person (`IsVisibleStandalone`: a query by ids skips the library check). Kept 30 min per
   person; one build per person at a time; a TMDB failure costs only that title's row, a whole failure is retried after
-  5 min. Wholphin's rows read the kept rows (`Kept`), never a rebuild, so a row's titles match the title it was given.
+  5 min. A series counts as watched only if one query (an episode per series, `Started`) finds it started and it has no
+  unplayed episode left (asking every series took ~0.5 s each: 11 s of a 12 s build). Each person's rows are also kept
+  in `portalito/porque-viste/<user>.json`, read back after a restart. Wholphin keeps its home (row titles) for hours, so
+  its row asks by slot *and* title (`Row`/`Pick`): the kept row with that title or none, never another row's titles; an
+  old or missing set is rebuilt in the background on that call.
 - **Web home script** (`Web/banner.js`, served by `PortalitoWebController`, added to `/web/index.html` by
   `HomeTitlesMiddleware.WithBanner` with `window.ptlHome` flags): "Destacados" banner above the home sections
   (`Portalito/ForYou?limit=6`) and "Porque viste X" rows after the new titles' rows (found by library id,
@@ -751,4 +755,4 @@ in the background once a day.
 | Keyframe indexes (Direct HLS) | `KeyframeIndexes` (`<data>/portalito/keyframes/`) | permanent; rebuilt when the file's size changes |
 | Subtitle files from the portal | `SubtitleFileCache` (Jellyfin's cache folder, `portalito-subtitles`) | until Jellyfin's cache clean-up |
 | "Para ti" titles held | `<data>/portalito/parati/held-<user>.json` | a recommendation stays 24 h (a third of the library at most) |
-| "Porque viste" rows | `BecauseYouWatched` (memory) | rebuilt in the background after 30 min; the homes never wait for it |
+| "Porque viste" rows | `BecauseYouWatched` (memory + `portalito/porque-viste/`) | rebuilt in the background after 30 min; the homes never wait for it; survive restarts |
