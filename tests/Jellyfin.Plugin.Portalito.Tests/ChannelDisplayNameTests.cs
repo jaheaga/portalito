@@ -27,6 +27,8 @@ public class ChannelDisplayNameTests
     [InlineData("ANTENA3", "ANTENA3")]
     [InlineData("SP0RTS", "SPORTS")]
     [InlineData("TOP LATIN0", "TOP LATINO")]
+    [InlineData("D4ZN1", "DAZN1")]
+    [InlineData("C4NAL1", "CANAL1")]
     [InlineData("PE| E$PN 2 SD", "ESPN 2 · PE SD")]
     [InlineData("E$PN 3 SD", "ESPN 3 · SD")]
     // '+' kept, quality label normalized, highest wins

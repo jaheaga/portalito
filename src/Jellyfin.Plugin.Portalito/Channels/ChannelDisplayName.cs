@@ -331,7 +331,8 @@ public static class ChannelDisplayName
                 else if (i + 1 == token.Length && tail == i)
                 {
                     // A final 0 after letters is an O ("LATIN0", "CLAR0"): no channel is numbered 0.
-                    mapped = sb.Length >= 2 && sb.ToString().All(char.IsLetter) && (ch == '0' || disguised && sb.Length >= 3);
+                    mapped = sb.Length >= 2 && sb.ToString().All(char.IsLetter)
+                        && (ch == '0' || disguised && sb.Length >= 3 && !NumberedWords.Contains(sb.ToString()));
                 }
             }
 
@@ -357,6 +358,9 @@ public static class ChannelDisplayName
 
         return sb.ToString();
     }
+
+    // Words that channels are numbered after with no space, disguised or not: "D4ZN1", "C4NAL1" keep their number.
+    private static readonly HashSet<string> NumberedWords = new(StringComparer.OrdinalIgnoreCase) { "DAZN", "CANAL", "ESPN", "SPORT", "SPORTS", "LIGA", "TELE", "CINE" };
 
     private static string TrimLeadingZeros(string digits)
     {
