@@ -204,7 +204,7 @@ public static class CollageRenderer
     /// <paramref name="photo"/> it is that photo darkened toward the left and bottom; without one, the
     /// <paramref name="background"/> (a team's art, blurred) or the two team colors, with the two badges facing each other
     /// at the right. Either way, at the top right, the league and channel logos and a red "EN VIVO" mark with the
-    /// <paramref name="when"/> line.
+    /// <paramref name="when"/> line -- or, before it starts (<paramref name="live"/> false), a blue "PRÓXIMO" mark.
     /// Images that don't decode are left out.
     /// </summary>
     public static byte[] RenderEvent(
@@ -216,7 +216,8 @@ public static class CollageRenderer
         byte[]? channel,
         string? when,
         SKColor? homeColor = null,
-        SKColor? awayColor = null)
+        SKColor? awayColor = null,
+        bool live = true)
     {
         const int width = 1920, height = 1080;
         using var shot = photo is null ? null : TryDecode(photo);
@@ -302,8 +303,8 @@ public static class CollageRenderer
         }
 
         using var font = new SKFont(face, 44);
-        const string live = "EN VIVO";
-        var liveWidth = font.MeasureText(live) + 100;
+        var mark = live ? "EN VIVO" : "PRÓXIMO";
+        var liveWidth = font.MeasureText(mark) + (live ? 100 : 70);
         var top = channelMark is null && leagueMark is null ? 60f : 200f;
         var whenText = string.IsNullOrWhiteSpace(when) ? null : when.Trim();
         var whenWidth = whenText is null ? 0 : font.MeasureText(whenText) + 60;
@@ -315,13 +316,17 @@ public static class CollageRenderer
         }
 
         var pillLeft = right - whenWidth - liveWidth;
-        using (var red = new SKPaint { Color = new SKColor(0xe5, 0x09, 0x14), IsAntialias = true })
+        using (var pill = new SKPaint { Color = live ? new SKColor(0xe5, 0x09, 0x14) : new SKColor(0x15, 0x65, 0xc0), IsAntialias = true })
         {
-            canvas.DrawRoundRect(new SKRoundRect(SKRect.Create(pillLeft, top, liveWidth, 74), 37), red);
+            canvas.DrawRoundRect(new SKRoundRect(SKRect.Create(pillLeft, top, liveWidth, 74), 37), pill);
         }
 
-        canvas.DrawCircle(pillLeft + 38, top + 37, 10, white);
-        canvas.DrawText(live, pillLeft + 62, top + 37 + (font.Metrics.CapHeight / 2), font, white);
+        if (live)
+        {
+            canvas.DrawCircle(pillLeft + 38, top + 37, 10, white);
+        }
+
+        canvas.DrawText(mark, pillLeft + (live ? 62 : 35), top + 37 + (font.Metrics.CapHeight / 2), font, white);
 
         using var snapshot = surface.Snapshot();
         using var data = snapshot.Encode(SKEncodedImageFormat.Jpeg, 90);

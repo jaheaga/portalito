@@ -63,8 +63,11 @@ public sealed partial class EventPictures
         }
     }
 
-    /// <summary>The picture as JPEG, and where its main image came from ("photo", "page", "card").</summary>
-    public async Task<(byte[] Jpeg, string Source)> MakeAsync(EventArt art, BaseItem? channel, CancellationToken cancellationToken)
+    /// <summary>
+    /// The picture as JPEG twice -- marked "EN VIVO" for the match, and "PRÓXIMO" for the hours before it -- and where its
+    /// main image came from ("photo", "page", "card").
+    /// </summary>
+    public async Task<(byte[] Live, byte[] Soon, string Source)> MakeAsync(EventArt art, BaseItem? channel, CancellationToken cancellationToken)
     {
         byte[]? photo = null;
         var source = "card";
@@ -81,17 +84,13 @@ public sealed partial class EventPictures
         }
 
         var channelLogo = await GetAsync(art.ChannelLogo, cancellationToken).ConfigureAwait(false) ?? LocalImage(channel);
-        var jpeg = CollageRenderer.RenderEvent(
-            photo,
-            await GetAsync(art.Background, cancellationToken).ConfigureAwait(false),
-            await GetAsync(art.HomeBadge, cancellationToken).ConfigureAwait(false),
-            await GetAsync(art.AwayBadge, cancellationToken).ConfigureAwait(false),
-            await GetAsync(art.League, cancellationToken).ConfigureAwait(false),
-            channelLogo,
-            art.When,
-            CollageRenderer.ParseColor(art.HomeColor),
-            CollageRenderer.ParseColor(art.AwayColor));
-        return (jpeg, source);
+        var background = await GetAsync(art.Background, cancellationToken).ConfigureAwait(false);
+        var home = await GetAsync(art.HomeBadge, cancellationToken).ConfigureAwait(false);
+        var away = await GetAsync(art.AwayBadge, cancellationToken).ConfigureAwait(false);
+        var league = await GetAsync(art.League, cancellationToken).ConfigureAwait(false);
+        byte[] Render(bool live) => CollageRenderer.RenderEvent(
+            photo, background, home, away, league, channelLogo, art.When, CollageRenderer.ParseColor(art.HomeColor), CollageRenderer.ParseColor(art.AwayColor), live);
+        return (Render(true), Render(false), source);
     }
 
     /// <summary>The <c>og:image</c> (or <c>twitter:image</c>) of a page; null when it has none or only a generic one.</summary>

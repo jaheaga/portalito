@@ -48,11 +48,17 @@ public sealed record FeaturedEvent
     /// <summary>Gets the event's picture file (16:9 JPEG) under <see cref="FeaturedEvents.ImageFolder"/>, if any.</summary>
     public string? Image { get; init; }
 
+    /// <summary>Gets the picture for the hours before the start ("PRÓXIMO"), if any; <see cref="Image"/> from the start.</summary>
+    public string? ImageSoon { get; init; }
+
     /// <summary>Gets where the picture came from (page, image, card, channel), for the list.</summary>
     public string? ImageSource { get; init; }
 
     /// <summary>Gets a value indicating whether the picture is on the channel item right now (<see cref="EventClock"/>).</summary>
     public bool Applied { get; init; }
+
+    /// <summary>Whether the event has started at <paramref name="now"/>.</summary>
+    public bool LiveAt(DateTimeOffset now) => now >= Start;
 
     /// <summary>Whether the event shows at <paramref name="now"/>: from <see cref="LeadMinutes"/> before its start to its end.</summary>
     public bool ShownAt(DateTimeOffset now) => now >= Start.AddMinutes(-Math.Max(LeadMinutes, 0)) && now < End;
@@ -68,8 +74,8 @@ public sealed record FeaturedEvent
 /// </summary>
 public sealed class FeaturedEvents
 {
-    /// <summary>Minutes an event shows up before its start, unless it says otherwise.</summary>
-    public const int DefaultLeadMinutes = 30;
+    /// <summary>Minutes an event shows up before its start, unless it says otherwise: from the morning of an evening match (owner, 2026-12-13).</summary>
+    public const int DefaultLeadMinutes = 12 * 60;
 
     /// <summary>An event this long over is dropped with its picture.</summary>
     public static readonly TimeSpan KeepAfterEnd = TimeSpan.FromDays(7);
@@ -180,7 +186,15 @@ public sealed class FeaturedEvents
     }
 
     /// <summary>The full path of an event's picture, if it has one.</summary>
-    public string? ImagePath(FeaturedEvent featured) => featured.Image is { Length: > 0 } name ? Path.Combine(ImageFolder, Path.GetFileName(name)) : null;
+    public string? ImagePath(FeaturedEvent featured) => Picture(featured.Image);
+
+    /// <summary>The picture the event shows at <paramref name="now"/>: "PRÓXIMO" before its start (when it has one), "EN VIVO" after.</summary>
+    public string? ImagePathAt(FeaturedEvent featured, DateTimeOffset now) => (featured.LiveAt(now) ? null : Picture(featured.ImageSoon)) ?? Picture(featured.Image);
+
+    /// <summary>Every picture file of the event.</summary>
+    public IReadOnlyList<string> ImagePaths(FeaturedEvent featured) => new[] { Picture(featured.Image), Picture(featured.ImageSoon) }.OfType<string>().ToList();
+
+    private string? Picture(string? name) => name is { Length: > 0 } ? Path.Combine(ImageFolder, Path.GetFileName(name)) : null;
 
     /// <summary>
     /// Reads a time: ISO 8601 with an offset, or <c>yyyy-MM-dd HH:mm</c> in Colombia's time (<see cref="DefaultOffset"/>).

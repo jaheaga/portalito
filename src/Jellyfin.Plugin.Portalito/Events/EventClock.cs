@@ -126,11 +126,12 @@ public sealed class EventClock : IHostedService, IDisposable
 
     private async Task StepAsync(FeaturedEvent featured, DateTimeOffset now, bool shown)
     {
-        // Put on when it starts showing, and again if something took it off the channel meanwhile (a guide refresh).
-        if (shown && (!featured.Applied || !HasPicture(featured)))
+        // Put on when it starts showing, swapped from "PRÓXIMO" to "EN VIVO" at its start, and put back if something took
+        // it off the channel meanwhile (a guide refresh).
+        if (shown && (!featured.Applied || !HasPicture(featured, now)))
         {
             var first = !featured.Applied;
-            if (await PutPictureAsync(featured, true).ConfigureAwait(false) && first)
+            if (await PutPictureAsync(featured, true, now).ConfigureAwait(false) && first)
             {
                 _events.Update(featured.Id, e => e with { Applied = true });
                 _logger.LogInformation("Events: {Event} is in Destacados now (until {End})", featured.Title, featured.End.ToOffset(FeaturedEvents.DefaultOffset).ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
@@ -138,7 +139,7 @@ public sealed class EventClock : IHostedService, IDisposable
         }
         else if (!shown && featured.Applied)
         {
-            await PutPictureAsync(featured, false).ConfigureAwait(false);
+            await PutPictureAsync(featured, false, now).ConfigureAwait(false);
             _events.Update(featured.Id, e => e with { Applied = false });
             _logger.LogInformation("Events: {Event} left Destacados", featured.Title);
         }
@@ -156,9 +157,9 @@ public sealed class EventClock : IHostedService, IDisposable
         }
     }
 
-    /// <summary>Whether the event's picture is the channel item's backdrop right now.</summary>
-    private bool HasPicture(FeaturedEvent featured)
-        => _events.ImagePath(featured) is { } path
+    /// <summary>Whether the event's picture for <paramref name="now"/> is the channel item's backdrop.</summary>
+    private bool HasPicture(FeaturedEvent featured, DateTimeOffset now)
+        => (_events.ImagePathAt(featured, now) is { } at && File.Exists(at) ? at : _events.ImagePath(featured)) is { } path
            && _library.GetItemById(featured.ChannelItemId) is BaseItem item
            && item.GetImages(ImageType.Backdrop).Any(i => string.Equals(i.Path, path, StringComparison.Ordinal));
 
@@ -173,9 +174,10 @@ public sealed class EventClock : IHostedService, IDisposable
             return null;
         }
 
-        await PutPictureAsync(featured, false).ConfigureAwait(false);
+        await PutPictureAsync(featured, false, DateTimeOffset.UtcNow).ConfigureAwait(false);
         _events.Remove(id);
-        if (_events.ImagePath(featured) is { } path && File.Exists(path) && !_events.All.Any(e => e.Image == featured.Image))
+        var kept = _events.All.SelectMany(_events.ImagePaths).ToHashSet(StringComparer.Ordinal);
+        foreach (var path in _events.ImagePaths(featured).Where(p => !kept.Contains(p) && File.Exists(p)))
         {
             File.Delete(path);
         }
@@ -227,10 +229,11 @@ public sealed class EventClock : IHostedService, IDisposable
         => "En vivo: " + featured.Title + (string.IsNullOrWhiteSpace(featured.Subtitle) ? string.Empty : " · " + featured.Subtitle) + " · está en Destacados";
 
     /// <summary>
-    /// Puts the event's picture on its channel item as backdrop and thumb (<paramref name="on"/>), or takes it off (only
-    /// that picture: any other image of the channel stays). Returns whether the item was found.
+    /// Puts the event's picture for <paramref name="now"/> ("PRÓXIMO" before its start, "EN VIVO" after) on its channel
+    /// item as its first backdrop, and as its thumb when the channel has none of its own (<paramref name="on"/>); or takes
+    /// the event's pictures off. Any other image of the channel stays. Returns whether the item was found.
     /// </summary>
-    public async Task<bool> PutPictureAsync(FeaturedEvent featured, bool on)
+    public async Task<bool> PutPictureAsync(FeaturedEvent featured, bool on, DateTimeOffset now)
     {
         if (_library.GetItemById(featured.ChannelItemId) is not BaseItem item)
         {
@@ -238,48 +241,55 @@ public sealed class EventClock : IHostedService, IDisposable
             return false;
         }
 
-        var path = _events.ImagePath(featured);
+        var mine = _events.ImagePaths(featured).ToHashSet(StringComparer.Ordinal);
+        var path = on ? _events.ImagePathAt(featured, now) : null;
+        if (on && path is not null && !File.Exists(path))
+        {
+            path = _events.ImagePath(featured); // the "PRÓXIMO" file gone: the "EN VIVO" one meanwhile
+        }
+
+        if (on && (path is null || !File.Exists(path)))
+        {
+            return true;
+        }
+
         var changed = false;
         foreach (var type in new[] { ImageType.Backdrop, ImageType.Thumb })
         {
-            var ours = item.GetImages(type).Where(i => path is not null && string.Equals(i.Path, path, StringComparison.Ordinal)).ToList();
-            // A thumb of the channel's own stays: the event's goes on only where there is none.
-            if (on && type == ImageType.Thumb && item.GetImages(type).Any(i => !string.Equals(i.Path, path, StringComparison.Ordinal)))
+            var images = item.GetImages(type).ToList();
+            var ours = images.Where(i => mine.Contains(i.Path)).ToList();
+            var others = images.Where(i => !mine.Contains(i.Path)).ToList();
+            var keepOnly = !on || (type == ImageType.Thumb && others.Count > 0);
+            if (keepOnly)
             {
+                // Off, or a thumb of the channel's own: none of the event's pictures here.
+                foreach (var old in ours)
+                {
+                    item.RemoveImage(old);
+                    changed = true;
+                }
+
                 continue;
             }
 
-            if (on && path is not null && File.Exists(path))
+            if (images.Count > 0 && string.Equals(images[0].Path, path, StringComparison.Ordinal) && ours.Count == 1)
             {
-                // Its own picture first: a backdrop the channel already had moves after it.
-                foreach (var old in ours)
-                {
-                    item.RemoveImage(old);
-                }
-
-                var others = item.GetImages(type).ToList();
-                foreach (var other in others)
-                {
-                    item.RemoveImage(other);
-                }
-
-                item.SetImagePath(type, 0, new MediaBrowser.Model.IO.FileSystemMetadata { FullName = path, LastWriteTimeUtc = File.GetLastWriteTimeUtc(path), Exists = true });
-                for (var i = 0; i < others.Count && type == ImageType.Backdrop; i++)
-                {
-                    item.AddImage(others[i]);
-                }
-
-                changed = true;
+                continue; // already the one
             }
-            else if (!on && ours.Count > 0)
+
+            // Its picture first: a backdrop the channel already had moves after it.
+            foreach (var image in images)
             {
-                foreach (var old in ours)
-                {
-                    item.RemoveImage(old);
-                }
-
-                changed = true;
+                item.RemoveImage(image);
             }
+
+            item.SetImagePath(type, 0, new MediaBrowser.Model.IO.FileSystemMetadata { FullName = path!, LastWriteTimeUtc = File.GetLastWriteTimeUtc(path!), Exists = true });
+            foreach (var other in others)
+            {
+                item.AddImage(other);
+            }
+
+            changed = true;
         }
 
         if (changed)
