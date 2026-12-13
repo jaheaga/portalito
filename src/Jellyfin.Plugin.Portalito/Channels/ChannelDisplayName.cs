@@ -228,7 +228,7 @@ public static class ChannelDisplayName
                 // '®' between letters (one may still be a digit read as a letter later) is a disguised 'R' ("$P0®TS").
                 sb.Append(CaseFrom(sb, s, i) ? 'r' : 'R');
             }
-            else if (ch == '.' && PrevIsLetter(sb) && (i < 2 || !char.IsLetter(s[i - 2])) && NextIsLetter(s, i))
+            else if (ch == '.' && PrevIsLetter(sb) && (i < 2 || s[i - 2] == '.' || sb.Length < 2 || !char.IsLetter(sb[^2])) && NextIsLetter(s, i))
             {
                 // A dot after a lone letter, before another, splits an initialism: "T.NT" -> "TNT", "R.P.P" -> "RPP"
                 // ("St. John" stays).

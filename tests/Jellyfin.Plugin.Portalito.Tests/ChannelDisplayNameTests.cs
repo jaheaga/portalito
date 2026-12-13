@@ -31,6 +31,7 @@ public class ChannelDisplayNameTests
     [InlineData("SV| CL∆R0 $P0®TS", "CLARO SPORTS · SV")]
     [InlineData("AR ||**T.ŃT*SP0RTS FHD", "TNT SPORTS · AR FHD")]
     [InlineData("PE| R.P.P HD", "RPP · PE HD")]
+    [InlineData("∆B.C", "AB C")]
     [InlineData("EU®0$P0RTS", "EUROSPORTS")]
     [InlineData("24/7 l M∆SH∆ ¥ EL 0S0", "24 7 l MASHA Y EL OSO")]
     [InlineData("C4NAL1", "CANAL1")]
