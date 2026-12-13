@@ -223,6 +223,11 @@ public static class ChannelDisplayName
                 // '!' between letters is a disguised 'I' (V!GO, D!SNEY); a stray '!' is dropped below.
                 sb.Append(CaseFrom(sb, s, i) ? 'i' : 'I');
             }
+            else if (ch == '@' && PrevIsLetter(sb) && NextIsLetter(s, i))
+            {
+                // '@' between letters is a disguised 'A' (D@ZN, GRANJ@ stays as it is: only inside a word).
+                sb.Append(CaseFrom(sb, s, i) ? 'a' : 'A');
+            }
             else
             {
                 sb.Append(ch);
@@ -305,8 +310,12 @@ public static class ChannelDisplayName
         for (var i = 0; i < token.Length; i++)
         {
             var ch = token[i];
+            // Inside a word, a digit next to a letter ("SP0RTS", "C4NAL"); at its end, only after three letters or more
+            // (as read so far, "L1G4" -> "LIGA") that aren't a known name: "F1", "VH1", "TV3", "DAZN4" are names with a number.
             if (LeetToLetter.TryGetValue(ch, out var letter)
-                && (i > 0 && char.IsLetter(token[i - 1]) || i + 1 < token.Length && char.IsLetter(token[i + 1])))
+                && (i + 1 < token.Length
+                    ? i > 0 && char.IsLetter(token[i - 1]) || char.IsLetter(token[i + 1])
+                    : sb.Length >= 3 && sb.ToString().All(char.IsLetter) && !NumberedWords.Contains(sb.ToString())))
             {
                 var neighbour = i > 0 && char.IsLetter(token[i - 1]) ? token[i - 1] : token[i + 1];
                 sb.Append(char.IsLower(neighbour) ? char.ToLowerInvariant(letter) : letter);
@@ -327,6 +336,9 @@ public static class ChannelDisplayName
 
         return sb.ToString();
     }
+
+    // Words that channels are numbered after with no space: "DAZN4", "CANAL1" (the digit is the number, not a letter).
+    private static readonly HashSet<string> NumberedWords = new(StringComparer.OrdinalIgnoreCase) { "DAZN", "CANAL", "ESPN", "SPORT", "SPORTS", "LIGA", "TELE", "CINE" };
 
     private static string TrimLeadingZeros(string digits)
     {

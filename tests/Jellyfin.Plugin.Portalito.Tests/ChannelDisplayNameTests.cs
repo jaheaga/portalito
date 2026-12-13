@@ -13,6 +13,13 @@ public class ChannelDisplayNameTests
     [Theory]
     // country prefix + confusable + quality
     [InlineData("AR | E$PN 2 HD", "ESPN 2 · AR HD")]
+    // names with a number keep it; a digit spelling a letter inside or at the end of a longer word is read
+    [InlineData("││D@ZN F1 HD", "DAZN F1 · HD")]
+    [InlineData("VH1", "VH1")]
+    [InlineData("TV3 de Cataluna", "TV3 de Cataluna")]
+    [InlineData("PE | L1G4 1 M4X HD", "LIGA 1 MAX · PE HD")]
+    [InlineData("¢@NAL 5 FHD", "CANAL 5 · FHD")]
+    [InlineData("?LA GRANJ@ VIP", "LA GRANJ VIP")]
     [InlineData("PE| E$PN 2 SD", "ESPN 2 · PE SD")]
     [InlineData("E$PN 3 SD", "ESPN 3 · SD")]
     // '+' kept, quality label normalized, highest wins
