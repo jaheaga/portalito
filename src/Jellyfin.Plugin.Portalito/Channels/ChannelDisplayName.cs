@@ -306,19 +306,40 @@ public static class ChannelDisplayName
             return token; // a channel number, left as typed
         }
 
+        // The digits that end the token: two or more are its number ("CANAL13", "TV10"), left as they are.
+        var tail = token.Length;
+        while (tail > 0 && char.IsDigit(token[tail - 1]))
+        {
+            tail--;
+        }
+
         var sb = new StringBuilder(token.Length);
+        var disguised = false;
         for (var i = 0; i < token.Length; i++)
         {
             var ch = token[i];
-            // Inside a word, a digit next to a letter ("SP0RTS", "C4NAL"); at its end, only after three letters or more
-            // (as read so far, "L1G4" -> "LIGA") that aren't a known name: "F1", "VH1", "TV3", "DAZN4" are names with a number.
-            if (LeetToLetter.TryGetValue(ch, out var letter)
-                && (i + 1 < token.Length
-                    ? i > 0 && char.IsLetter(token[i - 1]) || char.IsLetter(token[i + 1])
-                    : sb.Length >= 3 && sb.ToString().All(char.IsLetter) && !NumberedWords.Contains(sb.ToString())))
+            // Inside a word, a digit next to a letter ("SP0RTS", "C4NAL"). A single digit ending the token only in a word
+            // already spelled with digits, after three letters ("L1G4" -> "LIGA"): "F1", "VH1", "TV3", "FOX1", "ANTENA3"
+            // are names with their number.
+            var mapped = false;
+            if (LeetToLetter.TryGetValue(ch, out var letter))
             {
-                var neighbour = i > 0 && char.IsLetter(token[i - 1]) ? token[i - 1] : token[i + 1];
+                if (i + 1 < token.Length && i < tail)
+                {
+                    mapped = i > 0 && char.IsLetter(token[i - 1]) || char.IsLetter(token[i + 1]);
+                }
+                else if (i + 1 == token.Length && tail == i)
+                {
+                    // A final 0 after letters is an O ("LATIN0", "CLAR0"): no channel is numbered 0.
+                    mapped = sb.Length >= 2 && sb.ToString().All(char.IsLetter) && (ch == '0' || disguised && sb.Length >= 3);
+                }
+            }
+
+            if (mapped)
+            {
+                var neighbour = i > 0 && char.IsLetter(sb[^1]) ? sb[^1] : token[i + 1];
                 sb.Append(char.IsLower(neighbour) ? char.ToLowerInvariant(letter) : letter);
+                disguised = true;
             }
             else if ((ch == 'l' || ch == 'i')
                 && i > 0 && char.IsUpper(token[i - 1])
@@ -336,9 +357,6 @@ public static class ChannelDisplayName
 
         return sb.ToString();
     }
-
-    // Words that channels are numbered after with no space: "DAZN4", "CANAL1" (the digit is the number, not a letter).
-    private static readonly HashSet<string> NumberedWords = new(StringComparer.OrdinalIgnoreCase) { "DAZN", "CANAL", "ESPN", "SPORT", "SPORTS", "LIGA", "TELE", "CINE" };
 
     private static string TrimLeadingZeros(string digits)
     {

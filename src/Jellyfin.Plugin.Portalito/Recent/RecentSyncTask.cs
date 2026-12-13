@@ -1920,7 +1920,7 @@ public sealed class RecentSyncTask : IScheduledTask
                     foreach (var item in await xtream.LiveChannelsAsync(each.Id, cancellationToken).ConfigureAwait(false))
                     {
                         var entry = IptvLive.Entry(item);
-                        // The panel's own name too: cleaning reads "F1" next to letters as "FI", and moves the quality.
+                        // The panel's own name too: cleaning moves the quality and country out of the name.
                         if (channels.Count < MaxIptvEventChannels
                             && (RecentLibraries.IsEventChannel(item.Name, parts) || RecentLibraries.IsEventChannel(entry.Name, parts))
                             && sources.TryAdd(entry.Code, item))

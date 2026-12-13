@@ -20,6 +20,13 @@ public class ChannelDisplayNameTests
     [InlineData("PE | L1G4 1 M4X HD", "LIGA 1 MAX · PE HD")]
     [InlineData("¢@NAL 5 FHD", "CANAL 5 · FHD")]
     [InlineData("?LA GRANJ@ VIP", "LA GRANJ VIP")]
+    [InlineData("CANAL13", "CANAL13")]
+    [InlineData("MX | TV10 HD", "TV10 · MX HD")]
+    [InlineData("ESPN10", "ESPN10")]
+    [InlineData("FOX1", "FOX1")]
+    [InlineData("ANTENA3", "ANTENA3")]
+    [InlineData("SP0RTS", "SPORTS")]
+    [InlineData("TOP LATIN0", "TOP LATINO")]
     [InlineData("PE| E$PN 2 SD", "ESPN 2 · PE SD")]
     [InlineData("E$PN 3 SD", "ESPN 3 · SD")]
     // '+' kept, quality label normalized, highest wins
