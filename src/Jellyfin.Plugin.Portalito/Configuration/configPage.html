@@ -479,6 +479,11 @@
                                 <input id="LiveFirstUsers" type="text" is="emby-input" data-pick="users" aria-describedby="LiveFirstUsers-desc" />
                                 <div class="fieldDescription" id="LiveFirstUsers-desc">For these people the live TV rows (&ldquo;En vivo&rdquo;) come first, ahead of &ldquo;Para ti&rdquo;, instead of last.</div>
                             </div>
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="IptvEventChannels">IPTV event channels</label>
+                                <input id="IptvEventChannels" type="text" is="emby-input" aria-describedby="IptvEventChannels-desc" />
+                                <div class="fieldDescription" id="IptvEventChannels-desc">Channels of the IPTV account gathered from every category into &ldquo;En vivo &middot; Eventos&rdquo;: parts of their names, separated by <code>;</code>. <span class="ptl-extra">For example <code>LA LIGA TV; DAZN; PARAMOUNT+</code>. Adult categories are never searched. Empty: no such library.</span></div>
+                            </div>
                             <div class="checkboxContainer checkboxContainer-withDescription ptl-setting">
                                 <label class="emby-checkbox-label">
                                     <input id="RotateRows" type="checkbox" is="emby-checkbox" />
@@ -1144,7 +1149,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['HideWatchedInRows', 'bool'], ['StreamSubtitlesUsers', 'text'], ['TrackScan', 'bool'], ['TrackScanPerRun', 'number'], ['VodCache', 'bool'], ['VodCachePath', 'text'], ['VodCacheMaxGb', 'number'], ['VodCacheActiveDays', 'number'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['HideWatchedInRows', 'bool'], ['StreamSubtitlesUsers', 'text'], ['TrackScan', 'bool'], ['TrackScanPerRun', 'number'], ['VodCache', 'bool'], ['VodCachePath', 'text'], ['VodCacheMaxGb', 'number'], ['VodCacheActiveDays', 'number'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'], ['IptvEventChannels', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['PersonalLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],

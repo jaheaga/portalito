@@ -591,6 +591,15 @@ public class PluginConfiguration : BasePluginConfiguration
     public string IptvLiveLibraryFolders { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets the names of the IPTV account's event channels gathered from every live category into one library,
+    /// "En vivo · Eventos" (after the categories of <see cref="IptvLiveLibraryFolders"/>): parts of channel names
+    /// separated by <c>;</c> or new lines ("LA LIGA TV; DAZN; PARAMOUNT+"), any case and accents; a channel whose cleaned
+    /// name holds one of them is in. Adult categories are never searched. For the channels that only carry events and
+    /// sit in a category too big to keep whole. Needs the IPTV source. Empty by default (no such library).
+    /// </summary>
+    public string IptvEventChannels { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the catalog (its code or label, from <see cref="Catalogs"/>) whose best-rated recent movies fill the
     /// visible "Novedades · Películas" library, so they reach Jellyfin's "Recently added" home row (which never reads
     /// channels). The library needs one; empty (the default) leaves it out.

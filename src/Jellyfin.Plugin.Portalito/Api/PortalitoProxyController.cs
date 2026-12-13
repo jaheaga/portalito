@@ -165,7 +165,7 @@ public class PortalitoProxyController : ControllerBase
         }
 
         var lastStatus = playlist.Status;
-        _logger.LogWarning("xlive/{Id}: IPTV live playlist unavailable, answering {Status}", id, (int)lastStatus);
+        _logger.LogWarning("xlive/{Id}: IPTV live playlist unavailable ({Why}), answering {Status}", id, playlist.Why ?? "no reason given", (int)lastStatus);
         return StatusCode((int)lastStatus);
     }
 

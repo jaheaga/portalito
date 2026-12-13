@@ -20,6 +20,12 @@ public sealed record EventRequest
     /// <summary>Gets the live channel's name as Jellyfin lists it.</summary>
     public string Channel { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Gets the channel's item id, when the caller already knows it (an automatic run): a Live TV channel, or a channel of
+    /// one of the plugin's "En vivo" libraries (an IPTV channel). Wins over <see cref="Channel"/>.
+    /// </summary>
+    public Guid? ChannelId { get; init; }
+
     /// <summary>Gets other names to try, in order, when <see cref="Channel"/> isn't found.</summary>
     public IReadOnlyList<string>? Aliases { get; init; }
 
@@ -52,10 +58,12 @@ public class PortalitoEventsController : ControllerBase
     private readonly EventClock _clock;
     private readonly EventPictures _pictures;
     private readonly ILibraryManager _library;
+    private readonly MediaBrowser.Common.Configuration.IApplicationPaths _paths;
     private readonly ILogger<PortalitoEventsController> _logger;
 
-    public PortalitoEventsController(FeaturedEvents events, EventClock clock, EventPictures pictures, ILibraryManager library, ILogger<PortalitoEventsController> logger)
+    public PortalitoEventsController(FeaturedEvents events, EventClock clock, EventPictures pictures, ILibraryManager library, MediaBrowser.Common.Configuration.IApplicationPaths paths, ILogger<PortalitoEventsController> logger)
     {
+        _paths = paths;
         _events = events;
         _clock = clock;
         _pictures = pictures;
@@ -86,9 +94,11 @@ public class PortalitoEventsController : ControllerBase
         }
 
         var names = new[] { request.Channel }.Concat(request.Aliases ?? Array.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
-        if (FindChannel(names) is not { } channel)
+        // An id gone stale (the channel renamed in the IPTV list since) still finds it by name.
+        if (((request.ChannelId is { } channelId ? ById(channelId) : null) ?? (names.Count > 0 ? FindChannel(names) : null)) is not { } channel)
         {
-            return BadRequest($"No live channel called {string.Join(" / ", names.Select(n => "\"" + n + "\""))}.");
+            var asked = names.Select(n => "\"" + n + "\"").Concat(request.ChannelId is { } wanted ? new[] { "id " + wanted.ToString("N", System.Globalization.CultureInfo.InvariantCulture) } : Array.Empty<string>());
+            return BadRequest($"No live channel {string.Join(" / ", asked)}.");
         }
 
         var id = FeaturedEvents.MakeId(request.Title, start);
@@ -158,10 +168,26 @@ public class PortalitoEventsController : ControllerBase
             ? PhysicalFile(path, "image/jpeg")
             : NotFound();
 
-    /// <summary>The first live channel whose name is one of <paramref name="names"/> (in their order, any case).</summary>
+    /// <summary>The item <paramref name="id"/>, when it's a live channel: Live TV's, or one in an "En vivo" library.</summary>
+    private BaseItem? ById(Guid id)
+        => _library.GetItemById(id) is { } item && (item.GetBaseItemKind() == BaseItemKind.TvChannel || IsLiveCopy(item)) ? item : null;
+
+    /// <summary>Whether <paramref name="item"/> is a channel the plugin wrote into one of its "En vivo" libraries (IPTV included).</summary>
+    private bool IsLiveCopy(BaseItem item)
+        => item.GetBaseItemKind() == BaseItemKind.Video
+           && Plugin.Instance?.Configuration is { } config
+           && item.Path is { Length: > 0 } path
+           && path.StartsWith(Recent.RecentLibraries.LiveRoot(config, _paths.DataPath) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The first live channel whose name is one of <paramref name="names"/> (in their order, any case): a Live TV channel,
+    /// else a channel of an "En vivo" library (an IPTV channel the portal doesn't carry).
+    /// </summary>
     private BaseItem? FindChannel(IReadOnlyList<string> names)
     {
-        var channels = _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.TvChannel } });
+        var channels = _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.TvChannel } })
+            .Concat(_library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Video } }).Where(IsLiveCopy))
+            .ToList();
         foreach (var name in names)
         {
             if (channels.FirstOrDefault(c => string.Equals(c.Name?.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase)) is { } found)

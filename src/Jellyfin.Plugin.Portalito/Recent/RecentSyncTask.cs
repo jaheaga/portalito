@@ -1863,7 +1863,7 @@ public sealed class RecentSyncTask : IScheduledTask
             "Novedades: {Library} holds {Channels} live channels from {Folder}{Changed}; {Users} users updated",
             target.Spec.Name,
             wanted.Count,
-            folder,
+            folder == RecentLibraries.IptvEventsCategory ? "the event channels of every category" : folder,
             changed ? " (files updated)" : string.Empty,
             usersChanged);
     }
@@ -1908,14 +1908,42 @@ public sealed class RecentSyncTask : IScheduledTask
 
         try
         {
-            if (IptvLive.Find(await xtream.LiveCategoriesAsync(cancellationToken).ConfigureAwait(false), category) is not { } found)
+            var categories = await xtream.LiveCategoriesAsync(cancellationToken).ConfigureAwait(false);
+            var sources = new Dictionary<string, Xtream.XtreamLiveItem>(StringComparer.Ordinal);
+            var channels = new List<LiveChannelEntry>();
+            if (category == RecentLibraries.IptvEventsCategory)
+            {
+                // The event channels of every category but the adult ones, in the panel's order.
+                var parts = RecentLibraries.ParseIptvEventChannels(Plugin.Instance?.Configuration.IptvEventChannels);
+                foreach (var each in categories.Where(c => !RecentLibraries.IsAdultCategory(c.Name)))
+                {
+                    foreach (var item in await xtream.LiveChannelsAsync(each.Id, cancellationToken).ConfigureAwait(false))
+                    {
+                        var entry = IptvLive.Entry(item);
+                        // The panel's own name too: cleaning reads "F1" next to letters as "FI", and moves the quality.
+                        if (channels.Count < MaxIptvEventChannels
+                            && (RecentLibraries.IsEventChannel(item.Name, parts) || RecentLibraries.IsEventChannel(entry.Name, parts))
+                            && sources.TryAdd(entry.Code, item))
+                        {
+                            channels.Add(entry);
+                        }
+                    }
+                }
+
+                if (channels.Count == 0)
+                {
+                    _logger.LogWarning("Novedades: no IPTV channel's name holds any of the event channel names ({Parts}); \"En vivo · Eventos\" is left as it was", string.Join("; ", parts));
+                }
+
+                return (channels, sources);
+            }
+
+            if (IptvLive.Find(categories, category) is not { } found)
             {
                 _logger.LogWarning("Novedades: the IPTV account has no live category called \"{Category}\"; its library is left as it was", category);
                 return (null, null);
             }
 
-            var sources = new Dictionary<string, Xtream.XtreamLiveItem>(StringComparer.Ordinal);
-            var channels = new List<LiveChannelEntry>();
             foreach (var item in await xtream.LiveChannelsAsync(found.Id, cancellationToken).ConfigureAwait(false))
             {
                 var entry = IptvLive.Entry(item);
@@ -1933,6 +1961,9 @@ public sealed class RecentSyncTask : IScheduledTask
             return (null, null);
         }
     }
+
+    // The most channels "En vivo · Eventos" holds: a too-broad name part (one letter) doesn't turn it into the whole account.
+    private const int MaxIptvEventChannels = 150;
 
     // How long one IPTV channel's logo may take, lookup and download each.
     private static readonly TimeSpan IptvLogoBudget = TimeSpan.FromSeconds(8);

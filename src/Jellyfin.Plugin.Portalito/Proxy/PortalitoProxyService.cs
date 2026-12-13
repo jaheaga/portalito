@@ -12,7 +12,7 @@ public sealed record ProxyIdentity(string AppId, string AppVersion, string UserA
 /// <param name="Status">200 with a body; otherwise what to answer.</param>
 /// <param name="Body">The rewritten playlist, or <c>null</c>.</param>
 /// <param name="NoFreeIdentity">Whether it failed because every portal identity is playing another channel.</param>
-public sealed record PlaylistResult(HttpStatusCode Status, string? Body, bool NoFreeIdentity = false);
+public sealed record PlaylistResult(HttpStatusCode Status, string? Body, bool NoFreeIdentity = false, string? Why = null);
 
 /// <summary>
 /// The re-signing proxy logic (port of reference/live_cfl.py, plus single-file VOD forwarding), independent of ASP.NET so
@@ -300,6 +300,12 @@ public sealed partial class PortalitoProxyService
     /// <summary>How long a failure to open an IPTV channel answers the requests that were waiting behind it, instead of each asking the panel again.</summary>
     public static readonly TimeSpan XtreamFailureHold = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long a failed first start of an IPTV channel may have taken and still be tried once more.</summary>
+    public static readonly TimeSpan XtreamColdRetryWithin = TimeSpan.FromSeconds(25);
+
+    /// <summary>How long after a failed first start an IPTV channel is asked again.</summary>
+    public static readonly TimeSpan XtreamColdRetryAfter = TimeSpan.FromSeconds(3);
+
     /// <summary>
     /// The wait before a stalled IPTV channel's session may be replaced again when the last replacement didn't get it
     /// moving: 30 s, doubling to five minutes. A channel that is off the air repeats its list for good, and every new
@@ -408,28 +414,41 @@ public sealed partial class PortalitoProxyService
                 }
 
                 var last = new PlaylistResult(HttpStatusCode.BadGateway, null);
-                foreach (var candidate in candidates)
+                var coldSince = _clock.GetUtcNow();
+                for (var attempt = 0; ; attempt++)
                 {
-                    var (result, playlist) = await FetchXtreamPlaylistAsync(candidate, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None).ConfigureAwait(false);
-                    if (result.Body is { } body)
+                    foreach (var candidate in candidates)
                     {
-                        session.Playlist = playlist;
-                        session.Failure = null;
-                        session.Body = body;
-                        session.BodyAt = _clock.GetUtcNow();
-                        if (session.Numbers.Advanced)
+                        var (result, playlist) = await FetchXtreamPlaylistAsync(candidate, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None).ConfigureAwait(false);
+                        if (result.Body is { } body)
                         {
-                            // Its opening list is always news; only a later reload that moves says the channel is back.
-                            session.AdvancedAt = session.BodyAt;
+                            session.Playlist = playlist;
+                            session.Failure = null;
+                            session.Body = body;
+                            session.BodyAt = _clock.GetUtcNow();
+                            if (session.Numbers.Advanced)
+                            {
+                                // Its opening list is always news; only a later reload that moves says the channel is back.
+                                session.AdvancedAt = session.BodyAt;
+                            }
+
+                            // A session just opened gets its time to move before it can be given up for another.
+                            var grace = session.BodyAt + StallAfter(session.Numbers.TargetDuration);
+                            session.MayReplaceAt = grace > session.MayReplaceAt ? grace : session.MayReplaceAt;
+                            return result;
                         }
 
-                        // A session just opened gets its time to move before it can be given up for another.
-                        var grace = session.BodyAt + StallAfter(session.Numbers.TargetDuration);
-                        session.MayReplaceAt = grace > session.MayReplaceAt ? grace : session.MayReplaceAt;
-                        return result;
+                        last = result;
                     }
 
-                    last = result;
+                    // A channel nobody was watching sometimes fails its first start while the panel wakes it up; it is asked
+                    // once more, a moment later, when there's time left for it.
+                    if (attempt > 0 || _clock.GetUtcNow() - coldSince > XtreamColdRetryWithin)
+                    {
+                        break;
+                    }
+
+                    await Delay(XtreamColdRetryAfter, CancellationToken.None).ConfigureAwait(false);
                 }
 
                 session.Failure = last;
@@ -605,7 +624,7 @@ public sealed partial class PortalitoProxyService
                 uri = response.RequestMessage?.RequestUri ?? uri;
                 if (!response.IsSuccessStatusCode)
                 {
-                    return (new PlaylistResult(response.StatusCode, null), uri);
+                    return (new PlaylistResult(response.StatusCode, null, Why: $"answered {(int)response.StatusCode}"), uri);
                 }
 
                 // A panel that answers with the raw stream instead of a playlist never ends: stop at a playlist's size
@@ -615,7 +634,7 @@ public sealed partial class PortalitoProxyService
                 var text = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
                 if (!IsPlaylist(text))
                 {
-                    return (new PlaylistResult(HttpStatusCode.BadGateway, null), uri);
+                    return (new PlaylistResult(HttpStatusCode.BadGateway, null, Why: "answered something that isn't a playlist"), uri);
                 }
 
                 var variant = HlsRewriter.BestVariant(text, uri);
@@ -644,13 +663,13 @@ public sealed partial class PortalitoProxyService
                 uri = new Uri(variant);
             }
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException ex)
         {
-            return (new PlaylistResult(HttpStatusCode.BadGateway, null), uri);
+            return (new PlaylistResult(HttpStatusCode.BadGateway, null, Why: "couldn't be reached: " + ex.Message), uri);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return (new PlaylistResult(HttpStatusCode.GatewayTimeout, null), uri);
+            return (new PlaylistResult(HttpStatusCode.GatewayTimeout, null, Why: $"no answer within {within.TotalSeconds:0} s"), uri);
         }
     }
 
