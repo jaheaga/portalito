@@ -295,7 +295,7 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
         IContentAuthSigner ContentAuth);
 
     /// <summary>The most extra live devices honoured, whatever the setting says: each is a device registered with the portal.</summary>
-    public const int MaxLiveExtraDevices = 8;
+    public const int MaxLiveExtraDevices = 12;
 
     /// <summary>
     /// The extra free-tier devices live TV plays on (<see cref="PluginConfiguration.LiveExtraDevices"/>): the main options

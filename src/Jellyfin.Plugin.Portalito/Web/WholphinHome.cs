@@ -93,7 +93,8 @@ public static class WholphinHome
             var top = Row("CustomEndpoint", Options(200, "WIDE", "THUMB"));
             top["title"] = "Destacados";
             top["endpoint"] = "Portalito/ForYou";
-            top["query"] = Query(("limit", Featured));
+            // events=true: the featured events showing now come first (Events.FeaturedEvents), on top of the six.
+            top["query"] = Query(("limit", Featured.ToString(CultureInfo.InvariantCulture)), ("events", "true"));
             rows.Add(top);
         }
 

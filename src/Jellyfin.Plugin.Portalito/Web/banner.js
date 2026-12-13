@@ -2,7 +2,9 @@
  * Portalito: "Destacados", a rotating banner at the top of the web client's home -- each person's first "Para ti" titles
  * with their backdrop, logo and synopsis, like a streaming service's home. Served by the plugin
  * (Portalito/Web/banner.js) and loaded by the web client's index.html, which the plugin adds it to when "FeaturedRow"
- * is on. Reads Portalito/ForYou as the signed-in user. Nothing here changes the server; a failure just leaves no banner.
+ * is on. Reads Portalito/ForYou as the signed-in user, live events first (events=true: a match on a live channel, marked
+ * "EN VIVO"). Coming back to the home asks again after REFRESH_MS, so an event that started meanwhile shows up. Nothing
+ * here changes the server; a failure just leaves no banner.
  */
 (function () {
     'use strict';
@@ -10,6 +12,7 @@
     var CLASS = 'ptlBanner';
     var COUNT = 6;
     var ROTATE_MS = 8000;
+    var REFRESH_MS = 60000;
     var pending = false;
     var loading = false;
 
@@ -28,6 +31,9 @@
             '.ptlBanner-overview{font-size:1.05em;line-height:1.45;margin:0 0 1.2em;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;text-shadow:0 1px 3px #000}',
             '.ptlBanner-more{display:inline-block;padding:.65em 1.6em;border-radius:.3em;background:#fff;color:#000;font-weight:700;text-decoration:none}',
             '.ptlBanner-more:focus,.ptlBanner-more:hover{background:#00a4dc;color:#fff;outline:none}',
+            '.ptlBanner-live{display:inline-flex;align-items:center;gap:.45em;padding:.3em .8em;margin-bottom:.8em;border-radius:1em;background:#e50914;color:#fff;font-weight:700;font-size:.9em;letter-spacing:.04em}',
+            '.ptlBanner-live:before{content:"";width:.55em;height:.55em;border-radius:50%;background:#fff;animation:ptlPulse 1.4s ease-in-out infinite}',
+            '@keyframes ptlPulse{50%{opacity:.25}}',
             '.ptlBanner-dots{position:absolute;right:3%;bottom:6%;z-index:1;display:flex;gap:.5em}',
             '.ptlBanner-dot{width:.7em;height:.7em;border-radius:50%;border:0;padding:0;background:rgba(255,255,255,.4);cursor:pointer}',
             '.ptlBanner-dot.ptlBanner-on{background:#fff}',
@@ -65,6 +71,8 @@
             var slide = document.createElement('div');
             slide.className = 'ptlBanner-slide';
             slide.style.backgroundImage = 'url("' + api.getImageUrl(item.Id, { type: 'Backdrop', maxWidth: 1920, tag: item.BackdropImageTags[0] }) + '")';
+            // An event's picture carries its marks (EN VIVO, time, logos) at the top right: kept in view on narrow screens.
+            if (item.Type === 'TvChannel') { slide.style.backgroundPosition = 'right top'; }
             banner.appendChild(slide);
             slides.push(slide);
 
@@ -84,7 +92,15 @@
             slides.forEach(function (s, i) { s.classList.toggle('ptlBanner-on', i === index); });
             dots.forEach(function (d, i) { d.classList.toggle('ptlBanner-on', i === index); });
             text.textContent = '';
-            if (item.ImageTags && item.ImageTags.Logo) {
+            var live = item.Type === 'TvChannel';
+            if (live) {
+                var mark = document.createElement('div');
+                mark.className = 'ptlBanner-live';
+                mark.textContent = 'EN VIVO';
+                text.appendChild(mark);
+            }
+
+            if (!live && item.ImageTags && item.ImageTags.Logo) {
                 var logo = document.createElement('img');
                 logo.className = 'ptlBanner-logo';
                 logo.alt = item.Name;
@@ -107,7 +123,11 @@
             var more = document.createElement('a');
             more.className = 'ptlBanner-more';
             more.href = '#/details?id=' + encodeURIComponent(item.Id) + (item.ServerId ? '&serverId=' + encodeURIComponent(item.ServerId) : '');
-            more.textContent = 'Ver ahora';
+            more.textContent = live ? 'Ver en vivo' : 'Ver ahora';
+            if (live) {
+                // A live event plays at once: the channel's page opens and its play button is pressed for the viewer.
+                more.addEventListener('click', function () { autoPlay = { id: item.Id, until: Date.now() + 8000 }; });
+            }
             text.appendChild(more);
         }
 
@@ -286,33 +306,69 @@
             ensureBecause(api, sections);
         }
 
-        if (loading || (window.ptlHome || {}).featured === false || sections.parentNode.querySelector('.' + CLASS)) { return; }
-        if (featured.empty && Date.now() - featured.at < RETRY_MS) { return; }
+        if (loading || (window.ptlHome || {}).featured === false) { return; }
+        var shown = sections.parentNode.querySelector('.' + CLASS);
+        // A banner on screen is asked again once it's REFRESH_MS old (the home is kept, not rebuilt, when coming back to
+        // it): an event that started since comes in, one that ended goes. Replaced only when its titles changed.
+        // Only on a return to the home (or to the tab), never from the banner's own rotation.
+        if (shown && (!cameBack || Date.now() - featured.at < REFRESH_MS)) { return; }
+        if (!shown && featured.empty && Date.now() - featured.at < (cameBack ? REFRESH_MS : RETRY_MS)) { return; }
+        cameBack = false;
 
         loading = true;
         var asked = api.getCurrentUserId();
-        api.getJSON(api.getUrl('Portalito/ForYou', { limit: COUNT, userId: asked })).then(function (result) {
+        api.getJSON(api.getUrl('Portalito/ForYou', { limit: COUNT, userId: asked, events: true })).then(function (result) {
             loading = false;
             var items = ((result && result.Items) || []).filter(function (i) { return i.BackdropImageTags && i.BackdropImageTags.length; });
             if (asked !== shownFor) { return; }
             featured = { at: Date.now(), empty: !items.length };
-            if (!items.length || !document.body.contains(sections) || sections.parentNode.querySelector('.' + CLASS)) { return; }
+            if (!document.body.contains(sections)) { return; }
+            var key = items.map(function (i) { return i.Id + ':' + i.Name + ':' + i.BackdropImageTags[0]; }).join('|');
+            var current = sections.parentNode.querySelector('.' + CLASS);
+            if (current && current.getAttribute('data-key') === key) { return; }
+            if (current) { current.parentNode.removeChild(current); }
+            if (!items.length) { return; }
             style();
-            sections.parentNode.insertBefore(build(api, items), sections);
+            var banner = build(api, items);
+            banner.setAttribute('data-key', key);
+            sections.parentNode.insertBefore(banner, sections);
         }, function () {
             loading = false;
             featured = { at: Date.now(), empty: true };
         });
     }
 
+    // The live event whose channel page should start playing on its own (set by "Ver en vivo").
+    var autoPlay = null;
+
+    // Set when the home (or the tab) is shown again: the banner may ask again then.
+    var cameBack = false;
+
+    function pressPlay() {
+        if (!autoPlay || autoPlay.waiting) { return; }
+        if (Date.now() > autoPlay.until) { autoPlay = null; return; }
+        if (window.location.hash.indexOf(autoPlay.id) < 0) { return; }
+        if (!document.querySelector('.itemDetailPage:not(.hide) .btnPlay:not(.hide)')) { return; }
+        // The page draws its buttons before it has the item: pressed once, a moment later, on this channel's page only.
+        autoPlay.waiting = true;
+        var id = autoPlay.id;
+        autoPlay = null;
+        setTimeout(function () {
+            var button = window.location.hash.indexOf(id) >= 0 && document.querySelector('.itemDetailPage:not(.hide) .btnPlay:not(.hide)');
+            if (button) { button.click(); }
+        }, 900);
+    }
+
     function schedule() {
+        pressPlay();
         if (!pending) {
             pending = true;
             window.requestAnimationFrame(ensure);
         }
     }
 
-    document.addEventListener('viewshow', schedule);
+    document.addEventListener('viewshow', function () { cameBack = true; schedule(); });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { cameBack = true; schedule(); } });
     new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
     schedule();
 }());

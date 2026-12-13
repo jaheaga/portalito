@@ -198,6 +198,151 @@ public static class CollageRenderer
         return data.ToArray();
     }
 
+    /// <summary>
+    /// A featured event's picture (<c>Events</c>), 1920x1080 JPEG, laid out for a banner whose title and text sit at the
+    /// bottom left (the web's "Destacados", Wholphin's header): the left side stays dark and clear. With a
+    /// <paramref name="photo"/> it is that photo darkened toward the left and bottom; without one, the
+    /// <paramref name="background"/> (a team's art, blurred) or the two team colors, with the two badges facing each other
+    /// at the right. Either way, at the top right, the league and channel logos and a red "EN VIVO" mark with the
+    /// <paramref name="when"/> line.
+    /// Images that don't decode are left out.
+    /// </summary>
+    public static byte[] RenderEvent(
+        byte[]? photo,
+        byte[]? background,
+        byte[]? homeBadge,
+        byte[]? awayBadge,
+        byte[]? league,
+        byte[]? channel,
+        string? when,
+        SKColor? homeColor = null,
+        SKColor? awayColor = null)
+    {
+        const int width = 1920, height = 1080;
+        using var shot = photo is null ? null : TryDecode(photo);
+        using var back = background is null ? null : TryDecode(background);
+        using var home = homeBadge is null ? null : TryDecode(homeBadge);
+        using var away = awayBadge is null ? null : TryDecode(awayBadge);
+        using var leagueMark = league is null ? null : TryDecode(league);
+        using var channelMark = channel is null ? null : TryDecode(channel);
+        using var surface = SKSurface.Create(new SKImageInfo(width, height));
+        var canvas = surface.Canvas;
+        canvas.Clear(Background);
+        var whole = SKRect.Create(0, 0, width, height);
+
+        if (shot is not null)
+        {
+            DrawInto(canvas, shot, whole, CollageFit.Cover);
+        }
+        else
+        {
+            // The two clubs' colors, left to right, under a blurred team picture when there is one.
+            var leftColor = homeColor ?? new SKColor(0x1b, 0x3a, 0x6b);
+            var rightColor = awayColor ?? new SKColor(0x8a, 0x10, 0x1c);
+            using (var colors = new SKPaint { Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(width, height), new[] { leftColor, rightColor }, SKShaderTileMode.Clamp) })
+            {
+                canvas.DrawRect(whole, colors);
+            }
+
+            if (back is not null)
+            {
+                using var blurred = new SKPaint { ImageFilter = SKImageFilter.CreateBlur(18, 18), Color = new SKColor(255, 255, 255, 110) };
+                using var image = SKImage.FromBitmap(back);
+                var scale = Math.Max(width / (float)back.Width, height / (float)back.Height);
+                var source = SKRect.Create((back.Width - (width / scale)) / 2, (back.Height - (height / scale)) / 2, width / scale, height / scale);
+                canvas.DrawImage(image, source, whole, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), blurred);
+            }
+
+            // The badges facing each other on the right, a "VS" between them.
+            var size = 380f;
+            var y = (height - size) / 2 - 40;
+            if (home is not null)
+            {
+                DrawContained(canvas, home, SKRect.Create(width * 0.47f, y, size, size));
+            }
+
+            if (away is not null)
+            {
+                DrawContained(canvas, away, SKRect.Create(width * 0.47f + size + 220, y, size, size));
+            }
+
+            using var vsFace = SKTypeface.FromFamilyName("DejaVu Sans", SKFontStyle.Bold) ?? SKTypeface.Default;
+            using var vsFont = new SKFont(vsFace, 110);
+            using var vsPaint = new SKPaint { Color = SKColors.White, IsAntialias = true };
+            var vsWidth = vsFont.MeasureText("VS");
+            canvas.DrawText("VS", (width * 0.47f) + size + 110 - (vsWidth / 2), y + (size / 2) + (vsFont.Metrics.CapHeight / 2), vsFont, vsPaint);
+        }
+
+        // Dark toward the left and the bottom, where the banner writes its text.
+        using (var fade = new SKPaint { Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(width * 0.6f, 0), new[] { new SKColor(0, 0, 0, 210), new SKColor(0, 0, 0, 0) }, SKShaderTileMode.Clamp) })
+        {
+            canvas.DrawRect(whole, fade);
+        }
+
+        using (var fade = new SKPaint { Shader = SKShader.CreateLinearGradient(new SKPoint(0, height), new SKPoint(0, height * 0.55f), new[] { new SKColor(0, 0, 0, 200), new SKColor(0, 0, 0, 0) }, SKShaderTileMode.Clamp) })
+        {
+            canvas.DrawRect(whole, fade);
+        }
+
+        // At the top right, away from the banner's own text: the league and channel logos, and under them a red
+        // "EN VIVO" mark with the time on a dark band.
+        using var face = SKTypeface.FromFamilyName("DejaVu Sans", SKFontStyle.Bold) ?? SKTypeface.Default;
+        using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
+        var right = width - 80f;
+        var logoRight = right;
+        if (channelMark is not null)
+        {
+            DrawContained(canvas, channelMark, SKRect.Create(logoRight - 260, 50, 260, 120), alignRight: true);
+            logoRight -= 300;
+        }
+
+        if (leagueMark is not null)
+        {
+            DrawContained(canvas, leagueMark, SKRect.Create(logoRight - 200, 50, 200, 120), alignRight: true);
+        }
+
+        using var font = new SKFont(face, 44);
+        const string live = "EN VIVO";
+        var liveWidth = font.MeasureText(live) + 100;
+        var top = channelMark is null && leagueMark is null ? 60f : 200f;
+        var whenText = string.IsNullOrWhiteSpace(when) ? null : when.Trim();
+        var whenWidth = whenText is null ? 0 : font.MeasureText(whenText) + 60;
+        if (whenText is not null)
+        {
+            using var band = new SKPaint { Color = new SKColor(0, 0, 0, 170), IsAntialias = true };
+            canvas.DrawRoundRect(new SKRoundRect(SKRect.Create(right - whenWidth - liveWidth + 30, top, whenWidth + liveWidth - 30, 74), 37), band);
+            canvas.DrawText(whenText, right - whenWidth + 25, top + 37 + (font.Metrics.CapHeight / 2), font, white);
+        }
+
+        var pillLeft = right - whenWidth - liveWidth;
+        using (var red = new SKPaint { Color = new SKColor(0xe5, 0x09, 0x14), IsAntialias = true })
+        {
+            canvas.DrawRoundRect(new SKRoundRect(SKRect.Create(pillLeft, top, liveWidth, 74), 37), red);
+        }
+
+        canvas.DrawCircle(pillLeft + 38, top + 37, 10, white);
+        canvas.DrawText(live, pillLeft + 62, top + 37 + (font.Metrics.CapHeight / 2), font, white);
+
+        using var snapshot = surface.Snapshot();
+        using var data = snapshot.Encode(SKEncodedImageFormat.Jpeg, 90);
+        return data.ToArray();
+    }
+
+    /// <summary>A color from <c>#rrggbb</c> or <c>rrggbb</c>; null when it doesn't read.</summary>
+    public static SKColor? ParseColor(string? hex)
+        => hex is { Length: > 0 } && SKColor.TryParse(hex.StartsWith('#') ? hex : "#" + hex, out var color) ? color : null;
+
+    private static void DrawContained(SKCanvas canvas, SKBitmap bitmap, SKRect box, bool alignRight = false)
+    {
+        var scale = Math.Min(box.Width / bitmap.Width, box.Height / bitmap.Height);
+        var w = bitmap.Width * scale;
+        var h = bitmap.Height * scale;
+        var target = SKRect.Create(alignRight ? box.Right - w : box.MidX - (w / 2), box.MidY - (h / 2), w, h);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var paint = new SKPaint { IsAntialias = true };
+        canvas.DrawImage(image, target, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
+    }
+
     private static SKBitmap? TryDecode(byte[] bytes)
     {
         try
