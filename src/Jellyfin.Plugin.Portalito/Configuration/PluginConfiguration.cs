@@ -393,9 +393,11 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool RotateRows { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets a value indicating whether each person's genre and series rows are ordered by their taste -- the genres
-    /// of what they watched lately against each library's main genres -- instead of the set order. Only with
-    /// <see cref="ArrangeLibraries"/>; someone who watched nothing yet gets the set order. On by default.
+    /// Gets or sets a value indicating whether each person's rows below the fixed ones (Novedades, platforms, genres,
+    /// series and custom rows) are ordered by their taste (<see cref="Recent.RowOrder"/>) -- each library's main genres
+    /// and its titles against what they watched lately, changing slowly from day to day -- instead of the set order.
+    /// "Para ti", "Top 10", personal and seasonal rows stay first for everyone. Only with <see cref="ArrangeLibraries"/>;
+    /// someone who watched nothing yet gets the set order. On by default.
     /// </summary>
     public bool PersonalRowOrder { get; set; } = true;
 
@@ -614,6 +616,14 @@ public class PluginConfiguration : BasePluginConfiguration
     /// movies a movie library; a mixed row (trending) can't. Empty (the default) adds none.
     /// </summary>
     public string CategoryLibraries { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets libraries made for one person each: one per line, <c>user: Name | source | key=value ...; source |
+    /// key=value ...</c> -- the user name, then the library's name and one or more TMDB rows in Destacado's syntax, whose
+    /// movies and series share the library (<see cref="Recent.RecentLibraries.ParsePersonal"/>). Only that user sees it,
+    /// right after "Para ti" and "Top 10" in their home; it rotates like the category rows. Empty (the default) adds none.
+    /// </summary>
+    public string PersonalLibraries { get; set; } = string.Empty;
 
     /// <summary>
     /// Gets or sets the folder the "Novedades" libraries' files are written to (one sub-folder per library). Empty (the

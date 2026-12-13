@@ -165,13 +165,23 @@ public sealed class RecentSyncTask : IScheduledTask
         ForYouUser? ForUser = null,
         bool Rotates = false,
         bool Ranked = false,
-        bool Iptv = false)
+        bool Iptv = false,
+        ForYouUser? Owner = null)
     {
-        /// <summary>A library of movies and series side by side ("Para ti", "Top 10 de hoy"), with art in high resolution.</summary>
-        public bool Mixed => ForUser is not null || Ranked;
+        /// <summary>A library of movies and series side by side ("Para ti", "Top 10 de hoy", a personal one), with art in high resolution.</summary>
+        public bool Mixed => ByPlace || Owner is not null;
 
-        /// <summary>The tag its titles carry so only their owner sees them ("Para ti"); null for a shared library.</summary>
-        public string? OwnerTag => ForUser is null ? null : FollowLibrary.OwnerTag(ForUser.Id);
+        /// <summary>
+        /// A mixed library whose titles are dated by their place in the list ("Para ti", "Top 10 de hoy"), so one kept only
+        /// because someone is watching it goes after the listed ones; a personal library is dated by release instead.
+        /// </summary>
+        public bool ByPlace => ForUser is not null || Ranked;
+
+        /// <summary>The user only this library is for ("Para ti", a personal one); null for a shared library.</summary>
+        public ForYouUser? OnlyFor => ForUser ?? Owner;
+
+        /// <summary>The tag its titles carry so only their owner sees them; null for a shared library.</summary>
+        public string? OwnerTag => OnlyFor is null ? null : FollowLibrary.OwnerTag(OnlyFor.Id);
     }
 
     public Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
@@ -338,7 +348,7 @@ public sealed class RecentSyncTask : IScheduledTask
             .Where(f => f.Id is not null)
             .ToList();
         var ours = found.Select(f => f.Id!.Value).ToList();
-        var first = found.Where(f => f.Target.ForUser is not null).Select(f => f.Id!.Value).ToHashSet();
+        var first = found.Where(f => f.Target.OnlyFor is not null).Select(f => f.Id!.Value).ToHashSet();
         if (ours.Count == 0)
         {
             return;
@@ -380,15 +390,21 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         var ours = found.Select(f => f.Id!.Value).ToList();
-        var lead = found.Where(f => f.Plan.Group is LibraryGroup.ForYou or LibraryGroup.Top).Select(f => f.Id!.Value).ToHashSet();
+        var lead = found.Where(f => f.Plan.Group is LibraryGroup.ForYou or LibraryGroup.Top or LibraryGroup.Personal).Select(f => f.Id!.Value).ToHashSet();
         var seasonal = found.Where(f => inSeason.Contains(f.Plan.Name)).Select(f => f.Id!.Value).ToHashSet();
         var last = found.Where(f => f.Plan.Group == LibraryGroup.Live).Select(f => f.Id!.Value).ToHashSet();
 
-        // A person's genre and series rows follow their taste: each library's main genres, matched against what they watched.
-        var profiles = config.PersonalRowOrder
-            ? found.Where(f => f.Plan.Group is LibraryGroup.Genres or LibraryGroup.Series && !seasonal.Contains(f.Id!.Value))
-                .ToDictionary(f => f.Id!.Value, f => WithCountry(LibraryGenres(f.Id!.Value), f.Plan.Row))
-            : new Dictionary<Guid, IReadOnlyCollection<string>>();
+        // A person's rows below the fixed ones follow their taste (RowOrder): each library's main genres and titles,
+        // matched against what they watched.
+        // Read only once a user needs them (the pass for people without an order usually has nobody).
+        var ordered = config.PersonalRowOrder
+            ? found.Where(f => f.Plan.Group is LibraryGroup.Novedades or LibraryGroup.Platforms or LibraryGroup.Genres or LibraryGroup.Series or LibraryGroup.Custom
+                               && !seasonal.Contains(f.Id!.Value)).ToList()
+            : new();
+        var profiles = new Lazy<Dictionary<Guid, (IReadOnlyCollection<string> Traits, HashSet<string> Titles)>>(
+            () => ordered.ToDictionary(f => f.Id!.Value, f => LibraryProfile(f.Id!.Value, f.Plan.Row)));
+        var newRows = found.Where(f => f.Plan.Group == LibraryGroup.Novedades).Select(f => f.Id!.Value).ToHashSet();
+        var names = found.ToDictionary(f => f.Id!.Value, f => f.Plan.Name);
         var liveFirst = config.LiveFirstUsers
             .Split(new[] { ',', ';' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -401,13 +417,26 @@ public sealed class RecentSyncTask : IScheduledTask
             }
 
             var displayed = _views.GetUserViews(new MediaBrowser.Model.Library.UserViewQuery { User = user }).Select(v => v.Id).ToList();
-            var taste = profiles.Count > 1 ? await TasteAsync(user, tmdb).ConfigureAwait(false) : null;
-            var affinity = taste is { Count: > 0 } ? profiles.ToDictionary(p => p.Key, p => RecentLibraries.Affinity(p.Value, taste)) : null;
-            if (RecentLibraries.Arrange(displayed, user.GetPreferenceValues<Guid>(PreferenceKind.OrderedViews), ours, lead, seasonal, last, affinity, liveFirst.Contains(user.Username)) is { } order)
+            var current = user.GetPreferenceValues<Guid>(PreferenceKind.OrderedViews);
+            var affinity = ordered.Count > 1 ? await RowScoresAsync(user, tmdb, profiles.Value, newRows).ConfigureAwait(false) : null;
+            if (RecentLibraries.Arrange(displayed, current, ours, lead, seasonal, last, affinity, liveFirst.Contains(user.Username)) is { } order)
             {
                 user.SetPreference(PreferenceKind.OrderedViews, order);
                 await _users.UpdateUserAsync(user).ConfigureAwait(false);
                 arranged++;
+                if (affinity is not null)
+                {
+                    // Places among the rows that were there before and still are, so a row added or gone moves nobody.
+                    var before = current.Where(id => affinity.ContainsKey(id) && order.Contains(id)).ToList();
+                    var moved = order.Where(before.Contains).Select((id, place) => (id, place, was: before.IndexOf(id)))
+                        .Where(m => m.was >= 0 && m.was != m.place)
+                        .Select(m => $"{names.GetValueOrDefault(m.id)} {m.was + 1}\u2192{m.place + 1}")
+                        .ToList();
+                    if (moved.Count > 0)
+                    {
+                        _logger.LogInformation("Row order: {User} moved {Moves}", user.Username, string.Join(", ", moved));
+                    }
+                }
             }
         }
 
@@ -419,15 +448,105 @@ public sealed class RecentSyncTask : IScheduledTask
         return arranged;
     }
 
-    /// <summary>A library's main genres: the three its titles carry most (in Spanish, as the libraries write them).</summary>
-    private IReadOnlyCollection<string> LibraryGenres(Guid libraryId)
-        => _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series }, AncestorIds = new[] { libraryId }, Limit = 200 })
+    /// <summary>
+    /// A library's traits -- the three genres its titles carry most (in Spanish, as the libraries write them), plus its
+    /// country (<see cref="WithCountry"/>) -- and its titles' keys (<see cref="RowOrder.TitleKey"/>).
+    /// </summary>
+    private (IReadOnlyCollection<string> Traits, HashSet<string> Titles) LibraryProfile(Guid libraryId, Metadata.FeaturedRow? row)
+    {
+        var items = _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Movie, BaseItemKind.Series }, AncestorIds = new[] { libraryId }, Limit = 200 });
+        var genres = items
             .SelectMany(i => i.Genres.Select(GenreLabels.ToSpanish).Distinct(StringComparer.OrdinalIgnoreCase))
             .GroupBy(g => g, StringComparer.OrdinalIgnoreCase)
             .OrderByDescending(g => g.Count())
             .Take(3)
             .Select(g => g.Key)
             .ToList();
+        return (WithCountry(genres, row), TitleKeys(items).ToHashSet(StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// The <see cref="RowOrder.TitleKey"/> of each title with a TMDB id, in order: its provider id, or for a show the
+    /// plugin wrote (no provider id), <see cref="FollowFiles.TmdbElement"/> in its <c>tvshow.nfo</c>.
+    /// </summary>
+    private static IEnumerable<string> TitleKeys(IEnumerable<BaseItem> titles)
+    {
+        foreach (var item in titles)
+        {
+            var series = item is MediaBrowser.Controller.Entities.TV.Series;
+            var id = item.GetProviderId(MediaBrowser.Model.Entities.MetadataProvider.Tmdb);
+            if (series && !int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out _) && item.Path is { Length: > 0 } folder)
+            {
+                id = ShowTmdb(folder);
+            }
+
+            if (int.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var tmdb) && tmdb > 0)
+            {
+                yield return RowOrder.TitleKey(tmdb, series);
+            }
+        }
+    }
+
+    /// <summary>The TMDB id the plugin wrote in a show folder's <c>tvshow.nfo</c>; null when there's none or it can't be read.</summary>
+    private static string? ShowTmdb(string folder)
+    {
+        var nfo = Path.Combine(folder, "tvshow.nfo");
+        try
+        {
+            return File.Exists(nfo) ? System.Xml.Linq.XDocument.Load(nfo).Root?.Element(FollowFiles.TmdbElement)?.Value : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A person's row scores (<see cref="RowOrder"/>): genres against their taste, titles against what they watched lately,
+    /// blended with the scores saved last run, and saved again. Null when they watched nothing yet (the set order).
+    /// </summary>
+    private async Task<IReadOnlyDictionary<Guid, double>?> RowScoresAsync(
+        User user,
+        TmdbClient? tmdb,
+        IReadOnlyDictionary<Guid, (IReadOnlyCollection<string> Traits, HashSet<string> Titles)> profiles,
+        IReadOnlyCollection<Guid> newRows)
+    {
+        var taste = await TasteAsync(user, tmdb).ConfigureAwait(false);
+        var watched = TitleKeys(WatchedTitles(user)).ToList();
+        var raw = profiles.ToDictionary(p => p.Key, p => (RecentLibraries.Affinity(p.Value.Traits, taste), RowOrder.Usage(p.Value.Titles, watched)));
+        if (RowOrder.Scores(raw, newRows) is not { } scores)
+        {
+            return null;
+        }
+
+        var path = RowOrder.SavedPath(_paths.DataPath, user.Id);
+        RowOrder.Saved? saved = null;
+        try
+        {
+            saved = File.Exists(path) ? RowOrder.Read(await File.ReadAllTextAsync(path).ConfigureAwait(false)) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Novedades: couldn't read {User}'s row scores ({Reason})", user.Username, ex.Message);
+        }
+
+        var today = DateTime.Now;
+        var earlier = RowOrder.Base(saved, today);
+        var smoothed = RowOrder.Smooth(earlier, scores);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var temp = path + ".tmp";
+            await File.WriteAllTextAsync(temp, RowOrder.Write(new RowOrder.Saved(today.Date, earlier?.ToDictionary(e => e.Key, e => e.Value), smoothed.ToDictionary(e => e.Key, e => e.Value)))).ConfigureAwait(false);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning("Novedades: couldn't save {User}'s row scores ({Reason})", user.Username, ex.Message);
+        }
+
+        return smoothed;
+    }
 
     /// <summary>
     /// A library made from one country's titles (TMDB <c>country=KR</c>: "Series coreanas") also counts that country as one
@@ -559,6 +678,30 @@ public sealed class RecentSyncTask : IScheduledTask
                 continue;
             }
 
+            if (library.Owner is { } ownerId)
+            {
+                if (browser is null || users.FirstOrDefault(u => u.Id == ownerId) is not { } owner || library.Rows is not { Count: > 0 } rows)
+                {
+                    continue;
+                }
+
+                var definitions = rows.Select(r => LibraryRow(r, TmdbLists.Sources[r.Source].IsSeries == true)).ToList();
+                targets.Add(new Target(
+                    library.Key,
+                    spec,
+                    root,
+                    store,
+                    false,
+                    library.Name,
+                    CategoryCap,
+                    DatedByEpisodes: true,
+                    GuardPartial: true,
+                    (s, ct) => PersonalAsync(s, browser, definitions, ct),
+                    Rotates: Plugin.Instance?.Configuration.RotateRows == true,
+                    Owner: owner));
+                continue;
+            }
+
             if (library.Group == LibraryGroup.Top)
             {
                 if (browser is not null)
@@ -589,10 +732,8 @@ public sealed class RecentSyncTask : IScheduledTask
                 continue;
             }
 
-            // The library reads more of the TMDB list than the browsing row does.
             var series = library.Shows;
-            var parameters = new Dictionary<string, string>(row.Params, StringComparer.OrdinalIgnoreCase) { ["pages"] = LibraryPages(row, series).ToString(CultureInfo.InvariantCulture) };
-            var definition = new FeaturedRow(row.Label, row.Source, parameters);
+            var definition = LibraryRow(row, series);
             targets.Add(new Target(
                 library.Key,
                 spec,
@@ -608,6 +749,35 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         return targets;
+    }
+
+    /// <summary>A row as a library reads it: more of the TMDB list than the browsing row does.</summary>
+    private static FeaturedRow LibraryRow(FeaturedRow row, bool series)
+        => new(row.Label, row.Source, new Dictionary<string, string>(row.Params, StringComparer.OrdinalIgnoreCase) { ["pages"] = LibraryPages(row, series).ToString(CultureInfo.InvariantCulture) });
+
+    /// <summary>
+    /// A personal library's titles (<c>PersonalLibraries</c>): each row's, movies and series together, up to
+    /// <see cref="CategoryCap"/> in all (<see cref="RecentLibraries.Share"/>). Null when a row couldn't be read right now
+    /// (the library stays as it was).
+    /// </summary>
+    private async Task<Titles?> PersonalAsync(PortalitoServices services, DiscoveryBrowser browser, IReadOnlyList<FeaturedRow> rows, CancellationToken cancellationToken)
+    {
+        var movies = new List<RecentMovie>();
+        var seasons = new List<(string SeasonId, DateTime? Released)>();
+        foreach (var row in rows)
+        {
+            var series = TmdbLists.Sources[row.Source].IsSeries == true;
+            if (await RowAsync(services, browser, row, series, cancellationToken).ConfigureAwait(false) is not { } titles)
+            {
+                return null;
+            }
+
+            movies.AddRange(titles.Movies.Where(m => !movies.Any(k => k.ContentId == m.ContentId)));
+            seasons.AddRange(titles.Seasons.Where(t => !seasons.Any(k => k.SeasonId == t.SeasonId)));
+        }
+
+        var (movieCount, showCount) = RecentLibraries.Share(movies.Count, seasons.Count, CategoryCap);
+        return new Titles(movies.Take(movieCount).ToList(), seasons.Take(showCount).ToList());
     }
 
     /// <summary>
@@ -1435,7 +1605,7 @@ public sealed class RecentSyncTask : IScheduledTask
         var usersChanged = library is null ? 0 : await host.HideAndShareAsync(library.Id, channelId).ConfigureAwait(false);
         var mixed = target.Mixed;
         var watched = library is null ? new HashSet<string>(StringComparer.Ordinal)
-            : mixed ? InProgress(library, target.ForUser?.Id)
+            : mixed ? InProgress(library, target.OnlyFor?.Id)
             : InUse(library, target.Shows);
         progress.Report(5);
 
@@ -1994,7 +2164,7 @@ public sealed class RecentSyncTask : IScheduledTask
             }
 
             // In "Para ti" it no longer is a pick: after the ranked ones, not where it once ranked.
-            if (target.Mixed)
+            if (target.ByPlace)
             {
                 changed |= RecentFiles.RedateMovie(Path.Combine(root, folder), RecentPlanner.RankAdded(DateTime.Now, target.ShowCap + kept + 1));
             }
@@ -2285,7 +2455,7 @@ public sealed class RecentSyncTask : IScheduledTask
         // short -- and still refreshed (new episodes, re-signed files), dated as they were last written.
         // In "Para ti" a kept show is no longer a pick: dated after the ranked ones.
         var keptShows = existing.Keys.Where(id => !taken.Contains(id) && (partial || watched.Contains(id)))
-            .Select((id, n) => (ShowId: id, Released: forYou ? RecentPlanner.RankAdded(DateTime.Now, target.ShowCap + n + 1) : WrittenAdded(Path.Combine(root, existing[id]))))
+            .Select((id, n) => (ShowId: id, Released: target.ByPlace ? RecentPlanner.RankAdded(DateTime.Now, target.ShowCap + n + 1) : WrittenAdded(Path.Combine(root, existing[id]))))
             .ToList();
         var all = current.Concat(keptShows).ToList();
         var today = DateTime.Now;

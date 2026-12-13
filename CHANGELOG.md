@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.3.10.0 — 2026-12-13
+
+### Added
+
+- **Libraries for one person** (`PersonalLibraries`). A line such as `ana: Viajes en el tiempo | discover-movies |
+  keyword=4379; discover-tv | keyword=4379` builds a library only that user sees, with the movies and series (anime
+  included) of several TMDB rows side by side, right after "Para ti" and "Top 10" in their home. It rotates daily like
+  the category rows and can be switched off on the Libraries tab.
+
+### Changed
+
+- **Each person's rows follow what they watch, all of them.** The personal order used to move only the genre and
+  series rows among themselves; the platforms always came first. Now every row below the fixed ones ("Para ti",
+  "Top 10", personal rows, "Navidad" in season) -- new titles, platforms, genres, series and custom rows -- is ordered
+  by a score per person: the row's genres against their taste, and how many of the row's titles they watched lately.
+  The order moves slowly: each day's score keeps most of the day before's, and a row passes another only by a clear
+  margin. Someone who hasn't watched anything yet keeps the usual order.
+
 ## 1.3.9.6 — 2026-12-12
 
 ### Changed

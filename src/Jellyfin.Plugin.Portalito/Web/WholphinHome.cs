@@ -23,6 +23,9 @@ public enum HomeRowKind
     /// <summary>A ranked row of movies and series ("Top 10 de hoy"): wide cards.</summary>
     Wide,
 
+    /// <summary>A person's own row of movies and series (<c>PersonalLibraries</c>): wide cards, newest first, like any library.</summary>
+    Mixed,
+
     /// <summary>Any other library: posters, newest first.</summary>
     Library,
 }
@@ -128,6 +131,17 @@ public static class WholphinHome
                         ("limit", "20"));
                     rows.Add(wide);
                     break;
+                case HomeRowKind.Mixed:
+                    // Mixed like "Top 10" (ByParent shows nothing), but not a ranking: without what was watched, like
+                    // any library with hideWatched.
+                    var mixed = Row("CustomEndpoint", Options(180, "WIDE", "THUMB"));
+                    mixed["title"] = library.Title ?? string.Empty;
+                    mixed["endpoint"] = "Items";
+                    mixed["query"] = hideWatched
+                        ? Query(("parentId", library.Id.ToString("N", CultureInfo.InvariantCulture)), ("sortBy", "DateCreated"), ("sortOrder", "Descending"), ("isPlayed", "false"), ("limit", "60"))
+                        : Query(("parentId", library.Id.ToString("N", CultureInfo.InvariantCulture)), ("sortBy", "DateCreated"), ("sortOrder", "Descending"), ("limit", "60"));
+                    rows.Add(mixed);
+                    break;
                 case HomeRowKind.Live:
                     rows.Add(ByParent(library.Id, Options(110, "SQUARE", "PRIMARY", titles: true, scale: "FIT")));
                     break;
@@ -218,6 +232,11 @@ public static class WholphinHome
         if (Has(RecentLibraries.Top.MarkerFile))
         {
             return new HomeLibrary(library.Id, HomeRowKind.Wide, library.Name);
+        }
+
+        if (Has("portalito-personal-*.txt"))
+        {
+            return new HomeLibrary(library.Id, HomeRowKind.Mixed, library.Name);
         }
 
         if (Has("portalito-envivo-*.txt"))

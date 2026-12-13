@@ -645,6 +645,17 @@
                     </details>
 
                     <details class="ptl-more">
+                        <summary>Personal libraries <small>a row for one person only</small></summary>
+                        <div class="ptl-more-body">
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel" for="PersonalLibraries">One library per line</label>
+                                <textarea id="PersonalLibraries" class="ptl-list emby-textarea" rows="3" spellcheck="false" aria-describedby="PersonalLibraries-desc" placeholder="user: Viajes en el tiempo | discover-movies | keyword=4379; discover-tv | keyword=4379"></textarea>
+                                <div class="fieldDescription" id="PersonalLibraries-desc">Seen only by that user, right after "Para ti" and "Top 10" in their home. <span class="ptl-extra">A line is <code>user: Name | source | key=value ...</code>, then more rows after <code>;</code> as <code>source | key=value ...</code> (Destacado's syntax, see the Channel tab). Movie and series rows share the library, side by side. Removing a line removes its library.</span></div>
+                            </div>
+                        </div>
+                    </details>
+
+                    <details class="ptl-more">
                         <summary>Title names <small>fix a name the portal gets wrong</small></summary>
                         <div class="ptl-more-body">
                             <div class="inputContainer ptl-setting">
@@ -1135,7 +1146,7 @@
                 ['SkipPortalTlsVerification', 'bool'],
                 ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['HideWatchedInRows', 'bool'], ['StreamSubtitlesUsers', 'text'], ['TrackScan', 'bool'], ['TrackScanPerRun', 'number'], ['VodCache', 'bool'], ['VodCachePath', 'text'], ['VodCacheMaxGb', 'number'], ['VodCacheActiveDays', 'number'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
-                ['CategoryLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
+                ['CategoryLibraries', 'list'], ['PersonalLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
                 ['XtreamBaseUrl', 'text'], ['XtreamUsername', 'text'], ['XtreamPassword', 'text'], ['PlaybackSource', 'select'], ['ShowIptvLiveTab', 'bool'],
                 ['ProxyBaseUrl', 'text']
@@ -1625,6 +1636,7 @@
             var groupInfo = {
                 ForYou: { title: 'Para ti', desc: 'One row per person, first of all: movies and series recommended from what they watched, shown only to them, as wide cards. People with little history get trending titles. Refreshed nightly and after someone finishes a title.' },
                 Top: { title: 'Top 10 de hoy', desc: 'Today’s ten most popular movies and series on TMDB that your portal has, ranked, right after “Para ti”, as wide cards. Refreshed daily.' },
+                Personal: { title: 'Personal libraries', desc: 'Rows made for one person each (Advanced \u203a Personal libraries), right after \u201cTop 10\u201d in their home and seen by nobody else.' },
                 Novedades: { title: 'Novedades', desc: 'The best-rated recent releases of a catalog (last 30 days, up to 90 when the month is thin), refreshed daily. Pick the catalog each one reads.' },
                 Platforms: { title: 'Streaming platforms', desc: 'Each platform’s own series that your portal has.' },
                 Genres: { title: 'Movie genres', desc: 'Up to 150 well-known movies per genre that your portal has, newest first.' },
@@ -1634,7 +1646,7 @@
             };
 
             // The groups TMDB builds: without its key their cards say so, with a way to the field.
-            var tmdbGroups = ['ForYou', 'Top', 'Platforms', 'Genres', 'Series'];
+            var tmdbGroups = ['ForYou', 'Top', 'Personal', 'Platforms', 'Genres', 'Series'];
 
             function libraryBoxes() { return Array.prototype.slice.call(page.querySelectorAll('input[data-library]')); }
             // "Para ti" all off also switches it off for people added later ("for-you" in DisabledLibraries).

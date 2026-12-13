@@ -263,6 +263,23 @@ public class HomeLayoutTests
         Assert.Equal("THUMB", rows[2]!["viewOptions"]!["imageType"]!.GetValue<string>());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Wholphin_reads_a_personal_row_as_an_item_list_of_wide_cards_without_what_was_watched_when_asked(bool hideWatched)
+    {
+        var id = Guid.NewGuid();
+        var rows = JsonNode.Parse(WholphinHome.Build(new[] { new HomeLibrary(id, HomeRowKind.Mixed, "Viajes en el tiempo") }, hideWatched: hideWatched))!["rows"]!.AsArray();
+
+        var row = rows[2]!;
+        Assert.Equal("Viajes en el tiempo", row["title"]!.GetValue<string>());
+        Assert.Equal("Items", row["endpoint"]!.GetValue<string>());
+        Assert.Equal("WIDE", row["viewOptions"]!["aspectRatio"]!.GetValue<string>());
+        var query = row["query"]!.AsArray().ToDictionary(q => q!["key"]!.GetValue<string>(), q => q!["value"]!.GetValue<string>());
+        Assert.Equal(id.ToString("N"), query["parentId"]);
+        Assert.Equal(hideWatched, query.ContainsKey("isPlayed"));
+    }
+
     [Fact]
     public void Destacados_leads_the_wholphin_home_and_para_ti_continues_after_it()
     {
