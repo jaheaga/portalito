@@ -520,7 +520,9 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   --, else `CollageRenderer.RenderEvent`'s badge card; the marks top right, clear of the banner's text). `GET
   Portalito/ForYou?events=true` -- the web banner and Wholphin's "Destacados" ask for it -- puts the events showing now
   for the caller (from `LeadMinutes` before the start to the end, `IsFor`, live TV permission, channel visible) first,
-  as the channel's DTO renamed to the event, on top of the six. `EventClock` (hosted, every 30 s) puts the picture on the
+  as the channel's DTO renamed to the event (its `StartDate` the event's start), on top of the six. Each event has two
+  pictures: "PRÓXIMO" for the 12 hours before its start (`LeadMinutes`), "EN VIVO" from it (`ImagePathAt`); the banner
+  says "HOY · 6:30 p. m." or "EN VIVO" from `StartDate`. `EventClock` (hosted, every 30 s) puts the picture on the
   channel item as backdrop and thumb while the event shows (again if a guide refresh took it off) and takes it off
   after, sends the start notice (`DisplayMessage` with `TimeoutMs`, to sessions with a socket that aren't playing) and
   drops events a week old. The banner re-asks on a return to the home after `REFRESH_MS` (replaced only when its titles

@@ -147,6 +147,9 @@ public class PortalitoForYouController : ControllerBase
 
             var dto = _dto.GetBaseItemDto(channel, options, user);
             dto.Name = featured.Title;
+
+            // When it starts: the web banner says "EN VIVO" from then, the time before.
+            dto.StartDate = featured.Start.UtcDateTime;
             dto.Overview = string.IsNullOrWhiteSpace(featured.Subtitle) ? "En vivo por " + featured.Channel : featured.Subtitle;
             list.Add(dto);
         }

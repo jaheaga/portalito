@@ -92,12 +92,15 @@ public class PortalitoEventsController : ControllerBase
         }
 
         var id = FeaturedEvents.MakeId(request.Title, start);
-        var (jpeg, source) = await _pictures.MakeAsync(request.Art ?? new EventArt(), channel, cancellationToken).ConfigureAwait(false);
+        var (live, soon, source) = await _pictures.MakeAsync(request.Art ?? new EventArt(), channel, cancellationToken).ConfigureAwait(false);
         Directory.CreateDirectory(_events.ImageFolder);
 
-        // A new file name each time: clients cache images by tag, and a changed picture must look new.
-        var image = id + "-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".jpg";
-        await System.IO.File.WriteAllBytesAsync(Path.Combine(_events.ImageFolder, image), jpeg, cancellationToken).ConfigureAwait(false);
+        // New file names each time: clients cache images by tag, and a changed picture must look new.
+        var stamp = id + "-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var image = stamp + ".jpg";
+        var imageSoon = stamp + "-proximo.jpg";
+        await System.IO.File.WriteAllBytesAsync(Path.Combine(_events.ImageFolder, image), live, cancellationToken).ConfigureAwait(false);
+        await System.IO.File.WriteAllBytesAsync(Path.Combine(_events.ImageFolder, imageSoon), soon, cancellationToken).ConfigureAwait(false);
 
         var featured = new FeaturedEvent
         {
@@ -112,6 +115,7 @@ public class PortalitoEventsController : ControllerBase
             Users = (request.Users ?? Array.Empty<string>()).Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()).ToList(),
             Notify = request.Notify,
             Image = image,
+            ImageSoon = imageSoon,
             ImageSource = source,
         };
         var day = start.ToOffset(FeaturedEvents.DefaultOffset).Date;
@@ -149,8 +153,8 @@ public class PortalitoEventsController : ControllerBase
     /// <summary>The event's picture, to check it before it shows.</summary>
     [HttpGet("{id}/Image")]
     [Produces("image/jpeg")]
-    public ActionResult Image([FromRoute] string id)
-        => _events.Get(id) is { } featured && _events.ImagePath(featured) is { } path && System.IO.File.Exists(path)
+    public ActionResult Image([FromRoute] string id, [FromQuery] bool soon = false)
+        => _events.Get(id) is { } featured && (soon ? _events.ImagePaths(featured).LastOrDefault() : _events.ImagePath(featured)) is { } path && System.IO.File.Exists(path)
             ? PhysicalFile(path, "image/jpeg")
             : NotFound();
 

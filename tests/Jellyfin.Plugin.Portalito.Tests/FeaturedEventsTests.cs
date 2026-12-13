@@ -45,7 +45,8 @@ public sealed class FeaturedEventsTests : IDisposable
     [Fact]
     public void An_event_shows_from_its_lead_before_the_start_until_the_end()
     {
-        var final = Final();
+        Assert.Equal(12 * 60, FeaturedEvents.DefaultLeadMinutes); // from the morning of an evening match
+        var final = Final() with { LeadMinutes = 30 };
 
         Assert.False(final.ShownAt(final.Start.AddMinutes(-31)));
         Assert.True(final.ShownAt(final.Start.AddMinutes(-30)));
@@ -137,6 +138,20 @@ public sealed class FeaturedEventsTests : IDisposable
     }
 
     [Fact]
+    public void Before_its_start_an_event_shows_its_upcoming_picture_and_from_then_the_live_one()
+    {
+        var store = new FeaturedEvents(_dir);
+        var final = Final() with { Image = "vivo.jpg", ImageSoon = "proximo.jpg" };
+
+        Assert.Equal(Path.Combine(store.ImageFolder, "proximo.jpg"), store.ImagePathAt(final, final.Start.AddMinutes(-1)));
+        Assert.Equal(Path.Combine(store.ImageFolder, "vivo.jpg"), store.ImagePathAt(final, final.Start));
+        Assert.Equal(Path.Combine(store.ImageFolder, "vivo.jpg"), store.ImagePathAt(final with { ImageSoon = null }, final.Start.AddHours(-2)));
+        Assert.Equal(2, store.ImagePaths(final).Count);
+        Assert.False(final.LiveAt(final.Start.AddSeconds(-1)));
+        Assert.True(final.LiveAt(final.Start));
+    }
+
+    [Fact]
     public void An_events_picture_path_stays_inside_its_folder()
     {
         var store = new FeaturedEvents(_dir);
@@ -185,6 +200,7 @@ public sealed class FeaturedEventsTests : IDisposable
                      CollageRenderer.RenderEvent(Square(SKColors.Gray), null, null, null, null, null, null),
                      CollageRenderer.RenderEvent(null, null, null, null, null, null, null),
                      CollageRenderer.RenderEvent(new byte[] { 1, 2, 3 }, new byte[] { 4 }, null, null, null, null, "x"), // undecodable art is left out
+                     CollageRenderer.RenderEvent(Square(SKColors.Gray), null, null, null, null, null, "Hoy 6:30 p. m.", live: false), // before it starts
                  })
         {
             using var decoded = SKBitmap.Decode(jpeg);

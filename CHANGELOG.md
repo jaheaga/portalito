@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.11.1 — 2026-12-13
+
+### Changed
+
+- **Events show from 12 hours before** (owner, 2026-12-13), not 30 minutes: an evening match leads "Destacados" from
+  the morning. Until its start it says when ("HOY · 6:30 p. m.", a blue "PRÓXIMO" on its picture, "Ver canal"); at the
+  start it turns to "EN VIVO" on its own, picture included.
+
 ## 1.3.11.0 — 2026-12-13
 
 ### Added

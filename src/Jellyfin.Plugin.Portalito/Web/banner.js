@@ -34,6 +34,7 @@
             '.ptlBanner-live{display:inline-flex;align-items:center;gap:.45em;padding:.3em .8em;margin-bottom:.8em;border-radius:1em;background:#e50914;color:#fff;font-weight:700;font-size:.9em;letter-spacing:.04em}',
             '.ptlBanner-live:before{content:"";width:.55em;height:.55em;border-radius:50%;background:#fff;animation:ptlPulse 1.4s ease-in-out infinite}',
             '@keyframes ptlPulse{50%{opacity:.25}}',
+            '.ptlBanner-soon{background:#1565c0}.ptlBanner-soon:before{display:none}',
             '.ptlBanner-dots{position:absolute;right:3%;bottom:6%;z-index:1;display:flex;gap:.5em}',
             '.ptlBanner-dot{width:.7em;height:.7em;border-radius:50%;border:0;padding:0;background:rgba(255,255,255,.4);cursor:pointer}',
             '.ptlBanner-dot.ptlBanner-on{background:#fff}',
@@ -50,6 +51,15 @@
             '@media (max-width:50em){.ptlBanner{height:46vh}.ptlBanner-text{width:88%;bottom:14%}.ptlBanner-title{font-size:1.6em}.ptlBanner-overview{-webkit-line-clamp:2}.ptlBanner-logo{max-height:5em}}'
         ].join('\n');
         document.head.appendChild(css);
+    }
+
+    function upcoming(item) {
+        return item.Type === 'TvChannel' && !!item.StartDate && new Date(item.StartDate).getTime() > Date.now();
+    }
+
+    function sameDay(date) {
+        var now = new Date();
+        return date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
     }
 
     function client() {
@@ -93,10 +103,13 @@
             dots.forEach(function (d, i) { d.classList.toggle('ptlBanner-on', i === index); });
             text.textContent = '';
             var live = item.Type === 'TvChannel';
+            var starts = live && item.StartDate ? new Date(item.StartDate) : null;
+            var soon = !!(starts && starts.getTime() > Date.now());
             if (live) {
+                // "EN VIVO" once it started; before, when it starts ("HOY · 6:30 p. m.").
                 var mark = document.createElement('div');
-                mark.className = 'ptlBanner-live';
-                mark.textContent = 'EN VIVO';
+                mark.className = 'ptlBanner-live' + (soon ? ' ptlBanner-soon' : '');
+                mark.textContent = soon ? (sameDay(starts) ? 'HOY' : starts.toLocaleDateString('es-CO', { weekday: 'long' }).toUpperCase()) + ' \u00b7 ' + starts.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' }) : 'EN VIVO';
                 text.appendChild(mark);
             }
 
@@ -123,8 +136,8 @@
             var more = document.createElement('a');
             more.className = 'ptlBanner-more';
             more.href = '#/details?id=' + encodeURIComponent(item.Id) + (item.ServerId ? '&serverId=' + encodeURIComponent(item.ServerId) : '');
-            more.textContent = live ? 'Ver en vivo' : 'Ver ahora';
-            if (live) {
+            more.textContent = live ? (soon ? 'Ver canal' : 'Ver en vivo') : 'Ver ahora';
+            if (live && !soon) {
                 // A live event plays at once: the channel's page opens and its play button is pressed for the viewer.
                 more.addEventListener('click', function () { autoPlay = { id: item.Id, until: Date.now() + 8000 }; });
             }
@@ -323,7 +336,7 @@
             if (asked !== shownFor) { return; }
             featured = { at: Date.now(), empty: !items.length };
             if (!document.body.contains(sections)) { return; }
-            var key = items.map(function (i) { return i.Id + ':' + i.Name + ':' + i.BackdropImageTags[0]; }).join('|');
+            var key = items.map(function (i) { return i.Id + ':' + i.Name + ':' + i.BackdropImageTags[0] + ':' + upcoming(i); }).join('|');
             var current = sections.parentNode.querySelector('.' + CLASS);
             if (current && current.getAttribute('data-key') === key) { return; }
             if (current) { current.parentNode.removeChild(current); }
@@ -332,6 +345,19 @@
             var banner = build(api, items);
             banner.setAttribute('data-key', key);
             sections.parentNode.insertBefore(banner, sections);
+            // An event about to start: asked again a little after its start (its picture turns "EN VIVO" then).
+            items.forEach(function (i) {
+                if (!upcoming(i)) { return; }
+                var wait = new Date(i.StartDate).getTime() - Date.now() + 40000;
+                if (wait < 13 * 3600 * 1000) {
+                    setTimeout(function () {
+                        if (!document.body.contains(banner)) { return; }
+                        featured.at = 0;
+                        cameBack = true;
+                        schedule();
+                    }, wait);
+                }
+            });
         }, function () {
             loading = false;
             featured = { at: Date.now(), empty: true };
