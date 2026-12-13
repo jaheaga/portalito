@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.3.11.0 — 2026-12-13
+
+### Added
+
+- **Live events in "Destacados".** An administrator adds an event -- a title, a live channel, a start and an end -- through
+  `POST /Portalito/Events` (a small script does it), and from half an hour before its start until its end it leads
+  "Destacados" for everyone (or only the users named): the first slide of the web banner and the first card of
+  Wholphin's "Destacados", under the event's title, marked "EN VIVO", playing the channel straight away. Nothing is
+  synced or restarted: the web banner asks again whenever someone comes back to the home (after a minute), Wholphin
+  whenever its home shows. The event's picture is the match's: a broadcaster's photo (given, or the `og:image` of an
+  article on the match) or a card with the two badges on the clubs' colors, with "EN VIVO", the time and the league and
+  channel logos; it is the channel's backdrop while the event lasts. Optionally, at the start, a short notice goes to
+  everyone in the app who isn't watching anything. Events are kept in `portalito/eventos.json`, apart from the settings.
+
+### Changed
+
+- **Up to 13 live channels at once** (`LiveExtraDevices` up to 12, was 8). Measured on a test server: 12 different
+  channels at once, each on its own portal identity, and three viewers of one channel sharing one.
+
 ## 1.3.10.0 — 2026-12-13
 
 ### Added

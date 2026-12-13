@@ -513,6 +513,19 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   change is logged as `Row order: <user> moved <row> 7→3, ...`.
 - **Logo cards** (`LogoCards`): a folder whose landscape image is byte-identical to its backdrop gets
   `CollageRenderer.RenderWithLogo`; `.portalito-logo-card` holds the size written.
+- **Live events** (`Events/`; owner decision 2026-12-13): `FeaturedEvents` keeps the events in `portalito/eventos.json`
+  (pictures in `portalito/eventos/`), in memory, apart from the settings so saving one never queues a sync.
+  `PortalitoEventsController` (admin) checks the channel (a `TvChannel` by name or alias) and makes the picture
+  (`EventPictures`: a given photo, else the page's `og:image` -- generic ones skipped, resizable CDNs asked for 1920 wide
+  --, else `CollageRenderer.RenderEvent`'s badge card; the marks top right, clear of the banner's text). `GET
+  Portalito/ForYou?events=true` -- the web banner and Wholphin's "Destacados" ask for it -- puts the events showing now
+  for the caller (from `LeadMinutes` before the start to the end, `IsFor`, live TV permission, channel visible) first,
+  as the channel's DTO renamed to the event, on top of the six. `EventClock` (hosted, every 30 s) puts the picture on the
+  channel item as backdrop and thumb while the event shows (again if a guide refresh took it off) and takes it off
+  after, sends the start notice (`DisplayMessage` with `TimeoutMs`, to sessions with a socket that aren't playing) and
+  drops events a week old. The banner re-asks on a return to the home after `REFRESH_MS` (replaced only when its titles
+  changed) and its "Ver en vivo" presses the channel page's play button; Wholphin reloads its rows whenever its home
+  shows.
 - **Porque viste X** (`BecauseYouWatched`, singleton): an index of the plugin's libraries' titles by TMDB id (movies by
   provider id, series by `portalito_tmdb` in `tvshow.nfo`), rebuilt every 30 min; per person, the latest titles watched
   (played, in progress, then imported) are tried in turn, each one's TMDB recommendations kept when 5+ are in the index,

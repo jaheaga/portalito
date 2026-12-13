@@ -1,0 +1,171 @@
+using Jellyfin.Data.Enums;
+using Jellyfin.Plugin.Portalito.Events;
+using MediaBrowser.Common.Api;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.Portalito.Api;
+
+/// <summary>What an administrator sends to add or change a featured event (<see cref="FeaturedEvent"/>).</summary>
+public sealed record EventRequest
+{
+    public string Title { get; init; } = string.Empty;
+
+    public string? Subtitle { get; init; }
+
+    /// <summary>Gets the live channel's name as Jellyfin lists it.</summary>
+    public string Channel { get; init; } = string.Empty;
+
+    /// <summary>Gets other names to try, in order, when <see cref="Channel"/> isn't found.</summary>
+    public IReadOnlyList<string>? Aliases { get; init; }
+
+    /// <summary>Gets the start: <c>yyyy-MM-dd HH:mm</c> in Colombia's time, or ISO 8601 with an offset.</summary>
+    public string Start { get; init; } = string.Empty;
+
+    /// <summary>Gets the end, like <see cref="Start"/>.</summary>
+    public string End { get; init; } = string.Empty;
+
+    public int? LeadMinutes { get; init; }
+
+    public IReadOnlyList<string>? Users { get; init; }
+
+    public bool Notify { get; init; }
+
+    public EventArt? Art { get; init; }
+}
+
+/// <summary>
+/// The featured events (<see cref="FeaturedEvents"/>), for administrators: list, add or change (the picture is made and
+/// the channel checked right then), remove, send the notice now, and see the picture. Nothing here runs a library sync;
+/// "Destacados" shows an event from its time alone (<see cref="PortalitoForYouController"/>).
+/// </summary>
+[ApiController]
+[Authorize(Policy = Policies.RequiresElevation)]
+[Route("Portalito/Events")]
+public class PortalitoEventsController : ControllerBase
+{
+    private readonly FeaturedEvents _events;
+    private readonly EventClock _clock;
+    private readonly EventPictures _pictures;
+    private readonly ILibraryManager _library;
+    private readonly ILogger<PortalitoEventsController> _logger;
+
+    public PortalitoEventsController(FeaturedEvents events, EventClock clock, EventPictures pictures, ILibraryManager library, ILogger<PortalitoEventsController> logger)
+    {
+        _events = events;
+        _clock = clock;
+        _pictures = pictures;
+        _library = library;
+        _logger = logger;
+    }
+
+    /// <summary>Every event, soonest first, with whether it shows right now.</summary>
+    [HttpGet]
+    public ActionResult<IEnumerable<object>> List()
+    {
+        var now = DateTimeOffset.UtcNow;
+        return Ok(_events.All.Select(e => new { Event = e, ShowingNow = e.ShownAt(now) }));
+    }
+
+    /// <summary>Adds an event, or replaces the one with the same title and start. 400 with the reason when it can't.</summary>
+    [HttpPost]
+    public async Task<ActionResult<FeaturedEvent>> Put([FromBody] EventRequest request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Title))
+        {
+            return BadRequest("A title is needed.");
+        }
+
+        if (FeaturedEvents.ParseTime(request.Start) is not { } start || FeaturedEvents.ParseTime(request.End) is not { } end || end <= start)
+        {
+            return BadRequest("Start and end must read as yyyy-MM-dd HH:mm (Colombia) or ISO 8601 with an offset, the end after the start.");
+        }
+
+        var names = new[] { request.Channel }.Concat(request.Aliases ?? Array.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        if (FindChannel(names) is not { } channel)
+        {
+            return BadRequest($"No live channel called {string.Join(" / ", names.Select(n => "\"" + n + "\""))}.");
+        }
+
+        var id = FeaturedEvents.MakeId(request.Title, start);
+        var (jpeg, source) = await _pictures.MakeAsync(request.Art ?? new EventArt(), channel, cancellationToken).ConfigureAwait(false);
+        Directory.CreateDirectory(_events.ImageFolder);
+
+        // A new file name each time: clients cache images by tag, and a changed picture must look new.
+        var image = id + "-" + DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".jpg";
+        await System.IO.File.WriteAllBytesAsync(Path.Combine(_events.ImageFolder, image), jpeg, cancellationToken).ConfigureAwait(false);
+
+        var featured = new FeaturedEvent
+        {
+            Id = id,
+            Title = request.Title.Trim(),
+            Subtitle = string.IsNullOrWhiteSpace(request.Subtitle) ? null : request.Subtitle.Trim(),
+            Channel = channel.Name,
+            ChannelItemId = channel.Id,
+            Start = start,
+            End = end,
+            LeadMinutes = Math.Clamp(request.LeadMinutes ?? FeaturedEvents.DefaultLeadMinutes, 0, 24 * 60),
+            Users = (request.Users ?? Array.Empty<string>()).Where(u => !string.IsNullOrWhiteSpace(u)).Select(u => u.Trim()).ToList(),
+            Notify = request.Notify,
+            Image = image,
+            ImageSource = source,
+        };
+        var day = start.ToOffset(FeaturedEvents.DefaultOffset).Date;
+        await _clock.ExclusiveAsync(async () =>
+        {
+            // Replacing one -- the same id, or the same title the same day with a corrected time: its picture comes off
+            // the channel first. A notice already sent isn't sent again for the same start.
+            foreach (var previous in _events.All.Where(e => e.Id == id || (string.Equals(e.Title, featured.Title, StringComparison.OrdinalIgnoreCase) && e.Start.ToOffset(FeaturedEvents.DefaultOffset).Date == day)).ToList())
+            {
+                if (previous.Start == featured.Start && previous.Notified)
+                {
+                    featured = featured with { Notified = true };
+                }
+
+                await _clock.RemoveUnlockedAsync(previous.Id).ConfigureAwait(false);
+            }
+
+            _events.Put(featured);
+            return true;
+        }).ConfigureAwait(false);
+        _logger.LogInformation("Events: saved {Event} on {Channel}, {Start} to {End} (picture from {Source})", featured.Title, featured.Channel, start, end, source);
+        return Ok(_events.Get(id));
+    }
+
+    /// <summary>Removes an event (its picture comes off the channel at once).</summary>
+    [HttpDelete("{id}")]
+    public async Task<ActionResult> Delete([FromRoute] string id)
+        => await _clock.RemoveAsync(id).ConfigureAwait(false) is null ? NotFound() : NoContent();
+
+    /// <summary>Sends the event's notice now: to everyone it is for in the app, or (<paramref name="idleOnly"/>) only to those watching nothing.</summary>
+    [HttpPost("{id}/Notify")]
+    public async Task<ActionResult<int>> Notify([FromRoute] string id, [FromQuery] bool idleOnly = true)
+        => _events.Get(id) is { } featured ? Ok(await _clock.NotifyAsync(featured, idleOnly).ConfigureAwait(false)) : NotFound();
+
+    /// <summary>The event's picture, to check it before it shows.</summary>
+    [HttpGet("{id}/Image")]
+    [Produces("image/jpeg")]
+    public ActionResult Image([FromRoute] string id)
+        => _events.Get(id) is { } featured && _events.ImagePath(featured) is { } path && System.IO.File.Exists(path)
+            ? PhysicalFile(path, "image/jpeg")
+            : NotFound();
+
+    /// <summary>The first live channel whose name is one of <paramref name="names"/> (in their order, any case).</summary>
+    private BaseItem? FindChannel(IReadOnlyList<string> names)
+    {
+        var channels = _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.TvChannel } });
+        foreach (var name in names)
+        {
+            if (channels.FirstOrDefault(c => string.Equals(c.Name?.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase)) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+}

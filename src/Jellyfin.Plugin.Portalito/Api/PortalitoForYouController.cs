@@ -34,9 +34,11 @@ public class PortalitoForYouController : ControllerBase
     private readonly IApplicationPaths _paths;
     private readonly ILogger<PortalitoForYouController> _logger;
     private readonly BecauseYouWatched _because;
+    private readonly Events.FeaturedEvents _events;
 
-    public PortalitoForYouController(ILibraryManager library, IUserManager users, IDtoService dto, IApplicationPaths paths, ILogger<PortalitoForYouController> logger, BecauseYouWatched because)
+    public PortalitoForYouController(ILibraryManager library, IUserManager users, IDtoService dto, IApplicationPaths paths, ILogger<PortalitoForYouController> logger, BecauseYouWatched because, Events.FeaturedEvents events)
     {
+        _events = events;
         _because = because;
         _library = library;
         _users = users;
@@ -50,9 +52,12 @@ public class PortalitoForYouController : ControllerBase
     /// given, kept as its date added), leaving out what they already watched (a movie, or a series with every episode
     /// watched) -- as the web client's home rows do -- from <paramref name="startIndex"/> on ("Destacados" shows the first
     /// ones, the "Para ti" row the rest). Empty when they have none yet. Extra query parameters a client sends are ignored.
+    /// With <paramref name="events"/> ("Destacados" asks for them), the featured events showing now for the caller
+    /// (<see cref="Events.FeaturedEvents"/>) come first, each its live channel under the event's title, on top of the
+    /// <paramref name="limit"/> titles -- so "Para ti", which starts after them, skips none.
     /// </summary>
     [HttpGet]
-    public ActionResult<QueryResult<BaseItemDto>> Get([FromQuery] int limit = ForYou.Cap, [FromQuery] int startIndex = 0)
+    public ActionResult<QueryResult<BaseItemDto>> Get([FromQuery] int limit = ForYou.Cap, [FromQuery] int startIndex = 0, [FromQuery] bool events = false)
     {
         if (!Guid.TryParse(User.FindFirst(UserIdClaim)?.Value, out var userId) || _users.GetUserById(userId) is not { } user)
         {
@@ -66,9 +71,10 @@ public class PortalitoForYouController : ControllerBase
 
         var spec = RecentLibraries.ForYou(new ForYouUser(user.Id, user.Username));
         var root = Path.Combine(RecentLibraries.ForYouRoot(config, _paths.DataPath), user.Id.ToString("N", System.Globalization.CultureInfo.InvariantCulture));
+        var live = events && startIndex <= 0 ? SafeEventItems(user) : new List<BaseItemDto>();
         if (new FollowLibrary(_library, _users, _logger, spec).Find(root) is not { } library)
         {
-            return new QueryResult<BaseItemDto>(Array.Empty<BaseItemDto>());
+            return new QueryResult<BaseItemDto>(0, live.Count, live);
         }
 
         var items = _library.GetItemList(new InternalItemsQuery(user)
@@ -96,7 +102,56 @@ public class PortalitoForYouController : ControllerBase
             .ToList();
         // QueryResult is (startIndex, totalRecordCount, items): the total is the full filtered count, not the page
         // length, so a client can page past the first window.
-        return new QueryResult<BaseItemDto>(start, unwatched.Count, dtos);
+        return new QueryResult<BaseItemDto>(start, unwatched.Count + live.Count, live.Concat(dtos).ToList());
+    }
+
+    /// <summary>
+    /// The featured events showing now for <paramref name="user"/>, as their channels' items under the events' titles and
+    /// lines (the picture is on the channel item while the event shows, <see cref="Events.EventClock"/>). None for someone
+    /// without live TV, or for a channel they can't see.
+    /// </summary>
+    private List<BaseItemDto> SafeEventItems(Jellyfin.Database.Implementations.Entities.User user)
+    {
+        // An event must never cost anyone their home.
+        try
+        {
+            return EventItems(user);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Events: couldn't list the events for {User}", user.Username);
+            return new List<BaseItemDto>();
+        }
+    }
+
+    private List<BaseItemDto> EventItems(Jellyfin.Database.Implementations.Entities.User user)
+    {
+        var list = new List<BaseItemDto>();
+        if (!Jellyfin.Data.UserEntityExtensions.HasPermission(user, Jellyfin.Database.Implementations.Enums.PermissionKind.EnableLiveTvAccess))
+        {
+            return list;
+        }
+
+        var options = new DtoOptions
+        {
+            Fields = new[] { ItemFields.PrimaryImageAspectRatio, ItemFields.Overview },
+            EnableImages = true,
+            EnableUserData = true,
+        };
+        foreach (var featured in _events.Shown(DateTimeOffset.UtcNow, user.Username))
+        {
+            if (_library.GetItemById(featured.ChannelItemId) is not { } channel || !channel.IsVisible(user))
+            {
+                continue;
+            }
+
+            var dto = _dto.GetBaseItemDto(channel, options, user);
+            dto.Name = featured.Title;
+            dto.Overview = string.IsNullOrWhiteSpace(featured.Subtitle) ? "En vivo por " + featured.Channel : featured.Subtitle;
+            list.Add(dto);
+        }
+
+        return list;
     }
 
     /// <summary>
