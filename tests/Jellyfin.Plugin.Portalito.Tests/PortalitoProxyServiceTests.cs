@@ -389,13 +389,45 @@ public class PortalitoProxyServiceTests
     {
         _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
 
+        var failed = await XtreamLive();
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.Status);
+        Assert.Equal("answered 503", failed.Why);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await XtreamLive()).Status);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await XtreamLive()).Status);
-        Assert.Equal(2, _upstream.Requests.Count); // the two addresses, once
+        Assert.Equal(4, _upstream.Requests.Count); // the two addresses, then once more after the first start failed
 
         _clock.Now += PortalitoProxyService.XtreamFailureHold + TimeSpan.FromSeconds(1);
         await XtreamLive();
-        Assert.Equal(4, _upstream.Requests.Count);
+        Assert.Equal(8, _upstream.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Xtream_live_channel_whose_first_start_fails_is_asked_once_more_a_moment_later()
+    {
+        var asks = 0;
+        _upstream.Respond = _ => ++asks <= 2
+            ? new HttpResponseMessage(HttpStatusCode.NotFound)
+            : Text("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:10,\n/hls/9_0.ts\n");
+        var before = _clock.Now;
+
+        var result = await XtreamLive();
+
+        Assert.Equal(HttpStatusCode.OK, result.Status);
+        Assert.Contains("9_0.ts", result.Body);
+        Assert.Equal(3, _upstream.Requests.Count);
+        Assert.Equal(PortalitoProxyService.XtreamColdRetryAfter, _clock.Now - before);
+    }
+
+    [Fact]
+    public async Task Xtream_live_channel_whose_first_start_took_too_long_is_not_asked_again()
+    {
+        _upstream.Respond = _ =>
+        {
+            _clock.Now += TimeSpan.FromSeconds(15);
+            return new HttpResponseMessage(HttpStatusCode.BadGateway);
+        };
+
+        Assert.Equal(HttpStatusCode.BadGateway, (await XtreamLive()).Status);
+        Assert.Equal(2, _upstream.Requests.Count);
     }
 
     [Fact]
@@ -465,7 +497,7 @@ public class PortalitoProxyServiceTests
 
         Assert.Null(result.Body);
         Assert.Equal(HttpStatusCode.Forbidden, result.Status);
-        Assert.Equal(2, _upstream.Requests.Count);
+        Assert.Equal(4, _upstream.Requests.Count); // both addresses, twice (a first start is asked once more)
     }
 
     [Fact]

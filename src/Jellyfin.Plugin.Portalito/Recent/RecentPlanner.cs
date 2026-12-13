@@ -314,13 +314,74 @@ public static partial class RecentLibraries
     }
 
     /// <summary>The key of the IPTV live category's library in the plan.</summary>
-    public static string IptvLiveKey(string category) => "iptv-live-" + Slug(category);
+    public static string IptvLiveKey(string category) => category == IptvEventsCategory ? "iptv-live__events" : "iptv-live-" + Slug(category);
+
+    /// <summary>
+    /// The stand-in category of the "En vivo · Eventos" library (<c>IptvEventChannels</c>): it has no slug, so
+    /// <see cref="ParseIptvLiveFolders"/> never yields it and no account category can be taken for it.
+    /// </summary>
+    public const string IptvEventsCategory = "\u2217";
+
+    /// <summary>The name the IPTV event channels' library shows after "En vivo · ".</summary>
+    public const string IptvEventsName = "Eventos";
+
+    /// <summary>Parses <c>IptvEventChannels</c>: parts of channel names, separated by <c>;</c> or new lines, as <see cref="MatchKey"/>s; blanks and repeats skipped.</summary>
+    public static IReadOnlyList<string> ParseIptvEventChannels(string? configured)
+        => (configured ?? string.Empty)
+            .Split(new[] { ';', '\n', '\r' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(MatchKey)
+            .Where(k => k.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+    /// <summary>
+    /// A name as the event-channel match reads it: uppercase, without accents, each run of anything but letters, digits
+    /// and <c>+</c> one space, padded with a space at each end (so "DAZN" matches "DAZN 1" but not "DAZNX").
+    /// </summary>
+    public static string MatchKey(string name)
+    {
+        var builder = new System.Text.StringBuilder(" ");
+        foreach (var ch in name.Normalize(System.Text.NormalizationForm.FormD))
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark)
+            {
+                continue;
+            }
+
+            if (char.IsLetterOrDigit(ch) || ch == '+')
+            {
+                builder.Append(char.ToUpperInvariant(ch));
+            }
+            else if (builder[^1] != ' ')
+            {
+                builder.Append(' ');
+            }
+        }
+
+        var key = builder.ToString().TrimEnd();
+        return key.Length == 0 ? string.Empty : key + " ";
+    }
+
+    /// <summary>Whether a channel's cleaned name holds one of the parts <see cref="ParseIptvEventChannels"/> read.</summary>
+    public static bool IsEventChannel(string cleanName, IReadOnlyList<string> parts)
+    {
+        var key = MatchKey(cleanName);
+        return key.Length > 0 && parts.Any(p => key.Contains(p, StringComparison.Ordinal));
+    }
+
+    /// <summary>Whether an account category is one the event channels are never looked for in (adult channels).</summary>
+    public static bool IsAdultCategory(string category)
+    {
+        var key = MatchKey(category);
+        return key.Contains(" ADULT", StringComparison.Ordinal) || key.Contains(" XXX ", StringComparison.Ordinal) || key.Contains(" PORN", StringComparison.Ordinal)
+            || key.Contains(" +18 ", StringComparison.Ordinal) || key.Contains(" 18+ ", StringComparison.Ordinal);
+    }
 
     /// <summary>
     /// The folder name and marker part of an IPTV live library. The underscore keeps it apart from every portal folder's
     /// (<see cref="Slug"/> never yields one), so a portal folder and an IPTV category of the same name don't share files.
     /// </summary>
-    internal static string IptvLiveFolderName(string category) => "iptv_" + Slug(category);
+    internal static string IptvLiveFolderName(string category) => category == IptvEventsCategory ? "iptv__eventos" : "iptv_" + Slug(category);
 
     /// <summary>The library an IPTV live category becomes: like <see cref="Live"/>, under the name to show, with its own marker file.</summary>
     public static MirrorLibrarySpec IptvLive(IptvLiveFolder folder) => new(
@@ -646,6 +707,21 @@ public static partial class RecentLibraries
                 }
 
                 list.Add(new PlannedLibrary(IptvLiveKey(folder.Category), spec.Name, LibraryGroup.Live, on, hasIptv ? null : "Needs the IPTV source", spec, root, false, null, null, spec.MarkerFile, folder.Category, Iptv: true));
+            }
+
+            // The event channels gathered from every category, last.
+            if (ParseIptvEventChannels(config.IptvEventChannels).Count > 0)
+            {
+                var events = new IptvLiveFolder(IptvEventsCategory, IptvEventsName);
+                var spec = IptvLive(events);
+                if (list.Any(l => l.Group != LibraryGroup.Personal && Slug(l.Name) == Slug(spec.Name)))
+                {
+                    list.Add(new PlannedLibrary(IptvLiveKey(events.Category), spec.Name, LibraryGroup.Live, on, "Same name as another library", null, null, false, null, null, null, events.Category, Iptv: true));
+                }
+                else
+                {
+                    list.Add(new PlannedLibrary(IptvLiveKey(events.Category), spec.Name, LibraryGroup.Live, on, hasIptv ? null : "Needs the IPTV source", spec, Path.Combine(LiveRoot(config, dataPath), IptvLiveFolderName(events.Category)), false, null, null, spec.MarkerFile, events.Category, Iptv: true));
+                }
             }
         }
 

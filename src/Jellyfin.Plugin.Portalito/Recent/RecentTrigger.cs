@@ -80,7 +80,9 @@ public sealed class RecentTrigger : IHostedService
     internal static HashSet<string> Signature(PluginConfiguration config, string dataPath, IReadOnlyList<ForYouUser>? users = null)
         => RecentLibraries.Plan(config, dataPath, users)
             .Where(p => p.Wanted)
-            .Select(p => string.Join('\u001f', p.Active ? "on" : "waiting", p.Key, p.Name, p.Root, p.Catalog, string.Join(';', (p.Rows ?? (p.Row is { } one ? new[] { one } : Array.Empty<Metadata.FeaturedRow>())).Select(r => r.Source + "|" + string.Join(',', r.Params.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value))))))
+            .Select(p => string.Join('\u001f', p.Active ? "on" : "waiting", p.Key, p.Name, p.Root, p.Catalog, string.Join(';', (p.Rows ?? (p.Row is { } one ? new[] { one } : Array.Empty<Metadata.FeaturedRow>())).Select(r => r.Source + "|" + string.Join(',', r.Params.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => kv.Key + "=" + kv.Value)))),
+                // The event channels' library holds what its name parts pick: other parts, other contents.
+                p.LiveFolder == RecentLibraries.IptvEventsCategory ? string.Join(';', RecentLibraries.ParseIptvEventChannels(config.IptvEventChannels)) : string.Empty))
             .ToHashSet(StringComparer.Ordinal);
 
     /// <summary>What a change of settings calls for: removing libraries, filling some, both or neither.</summary>

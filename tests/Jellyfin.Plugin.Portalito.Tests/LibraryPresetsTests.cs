@@ -225,6 +225,69 @@ public class LibraryPresetsTests
     }
 
     [Fact]
+    public void Iptv_event_channels_make_one_library_after_the_iptv_categories()
+    {
+        var config = Config();
+        config.XtreamBaseUrl = "http://iptv.test";
+        config.XtreamUsername = "u";
+        config.XtreamPassword = "p";
+        config.IptvLiveLibraryFolders = "ZONA UNO = Uno";
+        Assert.DoesNotContain(RecentLibraries.Plan(config, Data), p => p.LiveFolder == RecentLibraries.IptvEventsCategory);
+
+        config.IptvEventChannels = "LA LIGA TV; DAZN";
+        var plan = RecentLibraries.Plan(config, Data);
+        var events = plan.Last();
+        Assert.Equal("iptv-live__events", events.Key);
+        Assert.Equal("En vivo · Eventos", events.Name);
+        Assert.True(events.Iptv);
+        Assert.True(events.Active);
+        Assert.Equal(RecentLibraries.IptvEventsCategory, events.LiveFolder);
+        Assert.Equal(Path.Combine(Data, "portalito", "novedades", "envivo", "iptv__eventos"), events.Root);
+        Assert.Equal("portalito-envivo-iptv__eventos.txt", events.Spec!.MarkerFile);
+        Assert.True(RecentLibraries.IsMarker(events.Spec.MarkerFile));
+
+        // An account category named "Eventos" or "Events" is a library of its own, in its own folder, under its own key.
+        config.IptvLiveLibraryFolders = "Eventos = Eventos IPTV; Events = Events IPTV";
+        plan = RecentLibraries.Plan(config, Data);
+        Assert.NotEqual(plan.Single(p => p.Key == "iptv-live-eventos").Root, plan.Single(p => p.Key == "iptv-live__events").Root);
+        Assert.Single(plan, p => p.Key == "iptv-live-events");
+
+        // Other name parts are other contents: a change of them alone calls for a sync.
+        var before = RecentTrigger.Signature(config, Data);
+        config.IptvEventChannels = "LA LIGA TV; DAZN; PARAMOUNT+";
+        Assert.True(RecentTrigger.Changes(before, RecentTrigger.Signature(config, Data)).Fill);
+
+        // The stand-in category can't be chosen as an account category.
+        Assert.Empty(RecentLibraries.ParseIptvLiveFolders(RecentLibraries.IptvEventsCategory));
+    }
+
+    [Theory]
+    [InlineData("LA LIGA TV 4 Solo Eventos · FHD #2", true)]
+    [InlineData("la liga tv 3 multi audio", true)]
+    [InlineData("DAZN 1 FHD opc-3", true)]
+    [InlineData("ESP-4: DAZN Formula 1 HD", true)]
+    [InlineData("PARAMOUNT+ FHD", true)]
+    [InlineData("Paramount Network", false)]
+    [InlineData("DAZNX", false)]
+    [InlineData("LIGA ENDESA 2", false)]
+    public void Event_channels_are_matched_by_parts_of_their_names(string name, bool matches)
+    {
+        var parts = RecentLibraries.ParseIptvEventChannels("LA LIGA TV; dazn;  ; PARAMOUNT+; DAZN");
+        Assert.Equal(3, parts.Count);
+        Assert.Equal(matches, RecentLibraries.IsEventChannel(name, parts));
+    }
+
+    [Theory]
+    [InlineData("Adultos (xxx)", true)]
+    [InlineData("ADULTOS PREMIUM", true)]
+    [InlineData("XXX", true)]
+    [InlineData("CANALES +18", true)]
+    [InlineData("DEPORTES", false)]
+    [InlineData("24/7 PREMIUM REDCOL TV", false)]
+    public void Adult_categories_are_never_searched_for_event_channels(string category, bool adult)
+        => Assert.Equal(adult, RecentLibraries.IsAdultCategory(category));
+
+    [Fact]
     public void Iptv_live_libraries_need_the_iptv_source()
     {
         var config = Config();
