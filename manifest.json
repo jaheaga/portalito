@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.3.9.5",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.9.5/Portalito_1.3.9.5.zip",
+        "checksum": "1b343ead8c2d0ff85ab38f15e45611cf",
+        "changelog": "### Fixed \"Porque viste\u2026\" rows no longer vanish after a restart. A person's rows lived only in memory: after a restart, Wholphin (which keeps its home for hours) got empty rows until it asked for a whole new home, all day long on the day measured, and the web's first home had none. Each person's\u2026",
+        "timestamp": "2026-12-13T01:23:11Z"
+      },
+      {
         "version": "1.3.9.4",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.9.4/Portalito_1.3.9.4.zip",
