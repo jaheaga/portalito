@@ -94,9 +94,11 @@ public class PortalitoEventsController : ControllerBase
         }
 
         var names = new[] { request.Channel }.Concat(request.Aliases ?? Array.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
-        if ((request.ChannelId is { } channelId ? ById(channelId) : FindChannel(names)) is not { } channel)
+        // An id gone stale (the channel renamed in the IPTV list since) still finds it by name.
+        if (((request.ChannelId is { } channelId ? ById(channelId) : null) ?? (names.Count > 0 ? FindChannel(names) : null)) is not { } channel)
         {
-            return BadRequest($"No live channel called {string.Join(" / ", names.Select(n => "\"" + n + "\""))}.");
+            var asked = names.Select(n => "\"" + n + "\"").Concat(request.ChannelId is { } wanted ? new[] { "id " + wanted.ToString("N", System.Globalization.CultureInfo.InvariantCulture) } : Array.Empty<string>());
+            return BadRequest($"No live channel {string.Join(" / ", asked)}.");
         }
 
         var id = FeaturedEvents.MakeId(request.Title, start);

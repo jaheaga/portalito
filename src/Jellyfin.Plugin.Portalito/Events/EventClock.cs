@@ -157,11 +157,21 @@ public sealed class EventClock : IHostedService, IDisposable
         }
     }
 
-    /// <summary>Whether the event's picture for <paramref name="now"/> is the channel item's backdrop.</summary>
+    // The events whose channel item is gone, already said in the log.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _gone = new(StringComparer.Ordinal);
+
+    /// <summary>Whether the event's picture for <paramref name="now"/> is the channel item's backdrop (and, on an "En vivo" copy, its thumb: a scan puts the copy's own back).</summary>
     private bool HasPicture(FeaturedEvent featured, DateTimeOffset now)
         => (_events.ImagePathAt(featured, now) is { } at && File.Exists(at) ? at : _events.ImagePath(featured)) is { } path
            && _library.GetItemById(featured.ChannelItemId) is BaseItem item
-           && item.GetImages(ImageType.Backdrop).Any(i => string.Equals(i.Path, path, StringComparison.Ordinal));
+           && item.GetImages(ImageType.Backdrop).Any(i => string.Equals(i.Path, path, StringComparison.Ordinal))
+           && (!IsLiveCopy(item) || item.GetImages(ImageType.Thumb).FirstOrDefault() is { } thumb && string.Equals(thumb.Path, path, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether the event's channel is a channel of an "En vivo" library (a video the plugin wrote; the API accepts no
+    /// other video): its card in Wholphin's "Destacados" is its thumb, which is always its own logo card.
+    /// </summary>
+    private static bool IsLiveCopy(BaseItem item) => item.GetBaseItemKind() == Jellyfin.Data.Enums.BaseItemKind.Video;
 
     /// <summary>Removes an event, taking its picture off the channel and deleting it (for an administrator: see <see cref="ExclusiveAsync"/>).</summary>
     public Task<FeaturedEvent?> RemoveAsync(string id) => ExclusiveAsync(() => RemoveUnlockedAsync(id));
@@ -237,9 +247,16 @@ public sealed class EventClock : IHostedService, IDisposable
     {
         if (_library.GetItemById(featured.ChannelItemId) is not BaseItem item)
         {
-            _logger.LogWarning("Events: the channel of {Event} ({Channel}) is gone", featured.Title, featured.Channel);
+            // Said once per event, not every 30 s while it lasts.
+            if (_gone.TryAdd(featured.Id, 0))
+            {
+                _logger.LogWarning("Events: the channel of {Event} ({Channel}) is gone; save the event again on the channel it moved to", featured.Title, featured.Channel);
+            }
+
             return false;
         }
+
+        _gone.TryRemove(featured.Id, out _);
 
         var mine = _events.ImagePaths(featured).ToHashSet(StringComparer.Ordinal);
         var path = on ? _events.ImagePathAt(featured, now) : null;
@@ -259,7 +276,9 @@ public sealed class EventClock : IHostedService, IDisposable
             var images = item.GetImages(type).ToList();
             var ours = images.Where(i => mine.Contains(i.Path)).ToList();
             var others = images.Where(i => !mine.Contains(i.Path)).ToList();
-            var keepOnly = !on || (type == ImageType.Thumb && others.Count > 0);
+            // An "En vivo" copy's own thumb is its logo card: the event's picture goes before it, and it is back on its own
+            // when the event's is taken off.
+            var keepOnly = !on || (type == ImageType.Thumb && others.Count > 0 && !IsLiveCopy(item));
             if (keepOnly)
             {
                 // Off, or a thumb of the channel's own: none of the event's pictures here.

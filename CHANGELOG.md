@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.3.12.0 — 2026-12-13
+
+### Added
+
+- **An "En vivo · Eventos" library of the IPTV account's event channels** (`IptvEventChannels`, "IPTV event channels" on
+  the settings page): parts of channel names, separated by `;` (`LA LIGA TV; DAZN; PARAMOUNT+`), gathered from every
+  live category of the account into one library -- for channels that only carry events and sit in a category too big to
+  keep whole. Adult categories are never searched; at most 150 channels. Empty by default.
+- **Events on IPTV channels.** An event's channel may be a channel of an IPTV "En vivo" library, given by its item id
+  (`ChannelId`) or by name: its card in "Destacados" is marked "EN VIVO" and plays it like a Live TV channel.
+
+### Fixed
+
+- **An IPTV channel nobody was watching no longer fails its first start as often.** When the panel doesn't give its
+  playlist on the first try (it is waking the channel up), it is asked once more three seconds later, instead of the
+  player getting an error at once. The log now says what the panel answered when a channel can't be opened.
+
 ## 1.3.11.1 — 2026-12-13
 
 ### Changed
