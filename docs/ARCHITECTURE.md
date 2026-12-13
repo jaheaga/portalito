@@ -337,7 +337,10 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   release.
 - **Which libraries** (`RecentLibraries.Plan`): the built-in ones (`LibraryPresets`: three Novedades, nine movie
   genres, six series rows, six platforms, each row carrying its own definition so it doesn't depend on `FeaturedRows`),
-  then the custom rows of `CategoryLibraries`. Each is switched on unless its key is in `DisabledLibraries` (or the
+  then the custom rows of `CategoryLibraries`. Right after "Top 10" come the personal libraries of `PersonalLibraries`
+  (`RecentLibraries.ParsePersonal`): mixed like "Para ti" (several TMDB rows, movies and series, `RecentLibraries.Share`),
+  `OnlyFor` their owner (the same owner tag as "Para ti" hides them from everyone else), dated by release and rotated
+  like the category rows; planned only once the users are known, so one for an unknown user is removed. Each is switched on unless its key is in `DisabledLibraries` (or the
   `LibrariesEnabled` master switch is off) and is kept only when it can be built: a Novedades one needs its catalog, a
   row one the TMDB key and a row of a single kind. All on by default (owner decision 2026-12-02).
 - **Switching off** (`LibraryCleaner`): only what nobody wants is removed (`RecentLibraries.Stale`): a library of ours
@@ -395,7 +398,7 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   `portalito-siguiendo` tag) for those who can't -- but, unlike Siguiendo, not hidden.
 - **Library order**: Jellyfin orders a user's libraries, and their home "Recently added" rows, by the user's
   `OrderedViews`, then by name. With `ArrangeLibraries` (default) each run sets it (`RecentLibraries.Arrange`): their
-  "Para ti", the libraries in season (`SeasonalLibraries`, `RecentLibraries.InSeason`), the server's own libraries as
+  "Para ti", "Top 10" and their personal libraries, the libraries in season (`SeasonalLibraries`, `RecentLibraries.InSeason`), the server's own libraries as
   the user ordered them, the plugin's in plan order (`LibraryPresets`, then the custom ones), live TV last. Without it,
   only libraries a user hasn't placed yet are put in (`RecentLibraries.Order`): right after the closest earlier one of
   ours already placed, so one switched back on returns to its spot; any the user moved stays where it is.
@@ -499,9 +502,15 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
 - **Novedades jitter** (`Rotation.Jitter`, `RotateRows`): a Novedades library's titles are dated by place after
   adding a per-day draw of 0 to 6 to each rank, so each moves at most 6 places a day and the best stay near the top.
   Membership and the order the library is filled in (shows up to `ShowsPerLibrary`) still follow the rating.
-- **Personal order** (`PersonalRowOrder`): `RecentLibraries.Personal` reorders the genre and series libraries inside
-  their band by `RecentLibraries.Affinity` -- each library's three most common genres against the genre counts of the
-  person's last 200 played titles.
+- **Personal order** (`PersonalRowOrder`, `RowOrder`; owner decision 2026-12-13): `RecentLibraries.Personal` reorders
+  every Novedades, platform, genre, series and custom library (not in season) inside their band. A row's score
+  (`RowOrder.Scores`) is half `RecentLibraries.Affinity` -- its three most common genres (plus its country) against the
+  person's taste -- and half `RowOrder.Usage` -- its titles (TMDB keys: provider id, or `portalito_tmdb` in a mirrored
+  show's `tvshow.nfo`) among the person's last 200 played, halved every 40 back -- each scaled to the person's best row,
+  plus 0.15 for a Novedades row. Scores are blended 70/30 with the previous day's (`RowOrder.Smooth`; kept in
+  `portalito/orden-filas/<user>.json` with the day and that day's base, so several runs in a day don't compound), and
+  the order starts from the person's current one, a row passing the one above only by 10 % (`RowOrder.Steady`). Each
+  change is logged as `Row order: <user> moved <row> 7→3, ...`.
 - **Logo cards** (`LogoCards`): a folder whose landscape image is byte-identical to its backdrop gets
   `CollageRenderer.RenderWithLogo`; `.portalito-logo-card` holds the size written.
 - **Porque viste X** (`BecauseYouWatched`, singleton): an index of the plugin's libraries' titles by TMDB id (movies by

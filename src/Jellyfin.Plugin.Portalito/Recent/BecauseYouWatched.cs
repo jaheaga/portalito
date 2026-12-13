@@ -479,14 +479,17 @@ public sealed class BecauseYouWatched
     private Index BuildIndex(Configuration.PluginConfiguration config)
     {
         var root = RecentLibraries.Root(config, _paths.DataPath) + Path.DirectorySeparatorChar;
+        // One person's libraries ("Para ti", personal rows) are left out: their copies are hidden from everyone else.
         var forYou = RecentLibraries.ForYouRoot(config, _paths.DataPath) + Path.DirectorySeparatorChar;
+        var personal = RecentLibraries.PersonalBase(config, _paths.DataPath) + Path.DirectorySeparatorChar;
         var byTmdb = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var byId = new Dictionary<Guid, string>();
-        bool Ours(BaseItem item) => item.Path is { } path && path.StartsWith(root, StringComparison.Ordinal) && !path.StartsWith(forYou, StringComparison.Ordinal);
+        bool Shared(string path) => !path.StartsWith(forYou, StringComparison.Ordinal) && !path.StartsWith(personal, StringComparison.Ordinal);
+        bool Ours(BaseItem item) => item.Path is { } path && path.StartsWith(root, StringComparison.Ordinal) && Shared(path);
 
         // Only the plugin's libraries are read (not every movie and series on the server, channel titles included).
         var libraries = _library.GetVirtualFolders()
-            .Where(f => f.Locations.Any(l => (l + Path.DirectorySeparatorChar).StartsWith(root, StringComparison.Ordinal) && !(l + Path.DirectorySeparatorChar).StartsWith(forYou, StringComparison.Ordinal)))
+            .Where(f => f.Locations.Any(l => (l + Path.DirectorySeparatorChar).StartsWith(root, StringComparison.Ordinal) && Shared(l + Path.DirectorySeparatorChar)))
             .Select(f => Guid.TryParse(f.ItemId, out var id) ? id : Guid.Empty)
             .Where(id => id != Guid.Empty)
             .ToArray();

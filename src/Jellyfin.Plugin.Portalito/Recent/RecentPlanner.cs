@@ -26,7 +26,8 @@ public sealed record CategoryLibrary(string RowLabel, string Name, Metadata.Feat
 /// can never be one of ours, e.g. a custom row named like a built-in library); <see cref="Spec"/> is null while its kind
 /// isn't known (an unknown or mixed row). A Novedades library reads <see cref="Catalog"/>, a live one the channel's
 /// "TV en vivo" folder <see cref="LiveFolder"/> (with <see cref="Iptv"/>, the IPTV account's live category of that name), a "Para ti" one the watch history of <see cref="ForUser"/>, any other
-/// one <see cref="Row"/>.
+/// one <see cref="Row"/>. A personal one (<c>PersonalLibraries</c>) belongs to <see cref="Owner"/> and mixes the movies and
+/// series of its <see cref="Rows"/>.
 /// </summary>
 public sealed record PlannedLibrary(
     string Key,
@@ -42,7 +43,9 @@ public sealed record PlannedLibrary(
     string? Marker,
     string? LiveFolder = null,
     Guid? ForUser = null,
-    bool Iptv = false)
+    bool Iptv = false,
+    Guid? Owner = null,
+    IReadOnlyList<Metadata.FeaturedRow>? Rows = null)
 {
     /// <summary>Whether the library is synced: switched on and buildable.</summary>
     public bool Active => Enabled && Problem is null && Spec is not null && Root is not null;
@@ -53,6 +56,12 @@ public sealed record PlannedLibrary(
     /// </summary>
     public bool Wanted => Enabled && Marker is not null && Root is not null;
 }
+
+/// <summary>
+/// A row made for one person (<c>PersonalLibraries</c>): the user name it's for, the library's name, and its TMDB rows --
+/// movies and series together in one library.
+/// </summary>
+public sealed record PersonalLibrary(string User, string Name, IReadOnlyList<Metadata.FeaturedRow> Rows);
 
 /// <summary>A user a "Para ti" library is made for: their id (what names the library's key, folder and marker) and name.</summary>
 public sealed record ForYouUser(Guid Id, string Name);
@@ -178,6 +187,82 @@ public static partial class RecentLibraries
         CategoryMarker("Top 10 de hoy"),
         Hidden: false,
         new[] { "Movie", "Series", "Season", "Episode" });
+
+    /// <summary>The folder holding the personal libraries (<c>PersonalLibraries</c>), one sub-folder per user and library.</summary>
+    public static string PersonalRoot(PluginConfiguration config, string dataPath, Guid user, string name)
+        => Path.Combine(PersonalBase(config, dataPath), user.ToString("N", CultureInfo.InvariantCulture), Slug(name));
+
+    /// <summary>The folder every personal library lives under.</summary>
+    public static string PersonalBase(PluginConfiguration config, string dataPath) => Path.Combine(Root(config, dataPath), "personal");
+
+    /// <summary>A personal library's key in <c>DisabledLibraries</c>: <c>personal-&lt;user id&gt;-&lt;name&gt;</c>.</summary>
+    public static string PersonalKey(Guid user, string name) => "personal-" + user.ToString("N", CultureInfo.InvariantCulture) + "-" + Slug(name);
+
+    /// <summary>
+    /// A personal library: mixed like "Para ti" (movies and series side by side, wide cards on the web), visible only to
+    /// <paramref name="owner"/>, with its own marker file.
+    /// </summary>
+    public static MirrorLibrarySpec Personal(Guid owner, string name) => new(
+        name,
+        null,
+        "portalito-personal-" + owner.ToString("N", CultureInfo.InvariantCulture) + "-" + Slug(name) + ".txt",
+        Hidden: false,
+        new[] { "Movie", "Series", "Season", "Episode" },
+        OnlyFor: owner);
+
+    /// <summary>
+    /// How many movies and series a personal library keeps of <paramref name="movies"/> and <paramref name="shows"/> found,
+    /// <paramref name="cap"/> in all: half each, and what one kind can't fill goes to the other.
+    /// </summary>
+    public static (int Movies, int Shows) Share(int movies, int shows, int cap)
+    {
+        var keptMovies = Math.Min(movies, Math.Max(cap / 2, cap - shows));
+        return (keptMovies, Math.Min(shows, cap - keptMovies));
+    }
+
+    /// <summary>
+    /// Parses <c>PersonalLibraries</c>: one library per line, <c>user: Name | source | key=value ...; source | key=value ...</c>
+    /// -- the user it's for, then its name and one or more TMDB rows in Destacado's syntax (the first carries the name,
+    /// the others only their source and parameters). Lines without a user, a name or a valid row are skipped, and so is a
+    /// second line naming the same library for the same user.
+    /// </summary>
+    public static IReadOnlyList<PersonalLibrary> ParsePersonal(string? configured)
+    {
+        var list = new List<PersonalLibrary>();
+        foreach (var line in (configured ?? string.Empty).Split(new[] { '\n', '\r' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var colon = line.IndexOf(':');
+            var bar = line.IndexOf('|');
+            if (colon <= 0 || bar < 0 || bar < colon)
+            {
+                continue;
+            }
+
+            var user = line[..colon].Trim();
+            var parts = line[(colon + 1)..].Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var first = parts.Length > 0 ? DiscoveryBrowser.ParseRows(parts[0]) : Array.Empty<Metadata.FeaturedRow>();
+            if (user.Length == 0 || first is not [var head] || Slug(head.Label).Length == 0)
+            {
+                continue;
+            }
+
+            var rows = new List<Metadata.FeaturedRow> { head };
+            foreach (var more in parts.Skip(1))
+            {
+                if (DiscoveryBrowser.ParseRows(head.Label + " | " + more) is [var row])
+                {
+                    rows.Add(row);
+                }
+            }
+
+            if (!list.Any(p => string.Equals(p.User, user, StringComparison.OrdinalIgnoreCase) && Slug(p.Name) == Slug(head.Label)))
+            {
+                list.Add(new PersonalLibrary(user, head.Label.Trim(), rows));
+            }
+        }
+
+        return list;
+    }
 
     /// <summary>
     /// Parses <c>LiveLibraryFolders</c>: "TV en vivo" folder names separated by <c>;</c> or new lines, in order; blanks
@@ -349,7 +434,7 @@ public static partial class RecentLibraries
     /// </summary>
     public static Guid[]? Arrange(IReadOnlyList<Guid> displayed, IReadOnlyList<Guid> ordered, IReadOnlyList<Guid> ours, IReadOnlyCollection<Guid> lead, IReadOnlyCollection<Guid> seasonal, IReadOnlyCollection<Guid> last, IReadOnlyDictionary<Guid, double>? affinity = null, bool liveFirst = false)
     {
-        var mine = Personal(ours, affinity).Where(displayed.Contains).ToList();
+        var mine = Personal(ours, affinity, ordered).Where(displayed.Contains).ToList();
         var live = mine.Where(id => last.Contains(id) && !lead.Contains(id) && !seasonal.Contains(id)).ToList();
         var result = (liveFirst ? live : new List<Guid>())
             .Concat(mine.Where(lead.Contains))
@@ -363,10 +448,12 @@ public static partial class RecentLibraries
     }
 
     /// <summary>
-    /// <paramref name="ours"/> with the libraries <paramref name="affinity"/> scores (a person's genre and series rows)
-    /// reordered among their own places, best score first; ties, and every other library, keep the plan's order.
+    /// <paramref name="ours"/> with the libraries <paramref name="affinity"/> scores (a person's rows below the fixed ones,
+    /// <see cref="RowOrder"/>) reordered among their own places, best score first -- starting from the order they had
+    /// (<paramref name="previous"/>, the person's current one; the plan's for rows not in it), and a row passing another
+    /// only by a clear margin (<see cref="RowOrder.Steady"/>). Every other library keeps the plan's order.
     /// </summary>
-    public static IReadOnlyList<Guid> Personal(IReadOnlyList<Guid> ours, IReadOnlyDictionary<Guid, double>? affinity)
+    public static IReadOnlyList<Guid> Personal(IReadOnlyList<Guid> ours, IReadOnlyDictionary<Guid, double>? affinity, IReadOnlyList<Guid>? previous = null)
     {
         if (affinity is null || affinity.Count < 2)
         {
@@ -374,7 +461,9 @@ public static partial class RecentLibraries
         }
 
         var band = ours.Where(affinity.ContainsKey).ToList();
-        var sorted = band.Select((id, i) => (id, i)).OrderByDescending(x => affinity[x.id]).ThenBy(x => x.i).Select(x => x.id).ToList();
+        var start = (previous ?? Array.Empty<Guid>()).Where(band.Contains).Distinct().ToList();
+        start.AddRange(band.Where(id => !start.Contains(id)));
+        var sorted = RowOrder.Steady(start, affinity);
         var next = 0;
         return ours.Select(id => affinity.ContainsKey(id) ? sorted[next++] : id).ToList();
     }
@@ -489,6 +578,51 @@ public static partial class RecentLibraries
             null,
             Top.MarkerFile));
 
+        // A person's own rows right after (owner decision 2026-12-13), only once the users are known: like "Para ti",
+        // a library for a user who isn't among them is removed.
+        if (users is not null)
+        {
+            // Jellyfin's library names are unique: one already taken -- by a built-in, a custom or "Para ti" library, or
+            // another person's own one -- leaves this one out (the custom ones don't check against these).
+            var taken = list.Select(l => Slug(l.Name))
+                .Concat(LibraryPresets.All.Select(p => Slug(p.Name)))
+                .Concat(new[] { Slug(Movies.Name), Slug(Series.Name), Slug(Anime.Name) })
+                .Concat(ParseCategories(config.CategoryLibraries).Select(c => Slug(c.Name)))
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var personal in ParsePersonal(config.PersonalLibraries))
+            {
+                if (!taken.Add(Slug(personal.Name)))
+                {
+                    list.Add(new PlannedLibrary("personal-" + Slug(personal.User) + "-" + Slug(personal.Name), personal.Name, LibraryGroup.Personal, on, "Same name as another library", null, null, false, null, null, null));
+                    continue;
+                }
+
+                if (users.FirstOrDefault(u => string.Equals(u.Name, personal.User, StringComparison.OrdinalIgnoreCase)) is not { } owner)
+                {
+                    list.Add(new PlannedLibrary("personal-" + Slug(personal.User) + "-" + Slug(personal.Name), personal.Name, LibraryGroup.Personal, on, $"No user called \"{personal.User}\"", null, null, false, null, null, null));
+                    continue;
+                }
+
+                var key = PersonalKey(owner.Id, personal.Name);
+                var spec = Personal(owner.Id, personal.Name);
+                var mixesKinds = personal.Rows.All(r => Metadata.TmdbLists.Sources.TryGetValue(r.Source, out var source) && source.IsSeries is not null);
+                list.Add(new PlannedLibrary(
+                    key,
+                    spec.Name,
+                    LibraryGroup.Personal,
+                    on && !disabled.Contains(key),
+                    !mixesKinds ? "A row mixes movies and series" : hasTmdb ? null : "Needs a TMDB API key",
+                    spec,
+                    PersonalRoot(config, dataPath, owner.Id, personal.Name),
+                    false,
+                    null,
+                    personal.Rows[0],
+                    spec.MarkerFile,
+                    Owner: owner.Id,
+                    Rows: personal.Rows));
+            }
+        }
+
         void AddLive()
         {
             foreach (var folder in ParseLiveFolders(config.LiveLibraryFolders))
@@ -503,7 +637,7 @@ public static partial class RecentLibraries
             {
                 var spec = IptvLive(folder);
                 var root = Path.Combine(LiveRoot(config, dataPath), IptvLiveFolderName(folder.Category));
-                if (list.Any(l => Slug(l.Name) == Slug(spec.Name)))
+                if (list.Any(l => l.Group != LibraryGroup.Personal && Slug(l.Name) == Slug(spec.Name)))
                 {
                     // Not ours to keep under that name (no folder or marker): one built before the other library took
                     // the name is removed, so the name is free for it.
@@ -549,7 +683,7 @@ public static partial class RecentLibraries
         foreach (var custom in ParseCategories(config.CategoryLibraries))
         {
             var key = "custom-" + Slug(custom.Name);
-            if (list.Any(l => Slug(l.Name) == Slug(custom.Name)))
+            if (list.Any(l => l.Group != LibraryGroup.Personal && Slug(l.Name) == Slug(custom.Name)))
             {
                 list.Add(new PlannedLibrary(key, custom.Name, LibraryGroup.Custom, on, "Same name as a built-in library", null, null, false, null, null, null));
                 continue;
@@ -583,10 +717,11 @@ public static partial class RecentLibraries
         return new PlannedLibrary(key, name, group, enabled, hasTmdb ? null : "Needs a TMDB API key", Category(name, series, folder), root, series, null, row, marker);
     }
 
-    /// <summary>Whether a file name is one of the marker files of a Novedades, live, category or "Para ti" library (not Siguiendo's).</summary>
+    /// <summary>Whether a file name is one of the marker files of a Novedades, live, category, "Para ti" or personal library (not Siguiendo's).</summary>
     public static bool IsMarker(string fileName)
         => (fileName.StartsWith("portalito-novedades-", StringComparison.Ordinal) || fileName.StartsWith("portalito-categoria-", StringComparison.Ordinal)
-            || fileName.StartsWith("portalito-envivo-", StringComparison.Ordinal) || fileName.StartsWith("portalito-parati-", StringComparison.Ordinal))
+            || fileName.StartsWith("portalito-envivo-", StringComparison.Ordinal) || fileName.StartsWith("portalito-parati-", StringComparison.Ordinal)
+            || fileName.StartsWith("portalito-personal-", StringComparison.Ordinal))
            && fileName.EndsWith(".txt", StringComparison.Ordinal);
 
     /// <summary>

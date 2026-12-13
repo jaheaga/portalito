@@ -9,6 +9,12 @@ public enum LibraryGroup
     /// <summary>"Top 10 de hoy": today's most popular movies and series the portal has, ranked, right after "Para ti" (key <c>top-10</c>).</summary>
     Top,
 
+    /// <summary>
+    /// Rows made for one person (<c>PersonalLibraries</c>), right after "Top 10" in their home and seen by no one else
+    /// (key <c>personal-&lt;user id&gt;-&lt;name&gt;</c>).
+    /// </summary>
+    Personal,
+
     /// <summary>The three ranked "Novedades" libraries, each fed by a portal catalog.</summary>
     Novedades,
 
