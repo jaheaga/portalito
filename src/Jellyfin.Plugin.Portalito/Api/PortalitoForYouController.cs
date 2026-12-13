@@ -102,19 +102,20 @@ public class PortalitoForYouController : ControllerBase
     /// <summary>
     /// One of the caller's "Porque viste X" rows (<see cref="BecauseYouWatched"/>), by place: what a Wholphin row reads
     /// (its title comes with the home, <see cref="Web.WholphinHome"/>). Read from the same kept rows the home was built
-    /// from (<see cref="BecauseYouWatched.RowsIfReady"/>), never rebuilt here, so a row's titles always match its title.
+    /// from (<see cref="BecauseYouWatched.RowsIfReady"/>), by slot and title so a row's titles always match its title;
+    /// old or missing rows are worked out again in the background.
     /// Empty when there's no such row.
     /// </summary>
     [HttpGet("~/Portalito/BecauseYouWatched")]
-    public ActionResult<QueryResult<BaseItemDto>> Because([FromQuery] int slot)
+    public ActionResult<QueryResult<BaseItemDto>> Because([FromQuery] int slot, [FromQuery] string? title = null)
     {
         if (Caller() is not { } user)
         {
             return StatusCode(StatusCodes.Status401Unauthorized);
         }
 
-        var rows = Plugin.Instance?.Configuration.BecauseYouWatchedRows == true ? _because.Kept(user) : Array.Empty<BecauseRow>();
-        var dtos = slot >= 0 && slot < rows.Count ? Dtos(rows[slot].Items, user) : new List<BaseItemDto>();
+        var row = Plugin.Instance?.Configuration.BecauseYouWatchedRows == true ? _because.Row(user, slot, title) : null;
+        var dtos = row is null ? new List<BaseItemDto>() : Dtos(row.Items, user);
         return new QueryResult<BaseItemDto>(0, dtos.Count, dtos);
     }
 

@@ -153,7 +153,7 @@ public static class WholphinHome
                 var row = Row("CustomEndpoint", Options(172, "WIDE", "THUMB"));
                 row["title"] = because[slot];
                 row["endpoint"] = "Portalito/BecauseYouWatched";
-                row["query"] = Query(("slot", slot));
+                row["query"] = Query(("slot", slot.ToString(System.Globalization.CultureInfo.InvariantCulture)), ("title", because[slot]));
                 rows.Add(row);
             }
         }

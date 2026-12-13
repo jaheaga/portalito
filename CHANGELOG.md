@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.9.5 — 2026-12-12
+
+### Fixed
+
+- **"Porque viste…" rows no longer vanish after a restart.** A person's rows lived only in memory: after a restart,
+  Wholphin (which keeps its home for hours) got empty rows until it asked for a whole new home, all day long on the
+  day measured, and the web's first home had none. Each person's rows are now kept on disk and read back, and a
+  Wholphin row that finds them old or missing has them worked out again in the background. A Wholphin row now asks
+  for its row by title too, so a rebuilt set never shows one row's titles under another's name.
+- **Working the rows out takes about half the time.** Whether each recommended show was already watched was asked one
+  show at a time, about half a second each; one query now finds the shows the person started, and only those are
+  checked (11.5 s → 5.9 s measured on a test server).
+
 ## 1.3.9.4 — 2026-12-12
 
 ### Fixed

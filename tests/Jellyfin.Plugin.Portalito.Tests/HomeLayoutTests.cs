@@ -283,6 +283,52 @@ public class HomeLayoutTests
     }
 
     [Fact]
+    public void A_wholphin_because_row_asks_for_its_row_by_title_too()
+    {
+        var rows = JsonNode.Parse(WholphinHome.Build(new[] { new HomeLibrary(Guid.NewGuid(), HomeRowKind.Library) }, because: new[] { "Porque viste A", "Porque viste B" }))!["rows"]!.AsArray();
+        var second = rows.Single(r => r!["title"]?.GetValue<string>() == "Porque viste B")!["query"]!.AsArray()
+            .ToDictionary(q => q!["key"]!.GetValue<string>(), q => q!["value"]!.GetValue<string>());
+        Assert.Equal("1", second["slot"]);
+        Assert.Equal("Porque viste B", second["title"]);
+    }
+
+    [Fact]
+    public void A_because_row_is_found_by_title_and_never_lends_another_rows_titles()
+    {
+        var a = new BecauseRow("Porque viste A", new[] { Guid.NewGuid() });
+        var b = new BecauseRow("Porque viste B", new[] { Guid.NewGuid() });
+        var rows = new[] { b, a };
+
+        Assert.Same(a, BecauseYouWatched.Pick(rows, 0, "Porque viste A"));
+        Assert.Null(BecauseYouWatched.Pick(rows, 0, "Porque viste C"));
+        Assert.Same(b, BecauseYouWatched.Pick(rows, 0, null));
+        Assert.Null(BecauseYouWatched.Pick(rows, 2, null));
+        Assert.Null(BecauseYouWatched.Pick(Array.Empty<BecauseRow>(), 0, "Porque viste A"));
+
+        // Two rows named alike ("Dune" the film and the series): each slot keeps its own.
+        var dune1 = new BecauseRow("Porque viste Dune", new[] { Guid.NewGuid() });
+        var dune2 = new BecauseRow("Porque viste Dune", new[] { Guid.NewGuid() });
+        Assert.Same(dune2, BecauseYouWatched.Pick(new[] { dune1, dune2 }, 1, "Porque viste Dune"));
+    }
+
+    [Fact]
+    public void Kept_because_rows_survive_their_file()
+    {
+        var at = new DateTime(2026, 12, 12, 20, 0, 0, DateTimeKind.Utc);
+        var rows = new[] { new BecauseRow("Porque viste A", new[] { Guid.NewGuid(), Guid.NewGuid() }) };
+
+        var read = BecauseYouWatched.Read(BecauseYouWatched.Write(at, rows));
+
+        Assert.NotNull(read);
+        Assert.Equal(at, read!.Value.At);
+        Assert.Equal(rows[0].Title, read.Value.Rows.Single().Title);
+        Assert.Equal(rows[0].Items, read.Value.Rows.Single().Items);
+        Assert.Null(BecauseYouWatched.Read("not json"));
+        Assert.Null(BecauseYouWatched.Read("{}"));
+        Assert.Empty(BecauseYouWatched.Read("{\"At\":\"2026-12-12T20:00:00Z\",\"Rows\":[{\"Title\":null,\"Items\":[]}]}")!.Value.Rows);
+    }
+
+    [Fact]
     public void Because_rows_are_all_kept_when_they_land_after_the_same_library()
     {
         string[] Titles(IReadOnlyList<HomeLibrary> libraries)
