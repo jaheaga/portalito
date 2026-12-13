@@ -54,7 +54,7 @@
     }
 
     function upcoming(item) {
-        return item.Type === 'TvChannel' && !!item.StartDate && new Date(item.StartDate).getTime() > Date.now();
+        return (item.Type === 'TvChannel' || item.IsLive === true) && !!item.StartDate && new Date(item.StartDate).getTime() > Date.now();
     }
 
     function sameDay(date) {
@@ -82,7 +82,7 @@
             slide.className = 'ptlBanner-slide';
             slide.style.backgroundImage = 'url("' + api.getImageUrl(item.Id, { type: 'Backdrop', maxWidth: 1920, tag: item.BackdropImageTags[0] }) + '")';
             // An event's picture carries its marks (EN VIVO, time, logos) at the top right: kept in view on narrow screens.
-            if (item.Type === 'TvChannel') { slide.style.backgroundPosition = 'right top'; }
+            if ((item.Type === 'TvChannel' || item.IsLive === true)) { slide.style.backgroundPosition = 'right top'; }
             banner.appendChild(slide);
             slides.push(slide);
 
@@ -102,7 +102,7 @@
             slides.forEach(function (s, i) { s.classList.toggle('ptlBanner-on', i === index); });
             dots.forEach(function (d, i) { d.classList.toggle('ptlBanner-on', i === index); });
             text.textContent = '';
-            var live = item.Type === 'TvChannel';
+            var live = (item.Type === 'TvChannel' || item.IsLive === true);
             var starts = live && item.StartDate ? new Date(item.StartDate) : null;
             var soon = !!(starts && starts.getTime() > Date.now());
             if (live) {
