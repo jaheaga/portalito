@@ -70,7 +70,9 @@ public static class LibraryPresets
         new("platform-paramount", "Paramount+", LibraryGroup.Platforms, "Paramount+ | discover-tv | network=paramount " + NotSeries + " minvotes=100"),
 
         new("genre-action", "Acción", LibraryGroup.Genres, "Acción | discover-movies | genre=28 minvotes=100"),
-        new("genre-comedy", "Comedia", LibraryGroup.Genres, "Comedia | discover-movies | genre=35 minvotes=100"),
+        // No horror comedies (they read as horror) and no animation (it has its own row and filled this one with
+        // children's films) -- owner, 2026-12-12.
+        new("genre-comedy", "Comedia", LibraryGroup.Genres, "Comedia | discover-movies | genre=35 nogenre=27,16 minvotes=100"),
         new("genre-horror", "Terror", LibraryGroup.Genres, "Terror | discover-movies | genre=27 minvotes=100"),
         new("genre-scifi", "Ciencia ficción", LibraryGroup.Genres, "Ciencia ficción | discover-movies | genre=878 minvotes=100"),
         new("genre-romance", "Romance", LibraryGroup.Genres, "Romance | discover-movies | genre=10749 minvotes=100"),
