@@ -157,7 +157,9 @@ public class PortalitoProxyController : ControllerBase
             // served playlist; xseg.ts restores them server-side. Keeps credentials out of the m3u8 body.
             url => services.Signer.XtreamSegmentUrl(xtream.Client.MaskCredentials(url), Proxy.PortalitoProxyService.SegmentUrlValidity),
             cancellationToken,
-            why => _logger.LogInformation("xlive/{Id}: the IPTV server's session for this channel gave out ({Why}); starting a new one", id, why)).ConfigureAwait(false);
+            why => _logger.LogInformation("xlive/{Id}: the IPTV server's session for this channel gave out ({Why}); starting a new one", id, why),
+            // What xseg.ts asks for when a player follows the signed address: the fetch ahead is kept under the same.
+            url => xtream.Client.RestoreCredentials(xtream.Client.MaskCredentials(url))).ConfigureAwait(false);
         if (playlist.Body is not null)
         {
             Response.Headers.CacheControl = "no-store";

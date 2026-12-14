@@ -120,6 +120,7 @@ public class PortalitoProxyServiceTests
             new ProxyIdentity("com.example.app", "12345", "ua"),
             _clock);
         _service.Delay = (wait, _) => { _clock.Now += wait; return Task.CompletedTask; };
+        _service.XtreamFetchAhead = false; // the tests below count the requests a player causes
         _resolver.Live = _ => new LiveStream("chan1", "cfl.test", BaseAuth, "LIC-live", Token, null);
         _resolver.Vod = _ => new VodStream("MEDIA123", "vod.test", "vod-auth-base", "LIC-vod", null);
     }
@@ -428,6 +429,161 @@ public class PortalitoProxyServiceTests
 
         Assert.Equal(HttpStatusCode.BadGateway, (await XtreamLive()).Status);
         Assert.Equal(2, _upstream.Requests.Count);
+    }
+
+    // Waits for the fetches nobody awaits: until the upstream has been asked `count` times, and a moment more for any extra.
+    private async Task Settled(int count)
+    {
+        for (var i = 0; i < 200 && _upstream.Requests.Count < count; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        await Task.Delay(60);
+    }
+
+    private int SegmentAsks => _upstream.Requests.Count(r => r.Uri.AbsolutePath.StartsWith("/hls/", StringComparison.Ordinal));
+
+    private static string FourSegments(int first)
+        => "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-MEDIA-SEQUENCE:" + first + "\n"
+           + string.Concat(Enumerable.Range(first, 4).Select(n => $"#EXTINF:3,\n/hls/9_{n}.ts\n"));
+
+    [Fact]
+    public async Task Xtream_live_playlist_has_its_newest_segments_fetched_before_a_player_asks()
+    {
+        _service.XtreamFetchAhead = true;
+        _upstream.Respond = req => req.Uri.AbsolutePath.StartsWith("/hls/", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 7 }) }
+            : Text(FourSegments(5));
+
+        await XtreamLive();
+        await Settled(4);
+
+        // The playlist and its three newest segments, not the oldest.
+        Assert.Equal(4, _upstream.Requests.Count);
+        Assert.DoesNotContain(_upstream.Requests, r => r.Uri.AbsolutePath == "/hls/9_5.ts");
+
+        // Asked for by the player, a fetched segment isn't fetched again.
+        Assert.Equal(new byte[] { 7 }, (await _service.GetXtreamSegmentAsync(new Uri("http://panel.test/hls/9_8.ts"), default))!.Body);
+        Assert.Equal(4, _upstream.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Xtream_live_segment_is_fetched_ahead_once_whatever_became_of_it()
+    {
+        _service.XtreamFetchAhead = true;
+        var first = 5;
+        var broken = true;
+        _upstream.Respond = req => req.Uri.AbsolutePath.StartsWith("/hls/", StringComparison.Ordinal)
+            ? broken ? new HttpResponseMessage(HttpStatusCode.NotFound) : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 7 }) }
+            : Text(FourSegments(first));
+
+        // Segments that fail aren't kept: every reload of the same list would ask for them again.
+        await XtreamLive();
+        await Settled(4);
+        Assert.Equal(3, SegmentAsks);
+        for (var i = 0; i < 4; i++)
+        {
+            _clock.Now += PortalitoProxyService.XtreamPlaylistShare + TimeSpan.FromSeconds(1);
+            await XtreamLive();
+        }
+
+        await Settled(0);
+        Assert.Equal(3, SegmentAsks);
+
+        // A new segment listed is one more fetch, and only one.
+        first++;
+        _clock.Now += PortalitoProxyService.XtreamPlaylistShare + TimeSpan.FromSeconds(1);
+        await XtreamLive();
+        await Settled(0);
+        Assert.Equal(4, SegmentAsks);
+
+        // A list that stops moving: its segments' time to be kept ends (another fetch sweeps them out), and they are
+        // still not fetched ahead again; the player that wants one fetches it.
+        broken = false;
+        first++;
+        _clock.Now += PortalitoProxyService.XtreamPlaylistShare + TimeSpan.FromSeconds(1);
+        await XtreamLive();
+        await Settled(0);
+        Assert.Equal(5, SegmentAsks);
+        _clock.Now += PortalitoProxyService.XtreamSegmentKeep + TimeSpan.FromSeconds(5);
+        await _service.GetXtreamSegmentAsync(new Uri("http://panel.test/hls/other.ts"), default);
+        await XtreamLive();
+        await Settled(0);
+        Assert.Equal(6, SegmentAsks); // "other", nothing else
+        Assert.NotNull((await _service.GetXtreamSegmentAsync(new Uri($"http://panel.test/hls/9_{first + 3}.ts"), default))!.Body);
+        Assert.Equal(7, SegmentAsks);
+
+        // Remembered for its time only.
+        Assert.True(PortalitoProxyService.XtreamAheadMemory > PortalitoProxyService.XtreamSegmentKeep);
+    }
+
+    [Theory]
+    [InlineData("user", "pass", "/hls/tok/9_{0}.ts")]
+    [InlineData("user", "pass", "9_{0}.ts?token=a%2Fb+c&x=1")]
+    [InlineData("user", "pass", "http://panel.test:8080/live/user/pass/9_{0}.ts")]
+    [InlineData("user", "p@ss", "http://cdn.test/live/user/p@ss/9/{0}.ts")]
+    [InlineData("us er", "p ss", "http://cdn.test/live/us%20er/p%20ss/9/{0}.ts")]
+    [InlineData("acc123", "pass", "http://cdn.test/live/9/{0}.ts?username=acc123&password=pass&token=x")]
+    [InlineData("acc123", "p@ss", "http://cdn.test/live/9/{0}.ts?username=acc123&password=p%40ss&token=x")]
+    [InlineData("acc123", "p@ss", "http://cdn.test/live/9/{0}.ts?username=acc123&password=p@ss&token=x")]
+    public async Task Xtream_live_segment_fetched_ahead_is_the_one_the_players_request_finds(string user, string pass, string form)
+    {
+        _service.XtreamFetchAhead = true;
+        var client = new Jellyfin.Plugin.Portalito.Xtream.XtreamClient(new HttpClient(), new Jellyfin.Plugin.Portalito.Xtream.XtreamOptions("http://panel.test", user, pass));
+        var list = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n" + string.Concat(Enumerable.Range(5, 4).Select(n => "#EXTINF:3,\n" + string.Format(System.Globalization.CultureInfo.InvariantCulture, form, n) + "\n"));
+        _upstream.Respond = req => req.Uri.AbsolutePath.EndsWith(".m3u8", StringComparison.Ordinal)
+            ? Text(list)
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[] { 7 }) };
+
+        // As PortalitoProxyController asks for the list...
+        var result = await _service.GetXtreamLivePlaylistAsync(
+            "9",
+            new[] { new Uri("http://panel.test/live/u/p/9.m3u8") },
+            url => _signer.XtreamSegmentUrl(client.MaskCredentials(url), PortalitoProxyService.SegmentUrlValidity),
+            default,
+            asAsked: url => client.RestoreCredentials(client.MaskCredentials(url)));
+        Assert.NotNull(result.Body);
+        await Settled(4);
+        Assert.Equal(4, _upstream.Requests.Count);
+
+        // ... and as it answers a player that follows the list's newest three addresses (XtreamSegment, line for line).
+        var lines = result.Body!.Split('\n').Where(l => l.Contains("/Portalito/xseg.ts?", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(4, lines.Length);
+        foreach (var line in lines.Skip(1))
+        {
+            var q = System.Web.HttpUtility.ParseQueryString(new Uri(line).Query);
+            Assert.True(_signer.VerifyXtreamSegment(q["u"]!, long.Parse(q["e"]!, System.Globalization.CultureInfo.InvariantCulture), q["s"]));
+            Assert.True(Uri.TryCreate(client.RestoreCredentials(q["u"]!), UriKind.Absolute, out var upstreamUri));
+            Assert.NotNull(await _service.GetXtreamSegmentAsync(upstreamUri!, default));
+        }
+
+        Assert.Equal(4, _upstream.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Xtream_live_channel_that_restarts_has_its_reused_names_fetched_ahead_again()
+    {
+        _service.XtreamFetchAhead = true;
+        var run = 1;
+        _upstream.Respond = req => req.Uri.AbsolutePath.StartsWith("/hls/", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new[] { (byte)run }) }
+            : Text(run == 1
+                ? FourSegments(5)
+                : "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:3,\n/hls/9_0.ts\n#EXTINF:3,\n/hls/9_6.ts\n#EXTINF:3,\n/hls/9_7.ts\n#EXTINF:3,\n/hls/9_8.ts\n");
+
+        await XtreamLive();
+        await Settled(4);
+        Assert.Equal(3, SegmentAsks); // 6, 7, 8
+
+        // The channel starts again (its numbers go back to 0) and lists names it used before, with other contents.
+        run = 2;
+        _clock.Now += TimeSpan.FromSeconds(10);
+        await XtreamLive();
+        await Settled(8);
+        Assert.Equal(6, SegmentAsks); // 6, 7, 8 again
+        Assert.Equal(new byte[] { 2 }, (await _service.GetXtreamSegmentAsync(new Uri("http://panel.test/hls/9_7.ts"), default))!.Body);
+        Assert.Equal(6, SegmentAsks);
     }
 
     [Fact]

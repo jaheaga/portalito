@@ -324,7 +324,7 @@ public sealed partial class PortalitoProxyService
     /// is kept per channel (<paramref name="channel"/>) and asked again, by every viewer of it; one that stops answering
     /// is replaced once, within the same request (<paramref name="sessionLost"/> is told why), and so is one whose playlist stopped moving (<see cref="XtreamStallAfter"/>).
     /// </summary>
-    public async Task<PlaylistResult> GetXtreamLivePlaylistAsync(string channel, IReadOnlyList<Uri> candidates, Func<string, string> mapSegment, CancellationToken cancellationToken, Action<string>? sessionLost = null)
+    public async Task<PlaylistResult> GetXtreamLivePlaylistAsync(string channel, IReadOnlyList<Uri> candidates, Func<string, string> mapSegment, CancellationToken cancellationToken, Action<string>? sessionLost = null, Func<string, string>? asAsked = null)
     {
         var now = _clock.GetUtcNow();
         foreach (var (key, idle) in _xtreamLive)
@@ -383,7 +383,7 @@ public sealed partial class PortalitoProxyService
                 session.Body = null;
                 if (session.Playlist is { } known)
                 {
-                    var again = await FetchXtreamPlaylistAsync(known, mapSegment, PlaylistTimeout, session.Numbers, CancellationToken.None).ConfigureAwait(false);
+                    var again = await FetchXtreamPlaylistAsync(known, mapSegment, PlaylistTimeout, session.Numbers, CancellationToken.None, asAsked).ConfigureAwait(false);
                     var answered = _clock.GetUtcNow();
                     if (again.Result.Body is { } body)
                     {
@@ -419,7 +419,7 @@ public sealed partial class PortalitoProxyService
                 {
                     foreach (var candidate in candidates)
                     {
-                        var (result, playlist) = await FetchXtreamPlaylistAsync(candidate, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None).ConfigureAwait(false);
+                        var (result, playlist) = await FetchXtreamPlaylistAsync(candidate, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None, asAsked).ConfigureAwait(false);
                         if (result.Body is { } body)
                         {
                             session.Playlist = playlist;
@@ -462,6 +462,56 @@ public sealed partial class PortalitoProxyService
             session.Gate.Release();
         }
     }
+
+    /// <summary>Whether the newest segments of an IPTV live playlist are fetched as soon as it lists them (see <see cref="FetchAhead"/>).</summary>
+    public bool XtreamFetchAhead { get; set; } = true;
+
+    /// <summary>How many of a playlist's newest segments are fetched ahead: what a player starting now asks for.</summary>
+    public const int XtreamFetchAheadCount = 3;
+
+    /// <summary>
+    /// Starts fetching the playlist's newest segments before a player asks for them. Some panels send a segment no
+    /// faster than it plays, on each connection (measured 2026-12-13: a 1080p channel of 1.33 MB/s at 1.1 MB/s a
+    /// connection, any segment): fetched one after another on request, each took longer than it lasts, the player fell
+    /// out of the playlist's 12 seconds and lost a segment every 20 s. Started when listed, they overlap, and each is
+    /// whole when it is asked for. A segment is still fetched once (<see cref="GetXtreamSegmentAsync"/> keeps it).
+    /// <paramref name="asAsked"/> turns a listed address into the one a player's request for it arrives with.
+    /// </summary>
+    private void FetchAhead(IReadOnlyList<string> segments, Func<string, string>? asAsked)
+    {
+        if (!XtreamFetchAhead)
+        {
+            return;
+        }
+
+        var now = _clock.GetUtcNow();
+        foreach (var (address, at) in _xtreamAhead)
+        {
+            if (now - at > XtreamAheadMemory)
+            {
+                _xtreamAhead.TryRemove(new KeyValuePair<string, DateTimeOffset>(address, at));
+            }
+        }
+
+        foreach (var listed in segments.Skip(Math.Max(0, segments.Count - XtreamFetchAheadCount)))
+        {
+            // Under the address the player's request for it comes with, which is what the fetch is kept by.
+            if (Uri.TryCreate(asAsked?.Invoke(listed) ?? listed, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+                && _xtreamAhead.TryAdd(uri.AbsoluteUri, now) && !_xtreamSegments.ContainsKey(uri.AbsoluteUri))
+            {
+                // Nobody waits for it: a failure is found again by the request that asks for the segment.
+                _ = GetXtreamSegmentAsync(uri, CancellationToken.None).ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            }
+        }
+    }
+
+    /// <summary>How long a segment fetched ahead is remembered as such: longer than it stays in a list.</summary>
+    public static readonly TimeSpan XtreamAheadMemory = TimeSpan.FromMinutes(10);
+
+    // The segments fetched ahead, by address, with when. A segment is fetched ahead once, whatever became of the fetch and
+    // however long it stays listed: one that failed, or whose time to be kept is over while a stalled list still names
+    // it, is asked again by the player that wants it, not by every reload of the list.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _xtreamAhead = new(StringComparer.Ordinal);
 
     /// <summary>How long an IPTV live segment is kept for the channel's other viewers: a player starting now asks for the last three.</summary>
     public static readonly TimeSpan XtreamSegmentKeep = TimeSpan.FromSeconds(45);
@@ -601,7 +651,7 @@ public sealed partial class PortalitoProxyService
     /// The playlist at <paramref name="upstream"/>, rewritten (and numbered by <paramref name="numbers"/>, when given),
     /// with the address it was finally read from (after a redirect or a master playlist).
     /// </summary>
-    private async Task<(PlaylistResult Result, Uri Playlist)> FetchXtreamPlaylistAsync(Uri upstream, Func<string, string> mapSegment, TimeSpan within, RestartNumbers? numbers, CancellationToken cancellationToken)
+    private async Task<(PlaylistResult Result, Uri Playlist)> FetchXtreamPlaylistAsync(Uri upstream, Func<string, string> mapSegment, TimeSpan within, RestartNumbers? numbers, CancellationToken cancellationToken, Func<string, string>? asAsked = null)
     {
         if (upstream.Scheme is not ("http" or "https"))
         {
@@ -650,8 +700,14 @@ public sealed partial class PortalitoProxyService
                         {
                             _xtreamSegments.TryRemove(kept, out _);
                         }
+
+                        foreach (var ahead in _xtreamAhead.Keys.Where(k => k.Contains(host, StringComparison.OrdinalIgnoreCase)).ToList())
+                        {
+                            _xtreamAhead.TryRemove(ahead, out _);
+                        }
                     }
 
+                    FetchAhead(HlsRewriter.Segments(numbered, uri), asAsked);
                     return (new PlaylistResult(HttpStatusCode.OK, HlsRewriter.Rewrite(numbered, uri, mapSegment)), uri);
                 }
 
