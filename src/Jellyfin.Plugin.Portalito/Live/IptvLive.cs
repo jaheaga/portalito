@@ -60,6 +60,30 @@ public static class IptvLive
         return string.Join(' ', new[] { cleanName[..at] }.Concat(quality));
     }
 
+    /// <summary>
+    /// The Xtream stream id of a channel file of an IPTV "En vivo" library
+    /// (<c>iptv_&lt;category&gt;/&lt;name&gt; [portalito-x123].strm</c>, see <see cref="RecentLibraries.IptvLiveFolderName"/>
+    /// and <see cref="LiveFiles.Stem"/>); null for any other file -- a portal channel's is in a folder without the
+    /// underscore.
+    /// </summary>
+    public static string? StreamIdOfFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path)
+            || Path.GetFileName(Path.GetDirectoryName(path)) is not { } folder
+            || !folder.StartsWith(FolderPrefix, StringComparison.Ordinal)
+            || Following.FollowFiles.ShowIdOfFolder(Path.GetFileNameWithoutExtension(path)) is not { } code
+            || !code.StartsWith(CodePrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var id = code[CodePrefix.Length..];
+        return id.Length > 0 && id.All(char.IsAsciiDigit) ? id : null;
+    }
+
+    /// <summary>What the folder of every IPTV "En vivo" library starts with (<see cref="RecentLibraries.IptvLiveFolderName"/>).</summary>
+    internal const string FolderPrefix = "iptv_";
+
     /// <summary>The Xtream stream id in a code made by <see cref="Entry"/>.</summary>
     public static string StreamId(string code) => code.StartsWith(CodePrefix, StringComparison.Ordinal) ? code[CodePrefix.Length..] : code;
 }

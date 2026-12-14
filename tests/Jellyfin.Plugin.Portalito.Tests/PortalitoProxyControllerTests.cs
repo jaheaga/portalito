@@ -550,4 +550,43 @@ public class PortalitoProxyControllerTests
             }
         }
     }
+
+    [Fact]
+    public async Task Iptv_live_playlist_for_an_app_outside_has_its_segments_at_the_apps_address()
+    {
+        _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:3,\n/hls/9_5.ts\n#EXTINF:3,\n/hls/9_6.ts\n", Encoding.UTF8, "application/x-mpegurl"),
+        };
+        var proxy = new PortalitoProxyService(new HttpClient(_upstream), _resolver, _signer, TestContentAuth.Signer(), new ProxyIdentity("app", "1", "ua"), _clock) { XtreamFetchAhead = false };
+        var xtream = new Xtream.XtreamCatalog(new Xtream.XtreamClient(new HttpClient(_upstream), new Xtream.XtreamOptions("http://panel.test", "user", "pass")), _clock);
+        var services = new PortalitoServices(null!, _signer, proxy, null!, Xtream: xtream);
+        var controller = new PortalitoProxyController(new StubProvider(() => services), NullLogger<PortalitoProxyController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() },
+        };
+        const string Outside = "https://media.example.org";
+        var asked = System.Web.HttpUtility.ParseQueryString(new Uri(_signer.XtreamLiveDirectUrl(Outside, "9")).Query);
+
+        var list = Assert.IsType<ContentResult>(await controller.XtreamLiveDirect("9", asked["b"], asked["s"], default));
+
+        var segments = list.Content!.Split('\n').Where(l => l.Length > 0 && l[0] != '#').ToList();
+        Assert.Equal(2, segments.Count);
+        Assert.All(segments, line => Assert.StartsWith(Outside + "/Portalito/xseg.ts?u=", line));
+        Assert.DoesNotContain(ProxyBase, list.Content);
+
+        // A segment's own signature stands at the app's address, and the account stays out of it.
+        var segment = System.Web.HttpUtility.ParseQueryString(new Uri(segments[0]).Query);
+        Assert.True(_signer.VerifyXtreamSegment(segment["u"]!, long.Parse(segment["e"]!), segment["s"]));
+        Assert.DoesNotContain("pass", list.Content);
+
+        // The server's own list is as before, and no other address or channel is served under this signature.
+        var playSignature = System.Web.HttpUtility.ParseQueryString(new Uri(_signer.XtreamLivePlayUrl("9")).Query)["s"];
+        var own = Assert.IsType<ContentResult>(await controller.XtreamLivePlay("9", playSignature, default));
+        Assert.Contains(ProxyBase + "/Portalito/xseg.ts?u=", own.Content);
+        Assert.Equal(403, Status(await controller.XtreamLiveDirect("9", "https://evil.example.org", asked["s"], default)));
+        Assert.Equal(403, Status(await controller.XtreamLiveDirect("10", asked["b"], asked["s"], default)));
+        Assert.Equal(403, Status(await controller.XtreamLiveDirect("9", null, asked["s"], default)));
+        Assert.Equal(403, Status(await controller.XtreamLiveDirect("9", asked["b"], playSignature, default)));
+    }
 }

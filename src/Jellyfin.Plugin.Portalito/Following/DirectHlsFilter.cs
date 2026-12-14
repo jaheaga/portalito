@@ -59,14 +59,32 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             context.HttpContext.Items[Marker] = true;
         }
 
+
+        // Or a channel of an IPTV "En vivo" library, for whoever is in DirectLiveUsers.
+        var channel = target is null ? LiveTarget(context) : null;
+
         var done = await next().ConfigureAwait(false);
-        if (target is not { } chosen || done.Result is not ObjectResult { Value: PlaybackInfoResponse { MediaSources.Count: > 0 } answer })
+        if (done.Result is not ObjectResult { Value: PlaybackInfoResponse { MediaSources.Count: > 0 } answer })
+        {
+            return;
+        }
+
+        var publicBase = PublicBase(context.HttpContext.Request);
+        if (channel is { } live)
+        {
+            var liveSource = answer.MediaSources[0];
+            liveSource.Path = live.Signer.XtreamLiveDirectUrl(publicBase, live.StreamId);
+            Become(liveSource);
+            _logger.LogInformation("Playback: {Channel} for {User} as the channel's own playlist (no ffmpeg), at {Base}", live.Name, live.User, publicBase);
+            return;
+        }
+
+        if (target is not { } chosen)
         {
             return;
         }
 
         var source = answer.MediaSources[0];
-        var publicBase = PublicBase(context.HttpContext.Request);
         source.Path = _services.Get().Signer.VodHlsUrl(publicBase, chosen.ContentId, chosen.SeriesId);
         Become(source);
         if (context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId)
@@ -74,6 +92,40 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             SubtitlesAsFiles(source, itemId);
         }
         _logger.LogInformation("Playback: {Item} for {User} as its own playlist cut on its keyframes (no ffmpeg), at {Base}", chosen.Name, chosen.User, publicBase);
+    }
+
+    /// <summary>
+    /// The channel of an IPTV "En vivo" library to hand to the app as its own playlist (<c>DirectLiveUsers</c>), or null:
+    /// only Wholphin, only for whoever is listed, and not when the app asks again after a direct play that failed (it
+    /// then gets the server's encoding, as before).
+    /// </summary>
+    private (string StreamId, string Name, string User, Proxy.ProxyUrlSigner Signer)? LiveTarget(ActionExecutingContext context)
+    {
+        if (!FollowPlaybackFilter.IsPlaybackInfo(context.ActionDescriptor as ControllerActionDescriptor)
+            || Plugin.Instance?.Configuration is not { } config
+            || string.IsNullOrWhiteSpace(config.DirectLiveUsers)
+            || !IsWholphin(context.HttpContext.User.FindFirst("Jellyfin-Client")?.Value)
+            || RefusesDirectPlay(context.ActionArguments)
+            || !context.ActionArguments.TryGetValue("itemId", out var raw) || raw is not Guid itemId || itemId.Equals(Guid.Empty)
+            || FollowPlaybackFilter.Caller(context, _users) is not User user
+            || !StreamSubtitlesFilter.Includes(config.DirectLiveUsers, user.Username)
+            || _library.GetItemById(itemId) is not BaseItem item
+            || !FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path)
+            || Live.IptvLive.StreamIdOfFile(item.Path) is not { } streamId)
+        {
+            return null;
+        }
+
+        try
+        {
+            // Without the IPTV account the playlist's address answers nothing: the channel plays as before (an error).
+            var services = _services.Get();
+            return services.Xtream is null ? null : (streamId, item.Name, user.Username, services.Signer);
+        }
+        catch (Portal.PortalException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

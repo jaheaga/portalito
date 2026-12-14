@@ -377,14 +377,14 @@ public class ConfigPageTests
         Assert.Equal(Tagged("data-pick").Length, pickers.Length); // each one is a text input, id and type first
         Assert.All(pickers, p => Assert.Equal("text", registry.GetValueOrDefault(p.Id)));
         Assert.Equal(
-            new[] { nameof(PluginConfiguration.DirectHlsUsers), nameof(PluginConfiguration.LiveFirstUsers), nameof(PluginConfiguration.StreamSubtitlesUsers) },
+            new[] { nameof(PluginConfiguration.DirectHlsUsers), nameof(PluginConfiguration.DirectLiveUsers), nameof(PluginConfiguration.LiveFirstUsers), nameof(PluginConfiguration.StreamSubtitlesUsers) },
             pickers.Where(p => p.Kind == "users").Select(p => p.Id).Order());
         Assert.Equal(
             new[] { nameof(PluginConfiguration.LocalDuplicateLibraries), nameof(PluginConfiguration.LocalFillLibraries) },
             pickers.Where(p => p.Kind == "libraries").Select(p => p.Id).Order());
-        // "*" means everyone to StreamSubtitlesFilter.Includes, which reads these two; the live-first list is plain names.
+        // "*" means everyone to StreamSubtitlesFilter.Includes, which reads these three; the live-first list is plain names.
         Assert.Equal(
-            new[] { nameof(PluginConfiguration.DirectHlsUsers), nameof(PluginConfiguration.StreamSubtitlesUsers) },
+            new[] { nameof(PluginConfiguration.DirectHlsUsers), nameof(PluginConfiguration.DirectLiveUsers), nameof(PluginConfiguration.StreamSubtitlesUsers) },
             pickers.Where(p => p.Everyone).Select(p => p.Id).Order());
     }
 

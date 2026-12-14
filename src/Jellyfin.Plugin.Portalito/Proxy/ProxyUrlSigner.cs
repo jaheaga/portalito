@@ -159,6 +159,24 @@ public sealed class ProxyUrlSigner
         => VerifyMac(signature, "xtv", 0, id);
 
     /// <summary>
+    /// An IPTV live channel's playlist for an app that plays it itself (<see cref="Following.DirectHlsFilter"/>): at
+    /// <paramref name="publicBase"/>, the address the app reaches this server at, which its segments' addresses are on
+    /// too, so it is signed with the id (like <see cref="VodHlsUrl"/>). Never expires; its own signature kind.
+    /// </summary>
+    public string XtreamLiveDirectUrl(string publicBase, string id)
+        => $"{publicBase}/Portalito/xtvd/{Uri.EscapeDataString(id)}.m3u8?b={Uri.EscapeDataString(publicBase)}&s={Sign("xtvd", 0, id, publicBase)}";
+
+    public bool VerifyXtreamLiveDirect(string id, string publicBase, string? signature)
+        => VerifyMac(signature, "xtvd", 0, id, publicBase);
+
+    /// <summary>
+    /// What every address made by <see cref="XtreamSegmentUrl"/> starts with, at <paramref name="baseUrl"/>: a playlist
+    /// written with this server's own address is handed to an app outside with its segments at the address the app
+    /// reaches the server at (a segment's signature covers its upstream address and expiry, not where it is asked).
+    /// </summary>
+    public static string XtreamSegmentPrefix(string baseUrl) => $"{baseUrl}/Portalito/xseg.ts?";
+
+    /// <summary>
     /// A poster URL routed through the plugin's own proxy instead of hotlinked straight to Portalito's CDN: the CDN
     /// serves images as <c>Content-Type: image/jpg</c> (non-standard -- confirmed live 2026-09-23), and Jellyfin's
     /// own image cache/converter throws ("Unable to determine image file extension from mime type image/jpg") on

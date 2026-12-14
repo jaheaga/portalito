@@ -476,6 +476,16 @@ public class PluginConfiguration : BasePluginConfiguration
     public string DirectHlsUsers { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose Wholphin plays
+    /// the channels of the IPTV "En vivo" libraries as the channel's own playlist, through the plugin's proxy, with no
+    /// ffmpeg and no encoding (<see cref="Following.DirectHlsFilter"/>): the picture is the channel's own, at its own
+    /// bitrate, where the server's copy is encoded again at the app's top bitrate. When the app can't play a channel that
+    /// way it asks again and gets the server's encoding, as before. Only in Wholphin, for whoever is listed. Empty by
+    /// default: being tried.
+    /// </summary>
+    public string DirectLiveUsers { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the local libraries (their names, separated by <c>,</c> or <c>;</c>) whose episodes fill Portalito's
     /// shows (<see cref="Following.LocalFill"/>): an episode the portal doesn't have yet but one of these libraries does --
     /// right after the portal's last one in the same season, matched by the show's TMDB id -- appears inside the

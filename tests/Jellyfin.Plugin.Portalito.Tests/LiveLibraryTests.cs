@@ -88,6 +88,47 @@ public class LiveLibraryTests
     }
 
     [Fact]
+    public void The_iptv_live_url_for_an_app_outside_is_signed_with_the_address_it_is_served_at()
+    {
+        var signer = new ProxyUrlSigner("secret", "http://127.0.0.1:8096", TimeProvider.System);
+        var url = signer.XtreamLiveDirectUrl("https://media.example.org", "4242");
+        var signature = url[(url.IndexOf("&s=", StringComparison.Ordinal) + 3)..];
+
+        Assert.StartsWith("https://media.example.org/Portalito/xtvd/4242.m3u8?b=https%3A%2F%2Fmedia.example.org&s=", url);
+        Assert.True(signer.VerifyXtreamLiveDirect("4242", "https://media.example.org", signature));
+        Assert.False(signer.VerifyXtreamLiveDirect("4243", "https://media.example.org", signature));
+        Assert.False(signer.VerifyXtreamLiveDirect("4242", "https://evil.example.org", signature));
+        // Not interchangeable with the .strm files' address, either way.
+        Assert.False(signer.VerifyXtreamLivePlay("4242", signature));
+        var play = signer.XtreamLivePlayUrl("4242");
+        Assert.False(signer.VerifyXtreamLiveDirect("4242", "https://media.example.org", play[(play.IndexOf("s=", StringComparison.Ordinal) + 2)..]));
+
+        // A segment's address moves to the app's side of the server by its start alone.
+        var segment = signer.XtreamSegmentUrl("http://panel.test/hls/1.ts", TimeSpan.FromMinutes(5));
+        Assert.StartsWith(ProxyUrlSigner.XtreamSegmentPrefix(signer.BaseUrl), segment);
+        Assert.Equal("https://media.example.org/Portalito/xseg.ts?", ProxyUrlSigner.XtreamSegmentPrefix("https://media.example.org"));
+    }
+
+    [Theory]
+    [InlineData("/data/portalito/novedades/envivo/iptv_zona-espn/ESPN 2 · HD [portalito-x281116].strm", "281116")]
+    [InlineData("/data/portalito/novedades/envivo/iptv__eventos/LA LIGA TV 4 [portalito-x451953].strm", "451953")]
+    [InlineData("/data/portalito/novedades/envivo/deportes/WIN Sports [portalito-x281116].strm", null)] // a portal folder
+    [InlineData("/data/portalito/novedades/envivo/iptv_zona-espn/ESPN [portalito-abc_12].strm", null)] // not an IPTV code
+    [InlineData("/data/portalito/novedades/envivo/iptv_zona-espn/ESPN [portalito-x12a].strm", null)]
+    [InlineData("/data/portalito/novedades/envivo/iptv_zona-espn/portalito-envivo-iptv_zona-espn.txt", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void An_iptv_live_file_gives_its_stream_id_and_no_other_file_does(string? path, string? expected)
+        => Assert.Equal(expected, IptvLive.StreamIdOfFile(path));
+
+    [Fact]
+    public void Every_iptv_live_folder_starts_the_way_its_files_are_recognised()
+    {
+        Assert.StartsWith(IptvLive.FolderPrefix, RecentLibraries.IptvLiveFolderName("ZONA ESPN PREMIUM"));
+        Assert.DoesNotContain('_', RecentLibraries.Slug("Deportes_y más")); // a portal folder's name never has the underscore
+    }
+
+    [Fact]
     public void An_iptv_category_is_found_by_name_whatever_decorates_it()
     {
         var categories = new[]

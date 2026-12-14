@@ -133,7 +133,19 @@ public class PortalitoProxyController : ControllerBase
                 : Task.FromResult<IActionResult>(StatusCode(StatusCodes.Status403Forbidden)),
             cancellationToken);
 
-    private async Task<IActionResult> ServeXtreamLivePlaylistAsync(string id, CancellationToken cancellationToken)
+    /// <summary>
+    /// The same playlist for an app that plays the channel itself (<see cref="Following.DirectHlsFilter"/>): its segments
+    /// are at <paramref name="b"/>, the address the app reaches this server at, signed with the id.
+    /// </summary>
+    [HttpGet("xtvd/{id}.m3u8")]
+    public Task<IActionResult> XtreamLiveDirect(string id, [FromQuery] string? b, [FromQuery] string? s, CancellationToken cancellationToken)
+        => Guard(
+            () => !string.IsNullOrEmpty(b) && _provider.Get().Signer.VerifyXtreamLiveDirect(id, b, s)
+                ? ServeXtreamLivePlaylistAsync(id, cancellationToken, b)
+                : Task.FromResult<IActionResult>(StatusCode(StatusCodes.Status403Forbidden)),
+            cancellationToken);
+
+    private async Task<IActionResult> ServeXtreamLivePlaylistAsync(string id, CancellationToken cancellationToken, string? publicBase = null)
     {
         var services = _provider.Get();
         if (services.Xtream is not { } xtream)
@@ -163,7 +175,13 @@ public class PortalitoProxyController : ControllerBase
         if (playlist.Body is not null)
         {
             Response.Headers.CacheControl = "no-store";
-            return Content(playlist.Body, MpegUrl);
+
+            // The list is one for every viewer of the channel, written with this server's own address: an app outside
+            // gets its segments at the address it reaches the server at.
+            var body = publicBase is null
+                ? playlist.Body
+                : playlist.Body.Replace(ProxyUrlSigner.XtreamSegmentPrefix(services.Signer.BaseUrl), ProxyUrlSigner.XtreamSegmentPrefix(publicBase), StringComparison.Ordinal);
+            return Content(body, MpegUrl);
         }
 
         var lastStatus = playlist.Status;
