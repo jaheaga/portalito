@@ -371,9 +371,9 @@ public static class ChannelDisplayName
             return token; // a channel number, left as typed
         }
 
-        // The digits that end the token: two or more are its number ("CANAL13", "TV10", "PPV01"), left as they are --
-        // except, in a word already spelled with digits, a first 0, 3 or 4 that is its last letter ("L1G41" -> "LIGA1",
-        // "T3L35" -> "TELE5", "AZT3C47" -> "AZTECA7"). Never a first 1: 10-19 are numbers ("W1N10" -> "WIN10").
+        // The digits that end the token: two or more are its number ("CANAL13", "TV10", "PPV01", "F0X31" -> "FOX31"),
+        // left as they are -- except, in a word already spelled with digits, a first digit that completes a word channels
+        // are numbered after ("L1G41" -> "LIGA1", "T3L35" -> "TELE5", "C1N34" -> "CINE4").
         var tail = token.Length;
         while (tail > 0 && char.IsDigit(token[tail - 1]))
         {
@@ -384,8 +384,8 @@ public static class ChannelDisplayName
         {
             var head = FixLeet(token[..tail]);
             var first = token[tail];
-            if (first != '1' && LeetToLetter.TryGetValue(first, out var last) && head.All(char.IsLetter) && !NumberedWords.Contains(head)
-                && !string.Equals(head, token[..tail], StringComparison.Ordinal) && head.Length >= 3)
+            if (LeetToLetter.TryGetValue(first, out var last) && head.All(char.IsLetter) && !NumberedWords.Contains(head)
+                && !string.Equals(head, token[..tail], StringComparison.Ordinal) && NumberedWords.Contains(head + last))
             {
                 return head + (char.IsLower(head[^1]) ? char.ToLowerInvariant(last) : last) + token[(tail + 1)..];
             }
