@@ -87,4 +87,64 @@ public class ChannelDisplayNameTests
     [Fact]
     public void Leaves_a_mixed_case_name_with_an_inner_i_alone()
         => Assert.Equal("Win Sports", ChannelDisplayName.Clean("Win Sports"));
+
+    [Theory]
+    // a glued number whose first digit is the disguised word's last letter
+    [InlineData("L1G41", "LIGA1")]
+    [InlineData("T3L35", "TELE5")]
+    [InlineData("C1N34", "CINE4")]
+    [InlineData("AZT3C47", "AZTECA7")]
+    [InlineData("L1G413", "LIGA13")]
+    [InlineData("HB01", "HBO1")]
+    [InlineData("RADI01", "RADIO1")]
+    [InlineData("T3L3MUND01", "TELEMUNDO1")]
+    [InlineData("€UR04", "EURO4")]
+    // ...and real glued numbers stay
+    [InlineData("CANAL13", "CANAL13")]
+    [InlineData("TV10", "TV10")]
+    [InlineData("TV01", "TV01")]
+    [InlineData("LOS40", "LOS40")]
+    [InlineData("C13", "C13")]
+    public void A_glued_number_keeps_the_disguised_words_last_letter(string raw, string expected)
+        => Assert.Equal(expected, ChannelDisplayName.Clean(raw));
+
+    [Theory]
+    [InlineData("L0 QUE LA VIDA ME ROBO", "LO QUE LA VIDA ME ROBO")]
+    [InlineData("Y0 SOY BETTY", "YO SOY BETTY")]
+    [InlineData("N0 HD", "NO · HD")]
+    public void A_two_letter_word_ending_in_0_ends_in_O(string raw, string expected)
+        => Assert.Equal(expected, ChannelDisplayName.Clean(raw));
+
+    [Theory]
+    [InlineData("AM€RIC4", "AMERICA")]
+    [InlineData("TEL€VIS4", "TELEVISA")]
+    [InlineData("T€LEF3", "TELEFE")]
+    [InlineData("MEG4", "MEG4")]
+    [InlineData("$KY1", "SKY1")]
+    [InlineData("\u20acURO1", "EURO1")]
+    [InlineData("$ON1", "SON1")]
+    public void A_name_disguised_with_symbols_is_disguised_for_its_digits_too(string raw, string expected)
+        => Assert.Equal(expected, ChannelDisplayName.Clean(raw));
+
+    [Theory]
+    [InlineData("0N.TV", "ON TV")]
+    [InlineData("3L.TRECE", "EL TRECE")]
+    [InlineData("T.NT SPORTS", "TNT SPORTS")]
+    public void A_two_letter_word_spelled_with_a_digit_keeps_its_dot(string raw, string expected)
+        => Assert.Equal(expected, ChannelDisplayName.Clean(raw));
+
+    [Theory]
+    [InlineData("TNT®SPORTS", "TNT SPORTS")]
+    [InlineData("FOX®SPORTS", "FOX SPORTS")]
+    [InlineData("TV3®HD", "TV3 · HD")]
+    [InlineData("ESPN 1®HD", "ESPN 1 · HD")]
+    [InlineData("$P0®TS", "SPORTS")]
+    public void A_registered_mark_between_plain_words_only_joins_them(string raw, string expected)
+        => Assert.Equal(expected, ChannelDisplayName.Clean(raw));
+
+    [Theory]
+    [InlineData("É.TV", "ETV")]
+    [InlineData("ESPAÑ@L", "ESPANAL")]
+    public void Accented_letters_count_as_letters(string raw, string expected)
+        => Assert.Equal(expected, ChannelDisplayName.Clean(raw));
 }
