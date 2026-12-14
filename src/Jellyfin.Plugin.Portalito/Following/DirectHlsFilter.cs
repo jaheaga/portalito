@@ -88,11 +88,15 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
 
             if (!InStep(live.Skew))
             {
-                _logger.LogInformation(
-                    "Playback: {Channel} for {User} is encoded by the server (its sound and picture are stamped {Skew} s apart, or nobody watched it lately)",
-                    live.Name,
-                    live.User,
-                    live.Skew is { } skew ? Math.Round(skew, 1) : "unknown");
+                if (live.Skew is { } skew)
+                {
+                    _logger.LogInformation("Playback: {Channel} for {User} is encoded by the server (its sound and picture are stamped {Skew} s apart)", live.Name, live.User, Math.Round(skew, 1));
+                }
+                else
+                {
+                    _logger.LogInformation("Playback: {Channel} for {User} is encoded by the server (its sound and picture aren't measured yet: nobody watched it lately)", live.Name, live.User);
+                }
+
                 return;
             }
 
