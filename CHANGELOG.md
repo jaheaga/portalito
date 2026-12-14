@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.3.15.0 — 2026-12-14
+
+### Added
+
+- **The "En vivo" libraries are re-read every hour** (new task **Actualizar Portalito · En vivo**). A channel the IPTV
+  account or the portal adds during the day -- one opened for a single match, say -- shows up within the hour, and one
+  they drop goes, instead of waiting for the nightly sync. A run takes seconds and leaves everyone's library order as
+  it is.
+
+### Fixed
+
+- **Direct live play no longer freezes on channels whose sound and picture are stamped apart.** Some IPTV channels
+  stamp their sound hours away from their picture (measured: 10,213 s, in every segment). The server's encoding stamps
+  them again, but the app's own player keeps the picture on the sound's clock: it showed one frame and froze while the
+  sound went on, without reporting an error. Portalito now reads the two stamps from each segment it passes along, and
+  `DirectLiveUsers` get a channel's own playlist only when they are within a second of each other; any other channel,
+  and one nobody watched in the last 6 hours, is encoded by the server as before.
+- **IPTV channel names written in code read better.** A name's own number stays a number (F1, VH1, TV3, CANAL13, TV10,
+  SKY1); '@' and '®' inside a disguised word are an A and an R (D@ZN, $P0®TS), and a '®' between two plain words only
+  separates them (TNT®SPORTS → TNT SPORTS); initialisms lose their dots (T.NT → TNT); a glued number keeps the
+  disguised word's last letter when that completes a word channels are numbered after (L1G41 → LIGA1, T3L35 → TELE5; F0X31 → FOX31, PPV01 keep their number); a two-letter word ending in 0 ends in O (Y0 SOY BETTY).
+  Renamed channels get new files in the "En vivo" libraries on the next sync (they play the same; a favorite marked on
+  the old name has to be marked again).
+
 ## 1.3.14.0 — 2026-12-13
 
 ### Changed
