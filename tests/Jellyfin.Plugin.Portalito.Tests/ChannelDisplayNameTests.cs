@@ -95,10 +95,16 @@ public class ChannelDisplayNameTests
     [InlineData("C1N34", "CINE4")]
     [InlineData("AZT3C47", "AZTECA7")]
     [InlineData("L1G413", "LIGA13")]
-    [InlineData("HB01", "HBO1")]
-    [InlineData("RADI01", "RADIO1")]
+    [InlineData("HB01", "HB01")]
+    [InlineData("RADI01", "RADI01")]
     [InlineData("T3L3MUND01", "TELEMUNDO1")]
-    [InlineData("€UR04", "EURO4")]
+    [InlineData("PPV01", "PPV01")]
+    [InlineData("UFC01", "UFC01")]
+    [InlineData("HBO01", "HBO01")]
+    [InlineData("MLB05 HD", "MLB05 · HD")]
+    [InlineData("W1N10", "WIN10")]
+    [InlineData("CL4RO10", "CLARO10")]
+    [InlineData("M4X10", "MAX10")]
     // ...and real glued numbers stay
     [InlineData("CANAL13", "CANAL13")]
     [InlineData("TV10", "TV10")]
@@ -116,14 +122,17 @@ public class ChannelDisplayNameTests
         => Assert.Equal(expected, ChannelDisplayName.Clean(raw));
 
     [Theory]
-    [InlineData("AM€RIC4", "AMERICA")]
-    [InlineData("TEL€VIS4", "TELEVISA")]
-    [InlineData("T€LEF3", "TELEFE")]
+    [InlineData("E$PN EXTRA1", "ESPN EXTRA1")]
+    [InlineData("E$PN DEPORTES1", "ESPN DEPORTES1")]
+    [InlineData("E$PN PREMIUM13", "ESPN PREMIUM13")]
+    [InlineData("MOVI$TAR1", "MOVISTAR1")]
+    [InlineData("ANT€NA3", "ANTENA3")]
+    [InlineData("D!SNEY1", "DISNEY1")]
     [InlineData("MEG4", "MEG4")]
     [InlineData("$KY1", "SKY1")]
     [InlineData("\u20acURO1", "EURO1")]
     [InlineData("$ON1", "SON1")]
-    public void A_name_disguised_with_symbols_is_disguised_for_its_digits_too(string raw, string expected)
+    public void A_symbol_disguise_leaves_a_glued_number_alone(string raw, string expected)
         => Assert.Equal(expected, ChannelDisplayName.Clean(raw));
 
     [Theory]

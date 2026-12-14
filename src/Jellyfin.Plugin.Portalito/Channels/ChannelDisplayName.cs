@@ -109,7 +109,7 @@ public static class ChannelDisplayName
         // 3. Fold with FormKD first (so superscript/circled/full-width forms become their base letter), then map
         //    confusables -- the fold can surface a small-capital look-alike (e.g. a superscript "ᶦ" -> "ɪ") that the
         //    map then turns into a plain letter. Keep only letters/digits/'+'/brackets (everything else -> space).
-        var folded = MapConfusables(rest.Normalize(NormalizationForm.FormKD), out var symbolDisguised);
+        var folded = MapConfusables(rest.Normalize(NormalizationForm.FormKD));
         var kept = new StringBuilder(folded.Length);
         foreach (var ch in folded)
         {
@@ -165,7 +165,7 @@ public static class ChannelDisplayName
                 continue;
             }
 
-            body.Add(FixLeet(t, symbolDisguised));
+            body.Add(FixLeet(t));
         }
 
         var bodyText = string.Join(' ', body).Trim();
@@ -208,9 +208,8 @@ public static class ChannelDisplayName
     }
 
     /// <summary>Maps symbol/Greek/small-cap look-alikes to letters, with the case taken from the surrounding letters.</summary>
-    private static string MapConfusables(string s, out bool disguised)
+    private static string MapConfusables(string s)
     {
-        disguised = false;
         var sb = new StringBuilder(s.Length);
         for (var i = 0; i < s.Length; i++)
         {
@@ -218,13 +217,11 @@ public static class ChannelDisplayName
             if (SymbolToLetter.TryGetValue(ch, out var upper))
             {
                 sb.Append(CaseFrom(sb, s, i) ? char.ToLowerInvariant(upper) : upper);
-                disguised = true;
             }
             else if (ch == '!' && PrevIsLetter(sb) && NextIsLetter(s, i))
             {
                 // '!' between letters is a disguised 'I' (V!GO, D!SNEY); a stray '!' is dropped below.
                 sb.Append(CaseFrom(sb, s, i) ? 'i' : 'I');
-                disguised = true;
             }
             else if (ch == '®' && (PrevIsLetter(sb) || sb.Length > 0 && LeetToLetter.ContainsKey(sb[^1])) && (NextIsLetter(s, i) || i + 1 < s.Length && LeetToLetter.ContainsKey(s[i + 1]))
                 && WordIsDisguised(s, i))
@@ -232,7 +229,6 @@ public static class ChannelDisplayName
                 // '®' inside a word otherwise disguised (one letter may still be a digit read as a letter later) is a
                 // disguised 'R' ("$P0®TS"); between two plain words it only joins them ("TNT®SPORTS", "TV3®HD").
                 sb.Append(CaseFrom(sb, s, i) ? 'r' : 'R');
-                disguised = true;
             }
             else if (ch == '.' && PrevIsLetter(sb) && (i < 2 || s[i - 2] == '.' || LetterBefore(sb, 1) is not { } before || !(char.IsLetter(before) || LeetToLetter.ContainsKey(before))) && NextIsLetter(s, i))
             {
@@ -243,7 +239,6 @@ public static class ChannelDisplayName
             {
                 // '@' between letters is a disguised 'A' (D@ZN, GRANJ@ stays as it is: only inside a word).
                 sb.Append(CaseFrom(sb, s, i) ? 'a' : 'A');
-                disguised = true;
             }
             else
             {
@@ -369,16 +364,16 @@ public static class ChannelDisplayName
         return result;
     }
 
-    private static string FixLeet(string token, bool nameDisguised = false)
+    private static string FixLeet(string token)
     {
         if (token.All(char.IsDigit))
         {
             return token; // a channel number, left as typed
         }
 
-        // The digits that end the token: two or more are its number ("CANAL13", "TV10"), left as they are -- except a
-        // first digit that is the word's last letter: a 0 ("HB01", "RADI01": no number starts with 0), or a digit ending a
-        // word already disguised ("L1G41" -> "LIGA1", "T3L35" -> "TELE5", "AZT3C47" -> "AZTECA7").
+        // The digits that end the token: two or more are its number ("CANAL13", "TV10", "PPV01"), left as they are --
+        // except, in a word already spelled with digits, a first 0, 3 or 4 that is its last letter ("L1G41" -> "LIGA1",
+        // "T3L35" -> "TELE5", "AZT3C47" -> "AZTECA7"). Never a first 1: 10-19 are numbers ("W1N10" -> "WIN10").
         var tail = token.Length;
         while (tail > 0 && char.IsDigit(token[tail - 1]))
         {
@@ -387,10 +382,10 @@ public static class ChannelDisplayName
 
         if (token.Length - tail >= 2 && tail >= 2)
         {
-            var head = FixLeet(token[..tail], nameDisguised);
+            var head = FixLeet(token[..tail]);
             var first = token[tail];
-            if (LeetToLetter.TryGetValue(first, out var last) && head.All(char.IsLetter) && !NumberedWords.Contains(head) && !NumberedBefore.Contains(head)
-                && (first == '0' || Disguised(!string.Equals(head, token[..tail], StringComparison.Ordinal), nameDisguised, head.Length)))
+            if (first != '1' && LeetToLetter.TryGetValue(first, out var last) && head.All(char.IsLetter) && !NumberedWords.Contains(head)
+                && !string.Equals(head, token[..tail], StringComparison.Ordinal) && head.Length >= 3)
             {
                 return head + (char.IsLower(head[^1]) ? char.ToLowerInvariant(last) : last) + token[(tail + 1)..];
             }
@@ -417,7 +412,7 @@ public static class ChannelDisplayName
                 {
                     // A final 0 after letters is an O ("LATIN0", "Y0"): no channel is numbered 0.
                     mapped = sb.Length >= 1 && sb.ToString().All(char.IsLetter)
-                        && (ch == '0' && !NumberedBefore.Contains(sb.ToString()) || Disguised(disguised, nameDisguised, sb.Length) && !NumberedWords.Contains(sb.ToString()));
+                        && (ch == '0' && !NumberedBefore.Contains(sb.ToString()) || disguised && sb.Length >= 3 && !NumberedWords.Contains(sb.ToString()));
                 }
             }
 
@@ -443,10 +438,6 @@ public static class ChannelDisplayName
 
         return sb.ToString();
     }
-
-    // Whether a word is disguised enough for its final digit to be a letter: spelled with digits and 3+ letters ("L1G4"),
-    // or in a name disguised with symbols and 5+ letters ("AM€RIC4"); a short brand keeps its number ("$KY1", "€URO1").
-    private static bool Disguised(bool leet, bool symbols, int letters) => leet && letters >= 3 || symbols && letters >= 5;
 
     // Words that channels are numbered after with no space, disguised or not: "D4ZN1", "C4NAL1" keep their number.
     private static readonly HashSet<string> NumberedWords = new(StringComparer.OrdinalIgnoreCase) { "DAZN", "CANAL", "ESPN", "SPORT", "SPORTS", "LIGA", "TELE", "CINE" };
