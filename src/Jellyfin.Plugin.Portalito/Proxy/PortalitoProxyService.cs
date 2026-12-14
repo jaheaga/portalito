@@ -562,6 +562,25 @@ public sealed partial class PortalitoProxyService
             (_, old) => now - old.At > XtreamRateFresh ? (sample, 1, now) : (Math.Max(sample, old.BitsPerSecond * 0.98), old.Samples + 1, now));
     }
 
+    /// <summary>
+    /// How far apart an IPTV live channel stamps its sound and its picture, in seconds (audio minus video, see
+    /// <see cref="Live.TsAvSkew"/>), from its latest whole segment, keyed as <see cref="XtreamLiveBitrate"/>; null until a
+    /// segment of it was read, or after <see cref="XtreamRateFresh"/>. A channel far apart freezes in a player that plays
+    /// its own playlist, so it isn't handed to one (<see cref="Following.DirectHlsFilter"/>).
+    /// </summary>
+    public double? XtreamAvSkew(string channel)
+        => _xtreamSkews.TryGetValue(channel, out var skew) && _clock.GetUtcNow() - skew.At <= XtreamRateFresh ? skew.Seconds : null;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (double Seconds, DateTimeOffset At)> _xtreamSkews = new(StringComparer.Ordinal);
+
+    private void MeasureSkew(string address, byte[] body)
+    {
+        if (_xtreamSegmentTimes.TryGetValue(address, out var noted) && Live.TsAvSkew.Measure(body) is { } seconds)
+        {
+            _xtreamSkews[noted.Channel] = (seconds, _clock.GetUtcNow());
+        }
+    }
+
     /// <summary>How long a segment fetched ahead is remembered as such: longer than it stays in a list.</summary>
     public static readonly TimeSpan XtreamAheadMemory = TimeSpan.FromMinutes(10);
 
@@ -687,6 +706,7 @@ public sealed partial class PortalitoProxyService
             if (body is not null)
             {
                 Measure(upstream.AbsoluteUri, body.Length);
+                MeasureSkew(upstream.AbsoluteUri, body);
 
                 // Dropped when its time is up even if nobody asks for a segment again (the last viewer left).
                 _ = Task.Delay(XtreamSegmentKeep + TimeSpan.FromSeconds(5)).ContinueWith(
