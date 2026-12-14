@@ -193,7 +193,9 @@ public sealed class RecentSyncTask : IScheduledTask
     /// </summary>
     /// <param name="onlyUsers">With <paramref name="forYouOnly"/>: just these people's "Para ti" (who watched or marked
     /// something); null for everyone's.</param>
-    internal async Task RunAsync(IProgress<double> progress, bool forYouOnly, IReadOnlySet<Guid>? onlyUsers, CancellationToken cancellationToken)
+    /// <param name="liveOnly">Only the "En vivo" libraries (what <see cref="LiveSyncTask"/> runs every hour): a channel
+    /// the account or the portal added or dropped during the day shows up, or goes, without waiting for the nightly sync.</param>
+    internal async Task RunAsync(IProgress<double> progress, bool forYouOnly, IReadOnlySet<Guid>? onlyUsers, CancellationToken cancellationToken, bool liveOnly = false)
     {
         if (Plugin.Instance?.Configuration is not { } config)
         {
@@ -250,9 +252,19 @@ public sealed class RecentSyncTask : IScheduledTask
             targets = targets.Where(t => t.ForUser is { } user && onlyUsers.Contains(user.Id)).ToList();
         }
 
-        // A refresh of some people's existing "Para ti" leaves everyone's library order as it is; a library created on
+        if (liveOnly)
+        {
+            targets = targets.Where(t => t.LiveFolder is not null).ToList();
+            if (targets.Count == 0)
+            {
+                progress.Report(100);
+                return;
+            }
+        }
+
+        // A refresh of some people's existing "Para ti", or of the "En vivo" rows, leaves everyone's library order as it is; a library created on
         // the way still gets placed.
-        var placeAll = !forYouOnly || onlyUsers is not { Count: > 0 } || targets.Any(t => new FollowLibrary(_library, _users, _logger, t.Spec).Find(t.Root) is null);
+        var placeAll = (!forYouOnly && !liveOnly) || (forYouOnly && onlyUsers is not { Count: > 0 }) || targets.Any(t => new FollowLibrary(_library, _users, _logger, t.Spec).Find(t.Root) is null);
         var mirror = new ShowMirror(_runtimes, _logger, "Novedades", ShowRefresh);
 
         // Someone just created has no library order yet, so until the end of this run (minutes, with every "Para ti")
