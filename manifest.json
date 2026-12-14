@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.3.15.0",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.15.0/Portalito_1.3.15.0.zip",
+        "checksum": "a06587deb12a963becf698bfc6d76742",
+        "changelog": "### Added The \"En vivo\" libraries are re-read every hour (new task Actualizar Portalito \u00b7 En vivo). A channel the IPTV account or the portal adds during the day -- one opened for a single match, say -- shows up within the hour, and one they drop goes, instead of waiting for the nightly sync. A run\u2026",
+        "timestamp": "2026-12-14T22:49:31Z"
+      },
+      {
         "version": "1.3.14.0",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.14.0/Portalito_1.3.14.0.zip",
