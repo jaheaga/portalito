@@ -264,7 +264,10 @@ public sealed class RecentSyncTask : IScheduledTask
 
         // A refresh of some people's existing "Para ti", or of the "En vivo" rows, leaves everyone's library order as it is; a library created on
         // the way still gets placed.
-        var placeAll = (!forYouOnly && !liveOnly) || (forYouOnly && onlyUsers is not { Count: > 0 }) || targets.Any(t => new FollowLibrary(_library, _users, _logger, t.Spec).Find(t.Root) is null);
+        // A live-only run places libraries only if it actually created one (checked after the run): a library that can't
+        // be built (a folder the portal doesn't list) would otherwise rearrange everyone's rows every hour.
+        var missing = targets.Where(t => new FollowLibrary(_library, _users, _logger, t.Spec).Find(t.Root) is null).ToList();
+        var placeAll = !liveOnly && ((!forYouOnly) || onlyUsers is not { Count: > 0 } || missing.Count > 0);
         var mirror = new ShowMirror(_runtimes, _logger, "Novedades", ShowRefresh);
 
         // Someone just created has no library order yet, so until the end of this run (minutes, with every "Para ti")
@@ -304,6 +307,11 @@ public sealed class RecentSyncTask : IScheduledTask
             {
                 gate.Release();
             }
+        }
+
+        if (liveOnly)
+        {
+            placeAll = missing.Any(t => new FollowLibrary(_library, _users, _logger, t.Spec).Find(t.Root) is not null);
         }
 
         if (placeAll)

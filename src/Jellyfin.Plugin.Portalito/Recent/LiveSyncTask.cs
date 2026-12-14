@@ -30,9 +30,12 @@ public sealed class LiveSyncTask : IScheduledTask
         RuntimeStore runtimes,
         LibraryCleaner cleaner,
         ILogger<RecentSyncTask> logger,
-        ITaskManager tasks)
+        ITaskManager tasks,
+        ChannelLogoStore? channelLogos = null,
+        Metadata.CommunityLogoResolver? logoResolver = null)
     {
-        _sync = new RecentSyncTask(channels, library, users, views, userData, paths, fileSystem, services, runtimes, cleaner, logger, tasks);
+        // With the logo sources the nightly sync has: a channel that first shows up during the day gets the same card.
+        _sync = new RecentSyncTask(channels, library, users, views, userData, paths, fileSystem, services, runtimes, cleaner, logger, tasks, channelLogos, logoResolver);
         _tasks = tasks;
     }
 
