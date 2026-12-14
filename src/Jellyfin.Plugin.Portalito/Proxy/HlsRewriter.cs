@@ -50,14 +50,35 @@ public static partial class HlsRewriter
 
     /// <summary>The media playlist's segment addresses, resolved against <paramref name="baseUri"/>, in its order (no key or map).</summary>
     public static IReadOnlyList<string> Segments(string playlist, Uri? baseUri)
+        => TimedSegments(playlist, baseUri).Select(s => s.Address).ToList();
+
+    /// <summary>
+    /// The media playlist's segments with the length its <c>#EXTINF</c> gives each (null when it gives none or one that
+    /// doesn't read as a positive number of seconds), in its order.
+    /// </summary>
+    public static IReadOnlyList<(string Address, double? Seconds)> TimedSegments(string playlist, Uri? baseUri)
     {
-        var segments = new List<string>();
+        var segments = new List<(string, double?)>();
+        double? seconds = null;
         foreach (var line in SplitLines(playlist))
         {
             var trimmed = line.Trim();
-            if (trimmed.Length > 0 && trimmed[0] != '#' && Resolve(trimmed, baseUri) is { } uri)
+            if (trimmed.StartsWith("#EXTINF:", StringComparison.Ordinal))
             {
-                segments.Add(uri);
+                // "#EXTINF:3.0,Title" or, with attributes, "#EXTINF:3.0 tvg-id="x",Title".
+                var value = trimmed["#EXTINF:".Length..].Split(',', ' ', '\t')[0].Trim();
+                seconds = double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed) && parsed > 0 && double.IsFinite(parsed)
+                    ? parsed
+                    : null;
+            }
+            else if (trimmed.Length > 0 && trimmed[0] != '#')
+            {
+                if (Resolve(trimmed, baseUri) is { } uri)
+                {
+                    segments.Add((uri, seconds));
+                }
+
+                seconds = null;
             }
         }
 

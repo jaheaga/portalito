@@ -383,7 +383,7 @@ public sealed partial class PortalitoProxyService
                 session.Body = null;
                 if (session.Playlist is { } known)
                 {
-                    var again = await FetchXtreamPlaylistAsync(known, mapSegment, PlaylistTimeout, session.Numbers, CancellationToken.None, asAsked).ConfigureAwait(false);
+                    var again = await FetchXtreamPlaylistAsync(known, mapSegment, PlaylistTimeout, session.Numbers, CancellationToken.None, asAsked, channel).ConfigureAwait(false);
                     var answered = _clock.GetUtcNow();
                     if (again.Result.Body is { } body)
                     {
@@ -419,7 +419,7 @@ public sealed partial class PortalitoProxyService
                 {
                     foreach (var candidate in candidates)
                     {
-                        var (result, playlist) = await FetchXtreamPlaylistAsync(candidate, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None, asAsked).ConfigureAwait(false);
+                        var (result, playlist) = await FetchXtreamPlaylistAsync(candidate, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None, asAsked, channel).ConfigureAwait(false);
                         if (result.Body is { } body)
                         {
                             session.Playlist = playlist;
@@ -503,6 +503,63 @@ public sealed partial class PortalitoProxyService
                 _ = GetXtreamSegmentAsync(uri, CancellationToken.None).ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
             }
         }
+    }
+
+    /// <summary>
+    /// The bitrate an IPTV live channel was measured at, in bits a second: the recent peak of its segments' bytes over the
+    /// lengths its playlist gives them (a peak, slowly let down, so a quiet stretch -- a slate, an advert -- doesn't set it
+    /// low for the next viewer), keyed as <see cref="GetXtreamLivePlaylistAsync"/>'s <c>channel</c>; null until
+    /// <see cref="XtreamRateSamples"/> segments were measured, or after <see cref="XtreamRateFresh"/>. What the server encodes the
+    /// channel at is kept near it (<see cref="Following.LiveBitrateFilter"/>).
+    /// </summary>
+    public double? XtreamLiveBitrate(string channel)
+        => _xtreamRates.TryGetValue(channel, out var rate) && rate.Samples >= XtreamRateSamples && _clock.GetUtcNow() - rate.At <= XtreamRateFresh ? rate.BitsPerSecond : null;
+
+    /// <summary>How many segments a channel's bitrate is measured on before it is used.</summary>
+    public const int XtreamRateSamples = 4;
+
+    /// <summary>How long a channel's measured bitrate is taken as its own.</summary>
+    public static readonly TimeSpan XtreamRateFresh = TimeSpan.FromHours(6);
+
+    // Each listed segment's channel and length, by the address its fetch is kept under; swept like _xtreamAhead.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Channel, double Seconds, DateTimeOffset At)> _xtreamSegmentTimes = new(StringComparer.Ordinal);
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (double BitsPerSecond, int Samples, DateTimeOffset At)> _xtreamRates = new(StringComparer.Ordinal);
+
+    private void NoteSegments(string channel, IReadOnlyList<(string Address, double? Seconds)> segments, Func<string, string>? asAsked)
+    {
+        var now = _clock.GetUtcNow();
+        foreach (var (address, noted) in _xtreamSegmentTimes)
+        {
+            if (now - noted.At > XtreamAheadMemory)
+            {
+                _xtreamSegmentTimes.TryRemove(new KeyValuePair<string, (string, double, DateTimeOffset)>(address, noted));
+            }
+        }
+
+        foreach (var (address, seconds) in segments)
+        {
+            if (seconds is { } length && Uri.TryCreate(asAsked?.Invoke(address) ?? address, UriKind.Absolute, out var uri))
+            {
+                _xtreamSegmentTimes.TryAdd(uri.AbsoluteUri, (channel, length, now));
+            }
+        }
+    }
+
+    // A whole segment of a listed channel: its bytes over its length, folded into the channel's peak (let down 2% a segment).
+    private void Measure(string address, int bytes)
+    {
+        if (!_xtreamSegmentTimes.TryGetValue(address, out var noted) || noted.Seconds < 0.5 || bytes <= 0)
+        {
+            return;
+        }
+
+        var sample = bytes * 8d / noted.Seconds;
+        var now = _clock.GetUtcNow();
+        _xtreamRates.AddOrUpdate(
+            noted.Channel,
+            _ => (sample, 1, now),
+            (_, old) => now - old.At > XtreamRateFresh ? (sample, 1, now) : (Math.Max(sample, old.BitsPerSecond * 0.98), old.Samples + 1, now));
     }
 
     /// <summary>How long a segment fetched ahead is remembered as such: longer than it stays in a list.</summary>
@@ -629,6 +686,8 @@ public sealed partial class PortalitoProxyService
 
             if (body is not null)
             {
+                Measure(upstream.AbsoluteUri, body.Length);
+
                 // Dropped when its time is up even if nobody asks for a segment again (the last viewer left).
                 _ = Task.Delay(XtreamSegmentKeep + TimeSpan.FromSeconds(5)).ContinueWith(
                     _ => { if (_xtreamSegments.TryGetValue(upstream.AbsoluteUri, out var kept) && _clock.GetUtcNow() - kept.At > XtreamSegmentKeep) { _xtreamSegments.TryRemove(new KeyValuePair<string, XtreamSegmentFetch>(upstream.AbsoluteUri, kept)); } },
@@ -651,7 +710,7 @@ public sealed partial class PortalitoProxyService
     /// The playlist at <paramref name="upstream"/>, rewritten (and numbered by <paramref name="numbers"/>, when given),
     /// with the address it was finally read from (after a redirect or a master playlist).
     /// </summary>
-    private async Task<(PlaylistResult Result, Uri Playlist)> FetchXtreamPlaylistAsync(Uri upstream, Func<string, string> mapSegment, TimeSpan within, RestartNumbers? numbers, CancellationToken cancellationToken, Func<string, string>? asAsked = null)
+    private async Task<(PlaylistResult Result, Uri Playlist)> FetchXtreamPlaylistAsync(Uri upstream, Func<string, string> mapSegment, TimeSpan within, RestartNumbers? numbers, CancellationToken cancellationToken, Func<string, string>? asAsked = null, string? channel = null)
     {
         if (upstream.Scheme is not ("http" or "https"))
         {
@@ -707,7 +766,13 @@ public sealed partial class PortalitoProxyService
                         }
                     }
 
-                    FetchAhead(HlsRewriter.Segments(numbered, uri), asAsked);
+                    var timed = HlsRewriter.TimedSegments(numbered, uri);
+                    if (channel is not null)
+                    {
+                        NoteSegments(channel, timed, asAsked);
+                    }
+
+                    FetchAhead(timed.Select(t => t.Address).ToList(), asAsked);
                     return (new PlaylistResult(HttpStatusCode.OK, HlsRewriter.Rewrite(numbered, uri, mapSegment)), uri);
                 }
 

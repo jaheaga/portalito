@@ -161,6 +161,41 @@ public sealed class TsKeyframesTests
         Assert.False(DirectHlsFilter.PlaysDirectly(source));
     }
 
+    [Theory]
+    [InlineData("/videos/1/master.m3u8?DeviceId=d&VideoBitrate=104729600&AudioBitrate=128000&SegmentContainer=ts", "/videos/1/master.m3u8?DeviceId=d&VideoBitrate=20000000&AudioBitrate=128000&SegmentContainer=ts")]
+    [InlineData("/videos/1/master.m3u8?videobitrate=104729600&MaxStreamingBitrate=104857600", "/videos/1/master.m3u8?videobitrate=20000000&MaxStreamingBitrate=20000000")]
+    [InlineData("/videos/1/master.m3u8?VideoBitrate=8000000&AudioBitrate=128000", "/videos/1/master.m3u8?VideoBitrate=8000000&AudioBitrate=128000")] // already under
+    [InlineData("/videos/1/master.m3u8?AudioBitrate=128000000", "/videos/1/master.m3u8?AudioBitrate=128000000")] // only the video's
+    [InlineData("/videos/1/master.m3u8?VideoBitrate=abc", "/videos/1/master.m3u8?VideoBitrate=abc")]
+    [InlineData("/videos/1/master.m3u8", "/videos/1/master.m3u8")]
+    [InlineData("", "")]
+    [InlineData(null, null)]
+    public void A_live_channels_encoding_address_is_capped_at_its_bitrate(string? url, string? expected)
+        => Assert.Equal(expected, LiveBitrateFilter.Capped(url, 20_000_000));
+
+    [Theory]
+    [InlineData(10_000_000d, 20_000_000L, 15_000_000L)] // the 1080p channel: one and a half times its own
+    [InlineData(3_000_000d, 20_000_000L, 4_500_000L)]
+    [InlineData(2_000_000d, 20_000_000L, 4_000_000L)]
+    [InlineData(500_000d, 20_000_000L, 4_000_000L)] // never under the floor
+    [InlineData(30_000_000d, 20_000_000L, 20_000_000L)] // never over the ceiling
+    [InlineData(null, 20_000_000L, 20_000_000L)] // not measured: the ceiling
+    [InlineData(0d, 20_000_000L, 20_000_000L)]
+    [InlineData(500_000d, 1_000_000L, 1_000_000L)] // a ceiling under the floor wins
+    public void A_live_channel_is_encoded_near_its_own_bitrate(double? measured, long ceiling, long expected)
+        => Assert.Equal(expected, LiveBitrateFilter.Target(measured, ceiling));
+
+    [Fact]
+    public void A_playlists_segments_come_with_their_lengths()
+    {
+        var timed = Jellyfin.Plugin.Portalito.Proxy.HlsRewriter.TimedSegments(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:2.999,\na.ts\n#EXTINF:3 tvg-id=\"x\",title\nb.ts\n#EXTINF:-1,\nc.ts\nd.ts\n#EXTINF:nan,\ne.ts\n",
+            new Uri("http://panel.test/hls/list.m3u8"));
+        Assert.Equal(
+            new (string, double?)[] { ("http://panel.test/hls/a.ts", 2.999), ("http://panel.test/hls/b.ts", 3), ("http://panel.test/hls/c.ts", null), ("http://panel.test/hls/d.ts", null), ("http://panel.test/hls/e.ts", null) },
+            timed);
+    }
+
     private sealed class FakePlaybackInfoDto
     {
         public bool? EnableDirectPlay { get; set; }

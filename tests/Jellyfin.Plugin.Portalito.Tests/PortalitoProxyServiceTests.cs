@@ -469,6 +469,61 @@ public class PortalitoProxyServiceTests
     }
 
     [Fact]
+    public async Task Xtream_live_channel_is_measured_from_its_segments_and_lengths()
+    {
+        _service.XtreamFetchAhead = true;
+        var first = 5;
+        var size = 500_000; // over 2 s: 2 Mbit/s
+        _upstream.Respond = req => req.Uri.AbsolutePath.StartsWith("/hls/", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[size]) }
+            : Text("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:" + first + "\n"
+                + string.Concat(Enumerable.Range(first, 4).Select(n => $"#EXTINF:2.000,\n/hls/9_{n}.ts\n")));
+        Assert.Null(_service.XtreamLiveBitrate("9"));
+
+        await XtreamLive();
+        await Settled(4);
+        Assert.Null(_service.XtreamLiveBitrate("9")); // three segments: not enough yet
+
+        first++;
+        _clock.Now += PortalitoProxyService.XtreamPlaylistShare + TimeSpan.FromSeconds(1);
+        await XtreamLive();
+        await Settled(0);
+        Assert.Equal(2_000_000, _service.XtreamLiveBitrate("9")!.Value, 1);
+        Assert.Null(_service.XtreamLiveBitrate("10"));
+
+        // A heavier segment raises it at once; a quiet stretch lets it down slowly, not to its own level.
+        size = 1_000_000;
+        first++;
+        _clock.Now += PortalitoProxyService.XtreamPlaylistShare + TimeSpan.FromSeconds(1);
+        await XtreamLive();
+        await Settled(0);
+        Assert.Equal(4_000_000, _service.XtreamLiveBitrate("9")!.Value, 1);
+        size = 50_000;
+        first++;
+        _clock.Now += PortalitoProxyService.XtreamPlaylistShare + TimeSpan.FromSeconds(1);
+        await XtreamLive();
+        await Settled(0);
+        Assert.Equal(3_920_000, _service.XtreamLiveBitrate("9")!.Value, 1);
+
+        // Not for ever.
+        _clock.Now += PortalitoProxyService.XtreamRateFresh + TimeSpan.FromMinutes(1);
+        Assert.Null(_service.XtreamLiveBitrate("9"));
+    }
+
+    [Fact]
+    public async Task Xtream_live_segment_without_a_length_is_not_measured()
+    {
+        _service.XtreamFetchAhead = true;
+        _upstream.Respond = req => req.Uri.AbsolutePath.StartsWith("/hls/", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(new byte[1000]) }
+            : Text("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:,\n/hls/9_5.ts\n#EXTINF:abc,\n/hls/9_6.ts\n/hls/9_7.ts\n");
+
+        await XtreamLive();
+        await Settled(4);
+        Assert.Null(_service.XtreamLiveBitrate("9"));
+    }
+
+    [Fact]
     public async Task Xtream_live_segment_is_fetched_ahead_once_whatever_became_of_it()
     {
         _service.XtreamFetchAhead = true;

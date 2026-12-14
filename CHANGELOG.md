@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.14.0 — 2026-12-13
+
+### Changed
+
+- **Live channels are encoded near their own bitrate** (`LiveMaxBitrateMbps`, "Live TV encoded at most at" on the
+  settings page; 20 by default, 0 leaves it to Jellyfin). A live channel tells Jellyfin no bitrate, so the server
+  encoded it at the app's top bitrate: a 3 Mbit/s channel went out at 45-55 Mbit/s and a 10 Mbit/s one at 90 (measured),
+  more load on the server and on the box that decodes it, for no better picture. An IPTV channel is now measured as it
+  plays (its segments' sizes over their lengths, the recent peak) and encoded at one and a half times that, between 4
+  Mbit/s and the setting; a portal channel, or one not measured yet, at the setting. Titles, local files and the app's
+  own quality setting are left alone.
+
 ## 1.3.13.0 — 2026-12-13
 
 ### Added

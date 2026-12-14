@@ -99,6 +99,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.WarmUpFilter>());
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.FollowPlaybackFilter>());
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.TvPlaybackFilter>());
+        // After the ones above, it only lowers the bitrate in the encoding address of a live channel's answer.
+        serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.LiveBitrateFilter>());
         // Wholphin playing a title as the plugin's own playlist cut on its keyframes (its filter is added first, above).
         serviceCollection.AddSingleton(sp => new Following.KeyframeIndexes(
             Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "keyframes"),

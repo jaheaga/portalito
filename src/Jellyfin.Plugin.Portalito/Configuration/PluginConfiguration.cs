@@ -487,6 +487,14 @@ public class PluginConfiguration : BasePluginConfiguration
     public string DirectLiveUsers { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets the most a live channel is encoded at by the server, in Mbit/s (<see cref="Following.LiveBitrateFilter"/>):
+    /// a Live TV channel of the portal or a channel of an "En vivo" library. A live playlist tells Jellyfin no bitrate, so
+    /// it encoded these at the app's top bitrate (90 Mbit/s for a 10 Mbit/s channel). Titles, local files and the app's
+    /// own quality setting are left alone. 20 by default; 0 leaves it to Jellyfin.
+    /// </summary>
+    public int LiveMaxBitrateMbps { get; set; } = 20;
+
+    /// <summary>
     /// Gets or sets the local libraries (their names, separated by <c>,</c> or <c>;</c>) whose episodes fill Portalito's
     /// shows (<see cref="Following.LocalFill"/>): an episode the portal doesn't have yet but one of these libraries does --
     /// right after the portal's last one in the same season, matched by the show's TMDB id -- appears inside the
