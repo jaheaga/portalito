@@ -556,10 +556,12 @@ public class PortalitoProxyControllerTests
     {
         _upstream.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:3,\n/hls/9_5.ts\n#EXTINF:3,\n/hls/9_6.ts\n", Encoding.UTF8, "application/x-mpegurl"),
+            // Relative, as panels list them: each resolves to an address with the account's user and password in it.
+            Content = new StringContent("#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:3,\n9_5.ts\n#EXTINF:3,\n9_6.ts\n", Encoding.UTF8, "application/x-mpegurl"),
         };
         var proxy = new PortalitoProxyService(new HttpClient(_upstream), _resolver, _signer, TestContentAuth.Signer(), new ProxyIdentity("app", "1", "ua"), _clock) { XtreamFetchAhead = false };
-        var xtream = new Xtream.XtreamCatalog(new Xtream.XtreamClient(new HttpClient(_upstream), new Xtream.XtreamOptions("http://panel.test", "user", "pass")), _clock);
+        var client = new Xtream.XtreamClient(new HttpClient(_upstream), new Xtream.XtreamOptions("http://panel.test", "user", "pass"));
+        var xtream = new Xtream.XtreamCatalog(client, _clock);
         var services = new PortalitoServices(null!, _signer, proxy, null!, Xtream: xtream);
         var controller = new PortalitoProxyController(new StubProvider(() => services), NullLogger<PortalitoProxyController>.Instance)
         {
@@ -575,10 +577,13 @@ public class PortalitoProxyControllerTests
         Assert.All(segments, line => Assert.StartsWith(Outside + "/Portalito/xseg.ts?u=", line));
         Assert.DoesNotContain(ProxyBase, list.Content);
 
-        // A segment's own signature stands at the app's address, and the account stays out of it.
+        // A segment's own signature stands at the app's address, and the account stays out of it: masked in the list,
+        // put back by the server alone.
         var segment = System.Web.HttpUtility.ParseQueryString(new Uri(segments[0]).Query);
         Assert.True(_signer.VerifyXtreamSegment(segment["u"]!, long.Parse(segment["e"]!), segment["s"]));
         Assert.DoesNotContain("pass", list.Content);
+        Assert.DoesNotContain("user", list.Content);
+        Assert.Equal("http://panel.test/live/user/pass/9_5.ts", client.RestoreCredentials(segment["u"]!));
 
         // The server's own list is as before, and no other address or channel is served under this signature.
         var playSignature = System.Web.HttpUtility.ParseQueryString(new Uri(_signer.XtreamLivePlayUrl("9")).Query)["s"];

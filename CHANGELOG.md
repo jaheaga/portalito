@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.13.0 — 2026-12-13
+
+### Added
+
+- **Live TV played directly in Wholphin** (`DirectLiveUsers`, "Direct live TV in Wholphin for" on the settings page;
+  empty by default, being tried): for the people listed, Wholphin plays a channel of an IPTV "En vivo" library as the
+  channel's own playlist, through the plugin's proxy, with no ffmpeg and no encoding on the server. A live playlist
+  tells Jellyfin no bitrate, so it encoded these channels again at the app's top bitrate: a 3 Mbit/s channel went out at
+  45-55 Mbit/s and a 10 Mbit/s one at 90 (measured). Played directly, the picture is the channel's own at its own
+  bitrate. Only channels whose picture is H.264 or HEVC and not interlaced; any other is encoded by the server as
+  before, and so is one the app's player fails on (the app asks again). The app's quality setting doesn't apply to a
+  channel played this way.
+
 ## 1.3.12.1 — 2026-12-13
 
 ### Fixed

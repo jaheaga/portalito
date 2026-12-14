@@ -28,6 +28,14 @@ namespace Jellyfin.Plugin.Portalito.Following;
 /// "hls" (its PlaybackViewModel); the official Android TV app drops remote sources, so it isn't offered there. A title
 /// not indexed yet plays as before, and its index is started for the next time.
 /// </para>
+/// <para>
+/// The same for a channel of an IPTV "En vivo" library, for the people in
+/// <see cref="Configuration.PluginConfiguration.DirectLiveUsers"/>: the answer's source becomes the channel's own playlist
+/// through the plugin's proxy (<c>/Portalito/xtvd/</c>, its segments at the address the app reaches the server at), with
+/// the channel's picture as it comes instead of one the server encodes again at the app's top bitrate (a live playlist
+/// has no bitrate for Jellyfin to keep to: a 10 Mbit/s channel went out at 90; measured 2026-12-13). Only a channel
+/// whose picture any of the app's devices decodes (<see cref="PlaysDirectly"/>).
+/// </para>
 /// </summary>
 public sealed class DirectHlsFilter : IAsyncActionFilter
 {
@@ -59,7 +67,6 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             context.HttpContext.Items[Marker] = true;
         }
 
-
         // Or a channel of an IPTV "En vivo" library, for whoever is in DirectLiveUsers.
         var channel = target is null ? LiveTarget(context) : null;
 
@@ -73,6 +80,12 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         if (channel is { } live)
         {
             var liveSource = answer.MediaSources[0];
+            if (!PlaysDirectly(liveSource))
+            {
+                _logger.LogInformation("Playback: {Channel} for {User} is encoded by the server (its picture isn't H.264 or HEVC, or isn't read yet)", live.Name, live.User);
+                return; // as before: encoded by the server
+            }
+
             liveSource.Path = live.Signer.XtreamLiveDirectUrl(publicBase, live.StreamId);
             Become(liveSource);
             _logger.LogInformation("Playback: {Channel} for {User} as the channel's own playlist (no ffmpeg), at {Base}", live.Name, live.User, publicBase);
@@ -96,8 +109,8 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
 
     /// <summary>
     /// The channel of an IPTV "En vivo" library to hand to the app as its own playlist (<c>DirectLiveUsers</c>), or null:
-    /// only Wholphin, only for whoever is listed, and not when the app asks again after a direct play that failed (it
-    /// then gets the server's encoding, as before).
+    /// only Wholphin, only for whoever is listed, and not when the app asks again after a direct play its player failed
+    /// on (it then gets the server's encoding, as before).
     /// </summary>
     private (string StreamId, string Name, string User, Proxy.ProxyUrlSigner Signer)? LiveTarget(ActionExecutingContext context)
     {
@@ -212,6 +225,17 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
     /// (<c>KnownProxies</c>) -- headers from anyone else aren't read.
     /// </summary>
     internal static string PublicBase(HttpRequest request) => $"{request.Scheme}://{request.Host}{request.PathBase}";
+
+    /// <summary>
+    /// Whether a live channel's picture is one the app's devices decode themselves: H.264 or HEVC, not interlaced, as the
+    /// server read it. Wholphin asks for the server's copy only when its player reports an error, and a picture the
+    /// device has no decoder for isn't one (the sound plays on without it): such a channel, and one the server hasn't
+    /// read yet, is encoded by the server as before.
+    /// </summary>
+    internal static bool PlaysDirectly(MediaSourceInfo source)
+        => source.MediaStreams?.FirstOrDefault(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Video) is { } video
+           && (string.Equals(video.Codec, "h264", StringComparison.OrdinalIgnoreCase) || string.Equals(video.Codec, "hevc", StringComparison.OrdinalIgnoreCase))
+           && !video.IsInterlaced;
 
     /// <summary>The source as the direct playlist: a remote HLS source the app plays itself, with nothing for Jellyfin to encode.</summary>
     internal static void Become(MediaSourceInfo source)

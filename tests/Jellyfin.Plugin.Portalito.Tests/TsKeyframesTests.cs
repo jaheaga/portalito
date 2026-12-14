@@ -137,6 +137,30 @@ public sealed class TsKeyframesTests
     public void Only_wholphin_plays_the_direct_playlist(string? client, bool expected)
         => Assert.Equal(expected, DirectHlsFilter.IsWholphin(client));
 
+    [Theory]
+    [InlineData("h264", false, true)]
+    [InlineData("HEVC", false, true)]
+    [InlineData("h264", true, false)] // interlaced: the server's copy is deinterlaced
+    [InlineData("mpeg2video", false, false)]
+    [InlineData(null, false, false)]
+    public void A_live_channel_is_handed_over_only_with_a_picture_the_app_decodes(string? codec, bool interlaced, bool expected)
+    {
+        var source = new MediaBrowser.Model.Dto.MediaSourceInfo
+        {
+            MediaStreams = new List<MediaBrowser.Model.Entities.MediaStream>
+            {
+                new() { Type = MediaBrowser.Model.Entities.MediaStreamType.Audio, Codec = "aac" },
+                new() { Type = MediaBrowser.Model.Entities.MediaStreamType.Video, Codec = codec, IsInterlaced = interlaced },
+            },
+        };
+        Assert.Equal(expected, DirectHlsFilter.PlaysDirectly(source));
+
+        // A channel the server hasn't read (no streams, or sound alone) plays as before.
+        Assert.False(DirectHlsFilter.PlaysDirectly(new MediaBrowser.Model.Dto.MediaSourceInfo()));
+        source.MediaStreams = source.MediaStreams.Take(1).ToList();
+        Assert.False(DirectHlsFilter.PlaysDirectly(source));
+    }
+
     private sealed class FakePlaybackInfoDto
     {
         public bool? EnableDirectPlay { get; set; }

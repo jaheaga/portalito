@@ -572,6 +572,15 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   the answer after them (FollowPlaybackFilter turns direct play off). A title without an index plays as before and
   starts one
   (only a play starts an index: for that title and the next episode; opening a page doesn't). Measured on local: 60 parts decoded alone each start on their keyframe at the listed time.
+- **Direct live TV** (`DirectLiveUsers`, Wholphin only; the same `Following/DirectHlsFilter`): on playback info for a
+  listed person on Wholphin, a channel file of an IPTV "En vivo" library (`IptvLive.StreamIdOfFile`: an `iptv_` folder,
+  a `x<stream id>` code) whose picture the server read as H.264 or HEVC, not interlaced, is answered as
+  `/Portalito/xtvd/<stream id>.m3u8` (signed with the public base address, never expiring): remote, `hls`, direct play
+  only. That route serves the channel's one shared playlist (`xtv/`'s) with each segment address moved from the
+  server's own base to the public one -- a segment's signature covers its upstream address and expiry, not the host.
+  Nothing is encoded: a live playlist has no bitrate, so Jellyfin encoded these at the app's top bitrate (a 3 Mbit/s
+  channel went out at 45-55, a 10 Mbit/s one at 90; measured 2026-12-13). When Wholphin's player fails it asks again
+  with direct play off and gets the server's encoding (`RefusesDirectPlay`).
 - **Search** (`Following/SearchDedupFilter`, an MVC action filter on `/Items` with a `searchTerm`, which the family's
   apps use to search; `/Search/Hints` is left alone): only movies and series, and only an answer that fits in its
   first page (a page cut by the limit is left whole, so no app takes a short page for the last one). a portal title is an item of the channel and a copy in each library that holds it, so search listed it

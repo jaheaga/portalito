@@ -479,9 +479,10 @@ public class PluginConfiguration : BasePluginConfiguration
     /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose Wholphin plays
     /// the channels of the IPTV "En vivo" libraries as the channel's own playlist, through the plugin's proxy, with no
     /// ffmpeg and no encoding (<see cref="Following.DirectHlsFilter"/>): the picture is the channel's own, at its own
-    /// bitrate, where the server's copy is encoded again at the app's top bitrate. When the app can't play a channel that
-    /// way it asks again and gets the server's encoding, as before. Only in Wholphin, for whoever is listed. Empty by
-    /// default: being tried.
+    /// bitrate, where the server's copy is encoded again at the app's top bitrate (the app's quality setting doesn't
+    /// apply to a channel played directly). Only a channel whose picture is H.264 or HEVC and not interlaced; any other is encoded by the server
+    /// as before, and so is one the app's player fails on (the app asks again). Only in Wholphin, for whoever is listed.
+    /// Empty by default: being tried.
     /// </summary>
     public string DirectLiveUsers { get; set; } = string.Empty;
 
