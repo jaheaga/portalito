@@ -759,6 +759,7 @@ in the background once a day.
 |---|---|---|
 | Sincronizar Portalito · Siguiendo | at startup, every 2 h, and after a channel episode stops | mirrors followed series into the hidden Next Up library (see above) |
 | Actualizar Portalito · Para ti | when someone finishes a movie or episode, or marks a title watched, unwatched or a favorite (at most every 30 min); after a new user is set up | rebuilds only the per-user "Para ti" libraries (see above) |
+| Actualizar Portalito · En vivo | every hour | re-reads only the "En vivo" libraries (portal folders and IPTV categories, "En vivo · Eventos" included), so a channel added or dropped during the day shows up or goes within the hour; skipped while the nightly sync runs |
 | Sincronizar Portalito · Novedades | daily 04:00 | keeps the visible "Novedades" and category libraries (best-rated recent releases; Netflix, genres...) for the home's Recently added rows (see above) |
 | Logo del canal Portalito | at startup, Sundays 03:20 | gives the channel whichever of its images (logo, banner, backdrop) it lacks; Jellyfin only asks a channel for images when it first creates it. Hand-set images are kept |
 | Reparar series Portalito | at startup, Sundays 03:45 | fills runtimes and episode seasons into titles Jellyfin saved before they were known (what Continue Watching needs) |

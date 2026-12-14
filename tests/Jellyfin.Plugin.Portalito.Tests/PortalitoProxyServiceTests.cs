@@ -511,6 +511,27 @@ public class PortalitoProxyServiceTests
     }
 
     [Fact]
+    public async Task Xtream_live_channel_sound_and_picture_skew_is_measured_from_its_segments()
+    {
+        _service.XtreamFetchAhead = true;
+        var segment = TsAvSkewTests.Segment(5_000 * 90000L, 1_400 * 90000L); // sound an hour behind
+        _upstream.Respond = req => req.Uri.AbsolutePath.StartsWith("/hls/", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(segment) }
+            : Text(FourSegments(5));
+        Assert.Null(_service.XtreamAvSkew("9"));
+
+        await XtreamLive();
+        await Settled(4);
+
+        Assert.Equal(-3600, _service.XtreamAvSkew("9")!.Value, 3);
+        Assert.Null(_service.XtreamAvSkew("10"));
+
+        // Not for ever.
+        _clock.Now += PortalitoProxyService.XtreamRateFresh + TimeSpan.FromMinutes(1);
+        Assert.Null(_service.XtreamAvSkew("9"));
+    }
+
+    [Fact]
     public async Task Xtream_live_segment_without_a_length_is_not_measured()
     {
         _service.XtreamFetchAhead = true;

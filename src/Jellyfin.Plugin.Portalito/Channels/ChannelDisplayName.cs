@@ -223,6 +223,23 @@ public static class ChannelDisplayName
                 // '!' between letters is a disguised 'I' (V!GO, D!SNEY); a stray '!' is dropped below.
                 sb.Append(CaseFrom(sb, s, i) ? 'i' : 'I');
             }
+            else if (ch == '®' && (PrevIsLetter(sb) || sb.Length > 0 && LeetToLetter.ContainsKey(sb[^1])) && (NextIsLetter(s, i) || i + 1 < s.Length && LeetToLetter.ContainsKey(s[i + 1]))
+                && WordIsDisguised(s, i))
+            {
+                // '®' inside a word otherwise disguised (one letter may still be a digit read as a letter later) is a
+                // disguised 'R' ("$P0®TS"); between two plain words it only joins them ("TNT®SPORTS", "TV3®HD").
+                sb.Append(CaseFrom(sb, s, i) ? 'r' : 'R');
+            }
+            else if (ch == '.' && PrevIsLetter(sb) && (i < 2 || s[i - 2] == '.' || LetterBefore(sb, 1) is not { } before || !(char.IsLetter(before) || LeetToLetter.ContainsKey(before))) && NextIsLetter(s, i))
+            {
+                // A dot after a lone letter, before another, splits an initialism: "T.NT" -> "TNT", "R.P.P" -> "RPP"
+                // ("St. John" stays, and so does "0N.TV", a two-letter word spelled with a digit).
+            }
+            else if (ch == '@' && PrevIsLetter(sb) && NextIsLetter(s, i))
+            {
+                // '@' between letters is a disguised 'A' (D@ZN, GRANJ@ stays as it is: only inside a word).
+                sb.Append(CaseFrom(sb, s, i) ? 'a' : 'A');
+            }
             else
             {
                 sb.Append(ch);
@@ -254,7 +271,60 @@ public static class ChannelDisplayName
         return false;
     }
 
-    private static bool PrevIsLetter(StringBuilder sb) => sb.Length > 0 && char.IsLetter(sb[^1]);
+    private static bool PrevIsLetter(StringBuilder sb) => LetterBefore(sb, 0) is { } c && char.IsLetter(c);
+
+    // The character `skip` places back from the end, combining marks not counted (after the FormKD fold "É" is "E" + a mark).
+    private static char? LetterBefore(StringBuilder sb, int skip)
+    {
+        for (var j = sb.Length - 1; j >= 0; j--)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(sb[j]) == UnicodeCategory.NonSpacingMark)
+            {
+                continue;
+            }
+
+            if (skip-- == 0)
+            {
+                return sb[j];
+            }
+        }
+
+        return null;
+    }
+
+    // Whether the word around position `at` has another disguise: a symbol read as a letter, '@', '!', or a digit with
+    // letters on both sides ("$P0®TS", "SP0RT®"), not just the mark itself ("TNT®SPORTS").
+    private static bool WordIsDisguised(string s, int at)
+    {
+        var start = at;
+        while (start > 0 && !char.IsWhiteSpace(s[start - 1]))
+        {
+            start--;
+        }
+
+        var end = at;
+        while (end + 1 < s.Length && !char.IsWhiteSpace(s[end + 1]))
+        {
+            end++;
+        }
+
+        for (var j = start; j <= end; j++)
+        {
+            if (j == at)
+            {
+                continue;
+            }
+
+            var c = s[j];
+            if (SymbolToLetter.ContainsKey(c) || c is '@' or '!'
+                || LeetToLetter.ContainsKey(c) && j > start && j < end && char.IsLetter(s[j - 1]) && char.IsLetter(s[j + 1]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool NextIsLetter(string s, int i) => i + 1 < s.Length && char.IsLetter(s[i + 1]);
 
@@ -301,15 +371,56 @@ public static class ChannelDisplayName
             return token; // a channel number, left as typed
         }
 
+        // The digits that end the token: two or more are its number ("CANAL13", "TV10", "PPV01", "F0X31" -> "FOX31"),
+        // left as they are -- except, in a word already spelled with digits, a first digit that completes a word channels
+        // are numbered after ("L1G41" -> "LIGA1", "T3L35" -> "TELE5", "C1N34" -> "CINE4").
+        var tail = token.Length;
+        while (tail > 0 && char.IsDigit(token[tail - 1]))
+        {
+            tail--;
+        }
+
+        if (token.Length - tail >= 2 && tail >= 2)
+        {
+            var head = FixLeet(token[..tail]);
+            var first = token[tail];
+            if (LeetToLetter.TryGetValue(first, out var last) && head.All(char.IsLetter) && !NumberedWords.Contains(head)
+                && !string.Equals(head, token[..tail], StringComparison.Ordinal) && NumberedWords.Contains(head + last))
+            {
+                return head + (char.IsLower(head[^1]) ? char.ToLowerInvariant(last) : last) + token[(tail + 1)..];
+            }
+
+            return head + token[tail..];
+        }
+
         var sb = new StringBuilder(token.Length);
+        var disguised = false;
         for (var i = 0; i < token.Length; i++)
         {
             var ch = token[i];
-            if (LeetToLetter.TryGetValue(ch, out var letter)
-                && (i > 0 && char.IsLetter(token[i - 1]) || i + 1 < token.Length && char.IsLetter(token[i + 1])))
+            // Inside a word, a digit next to a letter ("SP0RTS", "C4NAL"). A single digit ending the token only in a word
+            // already spelled with digits, after three letters ("L1G4" -> "LIGA"): "F1", "VH1", "TV3", "FOX1", "ANTENA3"
+            // are names with their number.
+            var mapped = false;
+            if (LeetToLetter.TryGetValue(ch, out var letter))
             {
-                var neighbour = i > 0 && char.IsLetter(token[i - 1]) ? token[i - 1] : token[i + 1];
+                if (i + 1 < token.Length && i < tail)
+                {
+                    mapped = i > 0 && char.IsLetter(token[i - 1]) || char.IsLetter(token[i + 1]);
+                }
+                else if (i + 1 == token.Length && tail == i)
+                {
+                    // A final 0 after letters is an O ("LATIN0", "Y0"): no channel is numbered 0.
+                    mapped = sb.Length >= 1 && sb.ToString().All(char.IsLetter)
+                        && (ch == '0' && !NumberedBefore.Contains(sb.ToString()) || disguised && sb.Length >= 3 && !NumberedWords.Contains(sb.ToString()));
+                }
+            }
+
+            if (mapped)
+            {
+                var neighbour = i > 0 && char.IsLetter(sb[^1]) ? sb[^1] : token[i + 1];
                 sb.Append(char.IsLower(neighbour) ? char.ToLowerInvariant(letter) : letter);
+                disguised = true;
             }
             else if ((ch == 'l' || ch == 'i')
                 && i > 0 && char.IsUpper(token[i - 1])
@@ -327,6 +438,12 @@ public static class ChannelDisplayName
 
         return sb.ToString();
     }
+
+    // Words that channels are numbered after with no space, disguised or not: "D4ZN1", "C4NAL1" keep their number.
+    private static readonly HashSet<string> NumberedWords = new(StringComparer.OrdinalIgnoreCase) { "DAZN", "CANAL", "ESPN", "SPORT", "SPORTS", "LIGA", "TELE", "CINE" };
+
+    // Short names a channel's number follows, with a 0 as likely as any digit ("TV01", "CH05").
+    private static readonly HashSet<string> NumberedBefore = new(StringComparer.OrdinalIgnoreCase) { "TV", "CH" };
 
     private static string TrimLeadingZeros(string digits)
     {

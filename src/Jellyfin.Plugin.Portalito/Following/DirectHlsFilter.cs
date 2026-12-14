@@ -86,6 +86,20 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
                 return; // as before: encoded by the server
             }
 
+            if (!InStep(live.Skew))
+            {
+                if (live.Skew is { } skew)
+                {
+                    _logger.LogInformation("Playback: {Channel} for {User} is encoded by the server (its sound and picture are stamped {Skew} s apart)", live.Name, live.User, Math.Round(skew, 1));
+                }
+                else
+                {
+                    _logger.LogInformation("Playback: {Channel} for {User} is encoded by the server (its sound and picture aren't measured yet: nobody watched it lately)", live.Name, live.User);
+                }
+
+                return;
+            }
+
             liveSource.Path = live.Signer.XtreamLiveDirectUrl(publicBase, live.StreamId);
             Become(liveSource);
             _logger.LogInformation("Playback: {Channel} for {User} as the channel's own playlist (no ffmpeg), at {Base}", live.Name, live.User, publicBase);
@@ -112,7 +126,7 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
     /// only Wholphin, only for whoever is listed, and not when the app asks again after a direct play its player failed
     /// on (it then gets the server's encoding, as before).
     /// </summary>
-    private (string StreamId, string Name, string User, Proxy.ProxyUrlSigner Signer)? LiveTarget(ActionExecutingContext context)
+    private (string StreamId, string Name, string User, Proxy.ProxyUrlSigner Signer, double? Skew)? LiveTarget(ActionExecutingContext context)
     {
         if (!FollowPlaybackFilter.IsPlaybackInfo(context.ActionDescriptor as ControllerActionDescriptor)
             || Plugin.Instance?.Configuration is not { } config
@@ -133,7 +147,9 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         {
             // Without the IPTV account the playlist's address answers nothing: the channel plays as before (an error).
             var services = _services.Get();
-            return services.Xtream is null ? null : (streamId, item.Name, user.Username, services.Signer);
+            return services.Xtream is not { } xtream
+                ? null
+                : (streamId, item.Name, user.Username, services.Signer, Skew(services.Proxy, xtream.Client, streamId));
         }
         catch (Portal.PortalException)
         {
@@ -236,6 +252,22 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         => source.MediaStreams?.FirstOrDefault(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Video) is { } video
            && (string.Equals(video.Codec, "h264", StringComparison.OrdinalIgnoreCase) || string.Equals(video.Codec, "hevc", StringComparison.OrdinalIgnoreCase))
            && !video.IsInterlaced;
+
+    // The channel's measured skew, under the key its playlist is fetched by (LiveUrl(id, "m3u8"), as LiveBitrateFilter).
+    private static double? Skew(Proxy.PortalitoProxyService proxy, Xtream.XtreamClient client, string streamId)
+        => int.TryParse(streamId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id)
+            ? proxy.XtreamAvSkew(client.LiveUrl(id, "m3u8").AbsoluteUri)
+            : null;
+
+    /// <summary>The most a channel's sound and picture may be stamped apart and still be played directly, in seconds.</summary>
+    public const double MaxDirectSkew = 1.0;
+
+    /// <summary>
+    /// Whether a channel's sound and picture were measured stamped together (<see cref="Proxy.PortalitoProxyService.XtreamAvSkew"/>):
+    /// one stamped apart freezes on its first frame in the app's player while the sound plays on, and never reports an
+    /// error, so it would stay frozen. Not measured yet (nobody watched it through the server lately) is not together.
+    /// </summary>
+    internal static bool InStep(double? skew) => skew is { } seconds && Math.Abs(seconds) <= MaxDirectSkew;
 
     /// <summary>The source as the direct playlist: a remote HLS source the app plays itself, with nothing for Jellyfin to encode.</summary>
     internal static void Become(MediaSourceInfo source)
