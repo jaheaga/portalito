@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.12.1 — 2026-12-13
+
+### Fixed
+
+- **An IPTV channel sent no faster than it plays no longer loses a few seconds every so often.** Some panels send each
+  connection at about the speed of the video (measured: a 1080p channel of 1.33 MB/s at 1.1 MB/s a connection, whatever
+  the segment). Fetched one after another, when the player asked, every 3-second segment took 3.2-3.9 s: the player fell
+  behind the channel's 12-second playlist and skipped a segment every 20 seconds or so (the picture froze while the
+  sound went on). The newest segments are now fetched as soon as the playlist lists them, several at once, so each is
+  whole when it is asked for; a segment is still fetched from the panel once, for every viewer of the channel.
+
 ## 1.3.12.0 — 2026-12-13
 
 ### Added

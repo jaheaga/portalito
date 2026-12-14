@@ -48,6 +48,22 @@ public static partial class HlsRewriter
         return output.ToString();
     }
 
+    /// <summary>The media playlist's segment addresses, resolved against <paramref name="baseUri"/>, in its order (no key or map).</summary>
+    public static IReadOnlyList<string> Segments(string playlist, Uri? baseUri)
+    {
+        var segments = new List<string>();
+        foreach (var line in SplitLines(playlist))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length > 0 && trimmed[0] != '#' && Resolve(trimmed, baseUri) is { } uri)
+            {
+                segments.Add(uri);
+            }
+        }
+
+        return segments;
+    }
+
     /// <summary>
     /// For a master playlist (one listing <c>#EXT-X-STREAM-INF</c> variants instead of segments), the URI of its
     /// highest-bandwidth variant, resolved against <paramref name="baseUri"/>; null for a media playlist.
