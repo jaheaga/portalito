@@ -76,20 +76,6 @@ public sealed class FollowSubtitles
             return true;
         }, cancellationToken);
 
-    /// <summary><see cref="EnsureAsync"/> without waiting, for a page being opened. Never throws.</summary>
-    public void EnsureInBackground(string strmPath)
-        => _ = Task.Run(async () =>
-        {
-            try
-            {
-                await EnsureAsync(strmPath, CancellationToken.None).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                _logger.LogDebug("Siguiendo: subtitles for {Episode} not fetched ahead ({Reason})", strmPath, ex.Message);
-            }
-        });
-
     private async Task FetchAsync(string strmPath)
     {
         var cancellationToken = CancellationToken.None;
@@ -182,8 +168,16 @@ public sealed class FollowSubtitles
     }
 
     private static bool HasSubtitles(string dir, string stem)
-        => Directory.Exists(dir) && Directory.EnumerateFiles(dir, stem + ".*")
-            .Any(f => Path.GetExtension(f) is ".srt" or ".vtt" or ".ass" or ".ssa");
+        => Directory.Exists(dir) && Directory.EnumerateFiles(dir, stem + ".*").Any(IsSubtitleFile);
+
+    /// <summary>The subtitle files saved beside the episode at <paramref name="strmPath"/>.</summary>
+    public static IReadOnlyList<string> Beside(string strmPath)
+        => Path.GetDirectoryName(strmPath) is { } dir && Directory.Exists(dir)
+            ? Directory.EnumerateFiles(dir, Path.GetFileNameWithoutExtension(strmPath) + ".*").Where(IsSubtitleFile).ToList()
+            : Array.Empty<string>();
+
+    private static bool IsSubtitleFile(string path)
+        => Path.GetExtension(path) is ".srt" or ".vtt" or ".ass" or ".ssa";
 
     /// <summary>Drops <paramref name="dir"/> and everything under it from a <see cref="DirectoryService"/>'s caches.</summary>
     /// <summary>Whether the episode's subtitles were looked for and settled lately (found beside it, or fetched): not unchecked, not failed.</summary>
