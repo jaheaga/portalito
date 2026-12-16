@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.16.1 — 2026-12-15
+
+### Fixed
+
+- **An episode's subtitles are no longer lost to one slow start.** When fetching a "Siguiendo" or "Novedades" episode's
+  subtitles took longer than the 6 s playback start waits, the fetch was cut off and not tried again for 10 minutes, so
+  every retry in that time started without subtitles. Now it finishes in the background and the next start has them;
+  opening the episode's page also looks for subtitles it's missing; and subtitles the portal lists but that couldn't be
+  downloaded are tried again after 10 minutes instead of the episode counting as having none for 12 hours.
+
 ## 1.3.16.0 — 2026-12-15
 
 ### Fixed

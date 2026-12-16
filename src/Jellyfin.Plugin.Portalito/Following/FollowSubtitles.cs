@@ -42,6 +42,9 @@ public sealed class FollowSubtitles
     private readonly ConcurrentDictionary<string, DateTime> _checked = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTime> _failed = new(StringComparer.Ordinal);
 
+    // One fetch per episode at a time, shared by every caller waiting for it.
+    private readonly SingleFlight _flights = new();
+
     private readonly Cache.VodCacheStore? _vodCache;
 
     public FollowSubtitles(IPortalitoServicesProvider services, SubtitleFileCache files, IDirectoryService directoryService, ILogger<FollowSubtitles> logger, Cache.VodCacheStore? vodCache = null)
@@ -53,16 +56,43 @@ public sealed class FollowSubtitles
         _logger = logger;
     }
 
-    /// <summary>Remembers that fetching an episode's subtitles took longer than playback start could wait.</summary>
+    /// <summary>
+    /// Logs that fetching an episode's subtitles took longer than playback start could wait. The fetch goes on (see
+    /// <see cref="EnsureAsync"/>), so the next start has them: it used to be cut off and then not tried again for
+    /// <see cref="FailedFor"/>, and every retry in that time started without subtitles (production, 2026-12-15).
+    /// </summary>
     public void TooSlow(string strmPath)
-    {
-        _failed[strmPath] = DateTime.UtcNow;
-        _logger.LogWarning("Siguiendo: subtitles for {Episode} took over {Seconds} s; it starts without them", strmPath, StartBudget.TotalSeconds);
-    }
+        => _logger.LogWarning("Siguiendo: subtitles for {Episode} took over {Seconds} s; it starts without them, and they're still being fetched for the next start", strmPath, StartBudget.TotalSeconds);
 
-    /// <summary>Makes sure the episode at <paramref name="strmPath"/> has its subtitle files beside it. Never throws for a portal or file problem.</summary>
-    public async Task EnsureAsync(string strmPath, CancellationToken cancellationToken)
+    /// <summary>
+    /// Makes sure the episode at <paramref name="strmPath"/> has its subtitle files beside it. Never throws for a portal
+    /// or file problem. <paramref name="cancellationToken"/> only ends the wait: the fetch itself runs to its end, once
+    /// at a time per episode, so a caller that gives up still leaves the files for the next one.
+    /// </summary>
+    public Task EnsureAsync(string strmPath, CancellationToken cancellationToken)
+        => _flights.RunAsync(strmPath, async () =>
+        {
+            await FetchAsync(strmPath).ConfigureAwait(false);
+            return true;
+        }, cancellationToken);
+
+    /// <summary><see cref="EnsureAsync"/> without waiting, for a page being opened. Never throws.</summary>
+    public void EnsureInBackground(string strmPath)
+        => _ = Task.Run(async () =>
+        {
+            try
+            {
+                await EnsureAsync(strmPath, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogDebug("Siguiendo: subtitles for {Episode} not fetched ahead ({Reason})", strmPath, ex.Message);
+            }
+        });
+
+    private async Task FetchAsync(string strmPath)
     {
+        var cancellationToken = CancellationToken.None;
         // Only the plugin's own .strm files: anything else in the folder could be a whole video file.
         var now = DateTime.UtcNow;
         if (!strmPath.EndsWith(".strm", StringComparison.OrdinalIgnoreCase)
@@ -79,6 +109,7 @@ public sealed class FollowSubtitles
             if (HasSubtitles(dir, stem) || FollowFiles.ParseStrm(await File.ReadAllTextAsync(strmPath, cancellationToken).ConfigureAwait(false)) is not { } ids)
             {
                 _checked[strmPath] = now;
+                _failed.TryRemove(strmPath, out _);
                 return;
             }
 
@@ -129,10 +160,20 @@ public sealed class FollowSubtitles
                 _logger.LogInformation("Siguiendo: {Count} subtitle files saved for {Episode}", taken.Count, strmPath);
             }
 
+            if (taken.Count == 0 && listed.Count > 0)
+            {
+                // Listed but none could be downloaded (a slow or failing subtitle server): tried again after FailedFor,
+                // not settled as an episode without subtitles for CheckedFor.
+                _failed[strmPath] = DateTime.UtcNow;
+                _logger.LogWarning("Siguiendo: no subtitles for {Episode} this time (none of the {Count} listed could be downloaded)", strmPath, listed.Count);
+                return;
+            }
+
             _checked[strmPath] = now;
+            _failed.TryRemove(strmPath, out _);
         }
         catch (Exception ex) when (ex is PortalException or IOException or UnauthorizedAccessException or HttpRequestException
-            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+            || ex is OperationCanceledException)
         {
             // Not remembered as checked: a playback after FailedFor tries again. The episode still plays, without subtitles.
             _failed[strmPath] = DateTime.UtcNow;
@@ -146,7 +187,8 @@ public sealed class FollowSubtitles
 
     /// <summary>Drops <paramref name="dir"/> and everything under it from a <see cref="DirectoryService"/>'s caches.</summary>
     /// <summary>Whether the episode's subtitles were looked for and settled lately (found beside it, or fetched): not unchecked, not failed.</summary>
-    public bool Settled(string strmPath) => _checked.ContainsKey(strmPath) && !_failed.ContainsKey(strmPath);
+    public bool Settled(string strmPath)
+        => _checked.TryGetValue(strmPath, out var at) && DateTime.UtcNow - at < CheckedFor && !_failed.ContainsKey(strmPath);
 
     /// <summary>Makes Jellyfin list the folder again: files were just written into it.</summary>
     public void Forget(string dir) => Evict(_directoryService, dir);
