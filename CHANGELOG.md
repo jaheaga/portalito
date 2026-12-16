@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.16.0 — 2026-12-15
+
+### Fixed
+
+- **Playing a portal series from its poster starts its first episode.** A series nobody had opened yet has no
+  episodes saved on the server, and the episodes Jellyfin saves for it are only linked to the series seconds later, so
+  the play button found nothing to play and the app reported "no source" -- opening the season and picking episode 1
+  worked. Now the first time an app asks for a series' episodes or next episode, Portalito saves its seasons and
+  episodes and links them to the series before the answer (seconds at most, once per series).
+
 ## 1.3.15.0 — 2026-12-14
 
 ### Added

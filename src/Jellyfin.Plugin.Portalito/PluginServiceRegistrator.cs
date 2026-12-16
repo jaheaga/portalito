@@ -121,6 +121,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Following.LocalDuplicateFilter>());
         // Destacado rows listed best-rated first: Jellyfin sorts channel folders with the client's (A-Z) sort.
         serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Channels.FeaturedSortFilter>());
+        // A portal series played from its poster: its seasons and episodes saved before NextUp/Episodes read them.
+        serviceCollection.Configure<MvcOptions>(options => options.Filters.Add<Channels.SeriesEpisodesFilter>());
         // Name-keyed show ids for the channel's show folders (see Catalog/ShowIndex).
         serviceCollection.AddSingleton(sp => new Catalog.ShowIndex(
             Path.Combine(sp.GetRequiredService<IApplicationPaths>().DataPath, "portalito", "shows.json")));
