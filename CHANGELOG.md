@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.16.4 — 2026-12-16
+
+### Fixed
+
+- **An event on a portal Live TV channel goes on its "En vivo" copy.** A Live TV channel is only seen by people with
+  Live TV access, so an event saved on one (by name, the Live TV channel is found first) stayed hidden from everyone
+  else. Saving an event on a portal Live TV channel that also has a copy in an "En vivo" library now puts it on the copy
+  (the same channel, matched by the portal's channel code), and events already saved on one are moved there, picture
+  included.
+
 ## 1.3.16.3 — 2026-12-16
 
 ### Fixed

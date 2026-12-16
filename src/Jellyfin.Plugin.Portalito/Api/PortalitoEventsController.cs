@@ -101,6 +101,22 @@ public class PortalitoEventsController : ControllerBase
             return BadRequest($"No live channel {string.Join(" / ", asked)}.");
         }
 
+        // A portal Live TV channel with an "En vivo" copy: the event goes on the copy, which people without Live TV see.
+        try
+        {
+            if (Plugin.Instance?.Configuration is { } settings
+                && LiveCopies.Of(_library, Recent.RecentLibraries.LiveRoot(settings, _paths.DataPath), channel) is { } copy)
+            {
+                _logger.LogInformation("Events: {Title} goes on the \"En vivo\" copy of {Channel}, which everyone sees", request.Title, channel.Name);
+                channel = copy;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Saved on the Live TV channel then; the clock moves it to the copy later (EventClock.MoveToCopyAsync).
+            _logger.LogWarning("Events: couldn't look for the \"En vivo\" copy of {Channel} ({Reason})", channel.Name, ex.Message);
+        }
+
         var id = FeaturedEvents.MakeId(request.Title, start);
         var (live, soon, source) = await _pictures.MakeAsync(request.Art ?? new EventArt(), channel, cancellationToken).ConfigureAwait(false);
         Directory.CreateDirectory(_events.ImageFolder);
@@ -181,7 +197,8 @@ public class PortalitoEventsController : ControllerBase
 
     /// <summary>
     /// The first live channel whose name is one of <paramref name="names"/> (in their order, any case): a Live TV channel,
-    /// else a channel of an "En vivo" library (an IPTV channel the portal doesn't carry).
+    /// else a channel of an "En vivo" library (an IPTV channel the portal doesn't carry). A Live TV channel found here is
+    /// then swapped for its "En vivo" copy when it has one (<see cref="LiveCopies"/>).
     /// </summary>
     private BaseItem? FindChannel(IReadOnlyList<string> names)
     {
