@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.3.16.2",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.16.2/Portalito_1.3.16.2.zip",
+        "checksum": "1632d15dae3304aab2d7275f0a9a7c5f",
+        "changelog": "### Fixed Subtitles fetched when an episode's page opens show on that page. Since 1.3.16.1 opening a \"Siguiendo\" episode's page fetches subtitles it's missing, but Jellyfin only lists the files beside a .strm when it reads the episode, so they showed up only after pressing play. Now the episode is\u2026",
+        "timestamp": "2026-12-16T12:23:46Z"
+      },
+      {
         "version": "1.3.16.1",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.3.16.1/Portalito_1.3.16.1.zip",
