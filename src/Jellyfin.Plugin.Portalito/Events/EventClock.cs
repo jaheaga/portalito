@@ -208,7 +208,7 @@ public sealed class EventClock : IHostedService, IDisposable
             // Only a client with a live connection can show it (a web client without its socket can't).
             if (session.UserId == Guid.Empty || !session.SupportsRemoteControl || session.LastActivityDate < since || (onlyIdle && session.NowPlayingItem is not null)
                 || !featured.IsFor(session.UserName ?? string.Empty)
-                || _users.GetUserById(session.UserId) is not { } user || !user.HasPermission(PermissionKind.EnableLiveTvAccess))
+                || _users.GetUserById(session.UserId) is not { } user || !SafeCanSee(user, featured))
             {
                 continue;
             }
@@ -230,6 +230,34 @@ public sealed class EventClock : IHostedService, IDisposable
 
         return sent;
     }
+
+    /// <summary>
+    /// Whether <paramref name="user"/> gets an event on <paramref name="channel"/> (in Destacados, and its notice): a
+    /// channel they can see, its library included (IsVisible alone only checks tags and ratings, not enabled libraries). Live TV access is asked only of a Live TV channel: an event's channel is most often one of
+    /// the "En vivo" libraries (videos), which people without Live TV see -- gating on it hid every event from everyone
+    /// but the owner (production, 2026-12-16).
+    /// </summary>
+    public static bool CanSee(Jellyfin.Database.Implementations.Entities.User user, BaseItem? channel)
+        => channel is not null && LiveTvAllows(user, channel) && channel.IsVisibleStandalone(user);
+
+    // One person's check failing must not stop the round: the event would never be marked notified and the others would get
+    // the notice again every step.
+    private bool SafeCanSee(Jellyfin.Database.Implementations.Entities.User user, FeaturedEvent featured)
+    {
+        try
+        {
+            return CanSee(user, _library.GetItemById(featured.ChannelItemId));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Events: couldn't tell whether {User} sees {Event}", user.Username, featured.Id);
+            return false;
+        }
+    }
+
+    /// <summary>Whether Live TV access lets <paramref name="user"/> have <paramref name="channel"/>: asked of a Live TV channel only.</summary>
+    internal static bool LiveTvAllows(Jellyfin.Database.Implementations.Entities.User user, BaseItem channel)
+        => channel is not MediaBrowser.Controller.LiveTv.LiveTvChannel || user.HasPermission(PermissionKind.EnableLiveTvAccess);
 
     /// <summary>
     /// The notice's text: "En vivo: Final: Santa Fe vs. Bucaramanga · Win Sports+ · está en Destacados" (the web shows the
