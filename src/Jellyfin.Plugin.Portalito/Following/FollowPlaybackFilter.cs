@@ -76,10 +76,18 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
 
         if (isPage)
         {
-            if (item is not null && !live && EpisodePreparer.NeedsPreparing(item.Path, item.GetMediaStreams())
-                && Caller(context) is { } viewer && item.IsVisible(viewer, false))
+            if (item is not null && !live && Caller(context) is { } viewer && item.IsVisible(viewer, false))
             {
-                await PrepareForPageAsync(item, context.HttpContext.RequestAborted).ConfigureAwait(false);
+                if (EpisodePreparer.NeedsPreparing(item.Path, item.GetMediaStreams()))
+                {
+                    await PrepareForPageAsync(item, context.HttpContext.RequestAborted).ConfigureAwait(false);
+                }
+                else if (item.Path is { } path)
+                {
+                    // An episode prepared before may still lack its subtitles (a fetch that failed or was too slow):
+                    // looked for again without holding up the page. Once found or settled it's a lookup in memory.
+                    _subtitles.EnsureInBackground(path);
+                }
             }
 
             await next().ConfigureAwait(false);
