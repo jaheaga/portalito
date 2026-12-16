@@ -35,11 +35,18 @@ public sealed class EventClock : IHostedService, IDisposable
     private readonly ISessionManager _sessions;
     private readonly IUserManager _users;
     private readonly ILogger<EventClock> _logger;
+    private readonly MediaBrowser.Common.Configuration.IApplicationPaths _paths;
     private readonly SemaphoreSlim _running = new(1, 1);
+
+    // Events on a Live TV channel looked at for an "En vivo" copy, and when: one folder listing per event every
+    // CopyLookEvery, not every step.
+    private static readonly TimeSpan CopyLookEvery = TimeSpan.FromMinutes(10);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _copyLooked = new(StringComparer.Ordinal);
     private Timer? _timer;
 
-    public EventClock(FeaturedEvents events, ILibraryManager library, ISessionManager sessions, IUserManager users, ILogger<EventClock> logger)
+    public EventClock(FeaturedEvents events, ILibraryManager library, ISessionManager sessions, IUserManager users, ILogger<EventClock> logger, MediaBrowser.Common.Configuration.IApplicationPaths paths)
     {
+        _paths = paths;
         _events = events;
         _library = library;
         _sessions = sessions;
@@ -105,6 +112,19 @@ public sealed class EventClock : IHostedService, IDisposable
     private async Task StepAllAsync()
     {
         {
+            // Events saved on a Live TV channel before it went on its copy (or before the copy existed) move first.
+            foreach (var featured in _events.All)
+            {
+                try
+                {
+                    await MoveToCopyAsync(featured).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Events: {Event} couldn't be moved to its \"En vivo\" channel", featured.Title);
+                }
+            }
+
             var now = DateTimeOffset.UtcNow;
             var all = _events.All;
             var counting = FeaturedEvents.OnePerChannel(all.Where(e => e.ShownAt(now)), now).Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
@@ -155,6 +175,32 @@ public sealed class EventClock : IHostedService, IDisposable
         {
             await RemoveUnlockedAsync(featured.Id).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Moves an event on a portal Live TV channel to the channel's "En vivo" copy (<see cref="LiveCopies"/>), its picture
+    /// off the Live TV channel first; the next step puts it on the copy. Nothing for any other event.
+    /// </summary>
+    private async Task MoveToCopyAsync(FeaturedEvent featured)
+    {
+        var now = DateTime.UtcNow;
+        if (_library.GetItemById(featured.ChannelItemId) is not MediaBrowser.Controller.LiveTv.LiveTvChannel channel
+            || (_copyLooked.TryGetValue(featured.Id, out var at) && now - at < CopyLookEvery)
+            || Plugin.Instance?.Configuration is not { } config)
+        {
+            return;
+        }
+
+        _copyLooked[featured.Id] = now;
+        if (LiveCopies.Of(_library, Recent.RecentLibraries.LiveRoot(config, _paths.DataPath), channel) is not { } copy)
+        {
+            return;
+        }
+
+        await PutPictureAsync(featured, false, DateTimeOffset.UtcNow).ConfigureAwait(false);
+        _events.Update(featured.Id, e => e with { ChannelItemId = copy.Id, Channel = copy.Name, Applied = false });
+        _copyLooked.TryRemove(featured.Id, out _);
+        _logger.LogInformation("Events: {Event} moved from Live TV to the \"En vivo\" copy of {Channel}, which everyone sees", featured.Title, channel.Name);
     }
 
     // The events whose channel item is gone, already said in the log.
