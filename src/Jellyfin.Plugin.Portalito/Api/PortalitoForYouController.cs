@@ -107,8 +107,8 @@ public class PortalitoForYouController : ControllerBase
 
     /// <summary>
     /// The featured events showing now for <paramref name="user"/>, as their channels' items under the events' titles and
-    /// lines (the picture is on the channel item while the event shows, <see cref="Events.EventClock"/>). None for someone
-    /// without live TV, or for a channel they can't see.
+    /// lines (the picture is on the channel item while the event shows, <see cref="Events.EventClock"/>). Only those on a
+    /// channel they can see (<see cref="Events.EventClock.CanSee"/>).
     /// </summary>
     private List<BaseItemDto> SafeEventItems(Jellyfin.Database.Implementations.Entities.User user)
     {
@@ -127,11 +127,6 @@ public class PortalitoForYouController : ControllerBase
     private List<BaseItemDto> EventItems(Jellyfin.Database.Implementations.Entities.User user)
     {
         var list = new List<BaseItemDto>();
-        if (!Jellyfin.Data.UserEntityExtensions.HasPermission(user, Jellyfin.Database.Implementations.Enums.PermissionKind.EnableLiveTvAccess))
-        {
-            return list;
-        }
-
         var options = new DtoOptions
         {
             Fields = new[] { ItemFields.PrimaryImageAspectRatio, ItemFields.Overview },
@@ -140,7 +135,7 @@ public class PortalitoForYouController : ControllerBase
         };
         foreach (var featured in _events.Shown(DateTimeOffset.UtcNow, user.Username))
         {
-            if (_library.GetItemById(featured.ChannelItemId) is not { } channel || !channel.IsVisible(user))
+            if (_library.GetItemById(featured.ChannelItemId) is not { } channel || !Events.EventClock.CanSee(user, channel))
             {
                 continue;
             }

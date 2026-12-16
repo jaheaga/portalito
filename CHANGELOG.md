@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.16.3 — 2026-12-16
+
+### Fixed
+
+- **Featured events show for everyone who can see their channel.** Destacados' events and their start notice went only
+  to people with Live TV access, a rule from when events were on Live TV channels; an event on a channel of an "En
+  vivo" library (most of them) was hidden from everyone else. Live TV access is now asked only for a Live TV channel;
+  otherwise the person must be able to see the channel, its library included.
+
 ## 1.3.16.2 — 2026-12-16
 
 ### Fixed
