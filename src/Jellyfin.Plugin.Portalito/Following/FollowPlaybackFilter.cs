@@ -82,11 +82,11 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
                 {
                     await PrepareForPageAsync(item, context.HttpContext.RequestAborted).ConfigureAwait(false);
                 }
-                else if (item.Path is { } path)
+                else if (item.Path is not null)
                 {
                     // An episode prepared before may still lack its subtitles (a fetch that failed or was too slow):
                     // looked for again without holding up the page. Once found or settled it's a lookup in memory.
-                    _subtitles.EnsureInBackground(path);
+                    _preparer.CompleteSubtitlesInBackground(item);
                 }
             }
 

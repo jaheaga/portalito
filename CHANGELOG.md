@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.16.2 — 2026-12-16
+
+### Fixed
+
+- **Subtitles fetched when an episode's page opens show on that page.** Since 1.3.16.1 opening a "Siguiendo" episode's
+  page fetches subtitles it's missing, but Jellyfin only lists the files beside a .strm when it reads the episode, so
+  they showed up only after pressing play. Now the episode is read again once its subtitle files are there and not
+  yet listed (at most once per episode every 12 hours; a failed read is tried again after 10 minutes).
+
 ## 1.3.16.1 — 2026-12-15
 
 ### Fixed

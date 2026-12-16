@@ -24,6 +24,13 @@ public sealed class EpisodePreparer
     // Clients fetch an episode several times as its page opens: one preparation each, shared.
     private readonly SingleFlight _flights = new();
 
+    // Episodes read again for subtitle files they didn't list, with when they may be read again for that: after
+    // ListedFor once a re-read ran (a file Jellyfin won't take doesn't make every page open read the episode again),
+    // after RetryAfter when it failed (a slow CDN).
+    private static readonly TimeSpan ListedFor = TimeSpan.FromHours(12);
+    private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(10);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, DateTime> _relisted = new();
+
     private readonly Channels.TrackStore? _tracks;
     private readonly MediaBrowser.Controller.Persistence.IMediaStreamRepository? _streams;
 
@@ -100,6 +107,77 @@ public sealed class EpisodePreparer
         }
     }
 
+    /// <summary>
+    /// For an episode already prepared whose page is opened: fetches its subtitles if they're still missing (a fetch
+    /// that failed or was too slow), then has Jellyfin read the episode again when files beside it aren't among its
+    /// tracks -- Jellyfin only reads a .strm's folder when it reads the episode, so files written after that stayed off
+    /// its page until someone pressed play (production, 2026-12-16). Without waiting; never throws.
+    /// </summary>
+    public void CompleteSubtitlesInBackground(BaseItem episode)
+    {
+        if (episode.Path is not { } path)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _subtitles.EnsureAsync(path, CancellationToken.None).ConfigureAwait(false);
+                if (!Unlisted(episode.GetMediaStreams(), FollowSubtitles.Beside(path)))
+                {
+                    return;
+                }
+
+                if (_relisted.TryGetValue(episode.Id, out var notBefore) && DateTime.UtcNow < notBefore)
+                {
+                    return;
+                }
+
+                // Its own key, not the preparation's: joining a preparation that filled the episode from the kept
+                // tracks would skip the folder read this is for.
+                await _flights.RunAsync("subtitles:" + episode.Id.ToString("N"), async () =>
+                {
+                    try
+                    {
+                        await ReadAgainAsync(episode).ConfigureAwait(false);
+                        _relisted[episode.Id] = DateTime.UtcNow + ListedFor;
+                        _logger.LogInformation("Siguiendo: {Episode} read again for its subtitle files", path);
+                        Keep(episode);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        _relisted[episode.Id] = DateTime.UtcNow + RetryAfter;
+                        _logger.LogWarning("Siguiendo: couldn't read {Episode} again for its subtitles ({Reason}); tried again later", path, ex.Message);
+                    }
+
+                    return true;
+                }, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                _logger.LogDebug("Siguiendo: subtitles for {Episode} not completed ahead ({Reason})", path, ex.Message);
+            }
+        });
+    }
+
+    /// <summary>Whether a subtitle file in <paramref name="files"/> isn't among <paramref name="streams"/>' external tracks.</summary>
+    internal static bool Unlisted(IEnumerable<MediaStream> streams, IEnumerable<string> files)
+    {
+        var listed = new HashSet<string>(
+            streams.Where(s => s.IsExternal && s.Path is not null).Select(s => Path.GetFileName(s.Path!)),
+            StringComparer.OrdinalIgnoreCase);
+        return files.Any(f => !listed.Contains(Path.GetFileName(f)));
+    }
+
+    // What Jellyfin does to a .strm at playback (MediaSourceManager.GetPlaybackMediaSources); a fresh directory
+    // service, so it sees the subtitle files just written.
+    private Task ReadAgainAsync(BaseItem episode)
+        => episode.RefreshMetadata(
+            new MetadataRefreshOptions(new DirectoryService(_fileSystem)) { EnableRemoteContentProbe = true, MetadataRefreshMode = MetadataRefreshMode.FullRefresh },
+            CancellationToken.None);
+
     private async Task<bool> FillFromKeptAsync(BaseItem episode, string contentId)
     {
         if (_tracks is null || _streams is null)
@@ -149,11 +227,7 @@ public sealed class EpisodePreparer
         await _subtitles.EnsureAsync(episode.Path, CancellationToken.None).ConfigureAwait(false);
         try
         {
-            // What Jellyfin does to a .strm at playback (MediaSourceManager.GetPlaybackMediaSources); a fresh directory
-            // service, so it sees the subtitle files just written.
-            await episode.RefreshMetadata(
-                new MetadataRefreshOptions(new DirectoryService(_fileSystem)) { EnableRemoteContentProbe = true, MetadataRefreshMode = MetadataRefreshMode.FullRefresh },
-                CancellationToken.None).ConfigureAwait(false);
+            await ReadAgainAsync(episode).ConfigureAwait(false);
             var streams = episode.GetMediaStreams();
             if (NeedsPreparing(episode.Path, streams))
             {
