@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Plugin.Portalito.Catalog;
 using MediaBrowser.Controller.Channels;
 using MediaBrowser.Controller.Entities;
@@ -26,10 +27,12 @@ namespace Jellyfin.Plugin.Portalito.Channels;
 /// search by), nor given its season number when the listing has none (the episode list keeps an episode only under the
 /// season whose number it carries), until the metadata refresh it queues for it runs, seconds later.
 ///
-/// So on those two calls, for a portal or IPTV series, each season with no saved episodes is listed through the
-/// channel (what opening it does), and its seasons and episodes are linked to the series, with the values that refresh
-/// sets. A series is looked at once per <see cref="Recheck"/>, so the cost is paid by the first request only. The wait
-/// is capped at <see cref="MaxWait"/>; past it the request goes on with whatever is saved by then.
+/// So on those two calls, for a portal series, each season with no saved episodes is listed through the channel (what
+/// opening it does, as the calling user, so it shares their listing cache), and its seasons and episodes are linked to
+/// the series. A series filled successfully isn't looked at again for <see cref="Recheck"/>, so the cost is paid by
+/// the first request only; a request arriving during a fill waits for it. The wait is capped at <see cref="MaxWait"/>;
+/// past it the request goes on with whatever is saved by then. (IPTV series are plain folders to Jellyfin, which the
+/// <c>/Shows</c> calls don't accept, so they aren't concerned.)
 /// </summary>
 public sealed class SeriesEpisodesFilter : IAsyncActionFilter
 {
@@ -38,40 +41,47 @@ public sealed class SeriesEpisodesFilter : IAsyncActionFilter
     private static readonly TimeSpan SettleWait = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan SettlePoll = TimeSpan.FromMilliseconds(500);
 
-    private readonly ILibraryManager _library;
-    private readonly IChannelManager _channels;
-    private readonly ILogger<SeriesEpisodesFilter> _logger;
+    // A season count that stays at zero this long is taken as a series with nothing to save, not one still saving.
+    private static readonly TimeSpan EmptyAfter = TimeSpan.FromSeconds(2);
+
     // Static: MVC makes a new filter for every request (Filters.Add<T>), and these must outlive one.
     private static readonly SingleFlight Flights = new();
-    private static readonly ConcurrentDictionary<Guid, DateTime> Checked = new();
+    private static readonly ConcurrentDictionary<Guid, DateTime> Filled = new();
 
-    public SeriesEpisodesFilter(ILibraryManager library, IChannelManager channels, ILogger<SeriesEpisodesFilter> logger)
+    private readonly ILibraryManager _library;
+    private readonly IChannelManager _channels;
+    private readonly IUserManager _users;
+    private readonly ILogger<SeriesEpisodesFilter> _logger;
+
+    public SeriesEpisodesFilter(ILibraryManager library, IChannelManager channels, IUserManager users, ILogger<SeriesEpisodesFilter> logger)
     {
         _library = library;
         _channels = channels;
+        _users = users;
         _logger = logger;
     }
 
     public async Task OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
     {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(context.HttpContext.RequestAborted);
         try
         {
             if (SeriesArgument(context.ActionDescriptor as ControllerActionDescriptor) is { } argument
                 && context.ActionArguments.TryGetValue(argument, out var raw) && raw is Guid seriesId && !seriesId.Equals(Guid.Empty)
-                && !RecentlyChecked(seriesId, DateTime.UtcNow)
-                && _library.GetItemById(seriesId) is Folder series
+                && !RecentlyFilled(seriesId, DateTime.UtcNow)
+                && _library.GetItemById(seriesId) is Series series
                 && IsChannelSeries(series, FeaturedSortFilter.ChannelId(_library)))
             {
-                using var wait = CancellationTokenSource.CreateLinkedTokenSource(context.HttpContext.RequestAborted);
+                var user = Following.FollowPlaybackFilter.Caller(context, _users);
                 wait.CancelAfter(MaxWait);
-                await Flights.RunAsync(seriesId.ToString("N"), () => FillAsync(series), wait.Token).ConfigureAwait(false);
+                await Flights.RunAsync(seriesId.ToString("N"), () => FillAsync(series, user), wait.Token).ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (!context.HttpContext.RequestAborted.IsCancellationRequested)
+        catch (OperationCanceledException) when (wait.IsCancellationRequested && !context.HttpContext.RequestAborted.IsCancellationRequested)
         {
             _logger.LogInformation("Series episodes: still saving after {Seconds} s; answering with what's saved", MaxWait.TotalSeconds);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
+        catch (Exception ex) when (ex is not OutOfMemoryException && !context.HttpContext.RequestAborted.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Series episodes: couldn't save the series' episodes first; answering with what's saved");
         }
@@ -83,44 +93,41 @@ public sealed class SeriesEpisodesFilter : IAsyncActionFilter
     internal static string? SeriesArgument(ControllerActionDescriptor? action)
         => action is { ControllerName: "TvShows", ActionName: "GetEpisodes" or "GetNextUp" } ? "seriesId" : null;
 
-    /// <summary>Whether <paramref name="item"/> is a portal or IPTV series folder of this channel.</summary>
+    /// <summary>Whether <paramref name="item"/> is a portal series of this channel.</summary>
     internal static bool IsChannelSeries(BaseItem? item, Guid channelId)
-        => item is Folder
+        => item is Series
            && item.ChannelId.Equals(channelId)
            && VodItemId.TryParse(item.ExternalId, out var id)
-           && id.Kind is VodItemKind.Show or VodItemKind.XtreamShow;
+           && id.Kind == VodItemKind.Show;
 
-    /// <summary>Whether the series was looked at within <see cref="Recheck"/>; if not, marks it as looked at now.</summary>
-    internal static bool RecentlyChecked(Guid seriesId, DateTime now)
+    /// <summary>Whether the series was filled successfully within <see cref="Recheck"/>.</summary>
+    internal static bool RecentlyFilled(Guid seriesId, DateTime now)
+        => Filled.TryGetValue(seriesId, out var at) && now - at < Recheck;
+
+    /// <summary>Records a successful fill, so the series isn't looked at again for <see cref="Recheck"/>.</summary>
+    internal static void MarkFilled(Guid seriesId, DateTime now)
     {
-        if (Checked.TryGetValue(seriesId, out var at) && now - at < Recheck)
+        Filled[seriesId] = now;
+        if (Filled.Count > 5000)
         {
-            return true;
-        }
-
-        Checked[seriesId] = now;
-        if (Checked.Count > 5000)
-        {
-            foreach (var old in Checked.Where(p => now - p.Value >= Recheck).Select(p => p.Key).ToList())
+            foreach (var old in Filled.Where(p => now - p.Value >= Recheck).Select(p => p.Key).ToList())
             {
-                Checked.TryRemove(old, out _);
+                Filled.TryRemove(old, out _);
             }
         }
-
-        return false;
     }
 
-    private async Task<bool> FillAsync(Folder series)
+    private async Task<bool> FillAsync(Series series, User? user)
     {
         // Not the request's token: another request may be waiting on the same fill, and a fill cut short is redone anyway.
         var seriesKey = series.GetPresentationUniqueKey();
-        var seasons = (await ListAsync(series).ConfigureAwait(false)).OfType<Season>().ToList();
+        var seasons = (await ListAsync(series, user).ConfigureAwait(false)).OfType<Season>().ToList();
         int listed = 0;
         foreach (var season in seasons)
         {
-            if (_library.GetItemList(new InternalItemsQuery { ParentId = season.Id, Limit = 1 }).Count == 0)
+            if (CountChildren(season) == 0)
             {
-                await ListAsync(season).ConfigureAwait(false);
+                await ListAsync(season, user).ConfigureAwait(false);
                 listed++;
             }
         }
@@ -130,17 +137,36 @@ public sealed class SeriesEpisodesFilter : IAsyncActionFilter
         // saving the episodes (local test, 2026-12-15: a listing said 0, and 138 episodes were saved over the next half
         // second; a 15-season series had 55 of its 192 episodes when the listings returned). So the episodes are counted
         // until the count holds still.
-        var episodes = listed > 0 ? await SettledEpisodesAsync(seasons).ConfigureAwait(false) : ChildrenOf(seasons);
+        if (listed > 0)
+        {
+            await SettleAsync(seasons).ConfigureAwait(false);
+        }
 
         int linked = 0;
         foreach (var season in seasons)
         {
-            linked += await LinkAsync(season, series, seriesKey, null).ConfigureAwait(false);
-        }
+            // The shared instance, not a query's copy: Jellyfin's refresh changes that one, and saving a stale copy
+            // over its work would undo it.
+            var changed = new List<BaseItem>();
+            var current = _library.GetItemById(season.Id) as Season ?? season;
+            if (Link(current, series, seriesKey, null))
+            {
+                changed.Add(current);
+            }
 
-        foreach (var episode in episodes)
-        {
-            linked += await LinkAsync(episode, series, seriesKey, seasons.Find(s => s.Id.Equals(episode.ParentId))).ConfigureAwait(false);
+            foreach (var id in _library.GetItemIds(new InternalItemsQuery { ParentId = season.Id }))
+            {
+                if (_library.GetItemById(id) is Episode episode && Link(episode, series, seriesKey, current))
+                {
+                    changed.Add(episode);
+                }
+            }
+
+            if (changed.Count > 0)
+            {
+                await _library.UpdateItemsAsync(changed, season, ItemUpdateType.MetadataEdit, CancellationToken.None).ConfigureAwait(false);
+                linked += changed.Count;
+            }
         }
 
         if (listed > 0 || linked > 0)
@@ -153,42 +179,43 @@ public sealed class SeriesEpisodesFilter : IAsyncActionFilter
                 linked);
         }
 
+        MarkFilled(series.Id, DateTime.UtcNow);
         return true;
     }
 
-    private List<Episode> ChildrenOf(IReadOnlyList<Season> seasons)
-        => seasons.SelectMany(s => _library.GetItemList(new InternalItemsQuery { ParentId = s.Id })).OfType<Episode>().ToList();
+    private int CountChildren(Folder folder) => _library.GetItemIds(new InternalItemsQuery { ParentId = folder.Id }).Count;
 
-    /// <summary>The seasons' saved episodes once their count holds still over one poll, waiting up to <see cref="SettleWait"/>.</summary>
-    private async Task<List<Episode>> SettledEpisodesAsync(IReadOnlyList<Season> seasons)
+    /// <summary>
+    /// Waits, up to <see cref="SettleWait"/>, until the seasons' episode count holds still over one poll -- at a count
+    /// above zero, or at zero for <see cref="EmptyAfter"/> (a series the portal lists no episodes for).
+    /// </summary>
+    private async Task SettleAsync(IReadOnlyList<Season> seasons)
     {
-        var episodes = ChildrenOf(seasons);
-        var until = DateTime.UtcNow + SettleWait;
-        while (DateTime.UtcNow < until)
+        var started = DateTime.UtcNow;
+        var count = seasons.Sum(CountChildren);
+        while (DateTime.UtcNow - started < SettleWait)
         {
             await Task.Delay(SettlePoll).ConfigureAwait(false);
-            var now = ChildrenOf(seasons);
-            if (now.Count > 0 && now.Count == episodes.Count)
+            var now = seasons.Sum(CountChildren);
+            if (now == count && (now > 0 || DateTime.UtcNow - started >= EmptyAfter))
             {
-                return now;
+                return;
             }
 
-            episodes = now;
+            count = now;
         }
-
-        return episodes;
     }
 
     /// <summary>
-    /// Links a season or episode the channel just saved to its series, which the series-wide queries search by. Jellyfin
-    /// does it in the metadata refresh it queues for each new channel item, seconds later; the same values are set here.
-    /// Returns 1 when the item was changed, else 0.
+    /// Links a season or episode the channel just saved to its series (and an episode to its season), which the
+    /// series-wide queries search by -- what Jellyfin's queued refresh does seconds later, plus the episode's season
+    /// number when the listing left it out. Returns whether the item changed.
     /// </summary>
-    private static async Task<int> LinkAsync(BaseItem item, Folder series, string seriesKey, Season? season)
+    internal static bool Link(BaseItem item, Series series, string seriesKey, Season? season)
     {
         if (!NeedsLink(item, series.Id, seriesKey, season?.Id, season?.IndexNumber))
         {
-            return 0;
+            return false;
         }
 
         switch (item)
@@ -216,8 +243,7 @@ public sealed class SeriesEpisodesFilter : IAsyncActionFilter
                 break;
         }
 
-        await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, CancellationToken.None).ConfigureAwait(false);
-        return 1;
+        return true;
     }
 
     /// <summary>
@@ -235,10 +261,10 @@ public sealed class SeriesEpisodesFilter : IAsyncActionFilter
         _ => false,
     };
 
-    private async Task<IReadOnlyList<BaseItem>> ListAsync(Folder folder)
+    private async Task<IReadOnlyList<BaseItem>> ListAsync(Folder folder, User? user)
     {
         var result = await _channels.GetChannelItemsInternal(
-            new InternalItemsQuery { ChannelIds = new[] { folder.ChannelId }, ParentId = folder.Id, EnableTotalRecordCount = false },
+            new InternalItemsQuery(user) { ChannelIds = new[] { folder.ChannelId }, ParentId = folder.Id, EnableTotalRecordCount = false },
             new Progress<double>(),
             CancellationToken.None).ConfigureAwait(false);
         return result.Items;

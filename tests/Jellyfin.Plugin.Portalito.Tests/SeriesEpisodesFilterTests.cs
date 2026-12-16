@@ -22,10 +22,11 @@ public sealed class SeriesEpisodesFilterTests
     }
 
     [Fact]
-    public void Portal_and_iptv_series_of_this_channel_are_filled_and_nothing_else()
+    public void Portal_series_of_this_channel_are_filled_and_nothing_else()
     {
         Assert.True(SeriesEpisodesFilter.IsChannelSeries(new Series { ChannelId = Channel, ExternalId = VodItemId.Show("123").ToString() }, Channel));
-        Assert.True(SeriesEpisodesFilter.IsChannelSeries(new Series { ChannelId = Channel, ExternalId = VodItemId.XtreamShow("77").ToString() }, Channel));
+        Assert.False(SeriesEpisodesFilter.IsChannelSeries(new Folder { ChannelId = Channel, ExternalId = VodItemId.XtreamShow("77").ToString() }, Channel)); // a plain folder to Jellyfin
+        Assert.False(SeriesEpisodesFilter.IsChannelSeries(new Folder { ChannelId = Channel, ExternalId = VodItemId.Show("123").ToString() }, Channel));
 
         Assert.False(SeriesEpisodesFilter.IsChannelSeries(new Series { ChannelId = Guid.NewGuid(), ExternalId = VodItemId.Show("123").ToString() }, Channel));
         Assert.False(SeriesEpisodesFilter.IsChannelSeries(new Series { ChannelId = Channel, ExternalId = VodItemId.ShowSeason("123").ToString() }, Channel));
@@ -34,15 +35,36 @@ public sealed class SeriesEpisodesFilterTests
     }
 
     [Fact]
-    public void A_series_is_looked_at_once_per_recheck_window()
+    public void A_series_counts_as_filled_only_after_a_successful_fill_and_for_the_recheck_window()
     {
         var series = Guid.NewGuid();
         var now = new DateTime(2026, 12, 15, 21, 16, 30, DateTimeKind.Utc);
 
-        Assert.False(SeriesEpisodesFilter.RecentlyChecked(series, now));
-        Assert.True(SeriesEpisodesFilter.RecentlyChecked(series, now.AddSeconds(1)));
-        Assert.True(SeriesEpisodesFilter.RecentlyChecked(series, now + SeriesEpisodesFilter.Recheck - TimeSpan.FromSeconds(1)));
-        Assert.False(SeriesEpisodesFilter.RecentlyChecked(series, now + SeriesEpisodesFilter.Recheck));
+        Assert.False(SeriesEpisodesFilter.RecentlyFilled(series, now)); // asking doesn't mark it
+        Assert.False(SeriesEpisodesFilter.RecentlyFilled(series, now));
+
+        SeriesEpisodesFilter.MarkFilled(series, now);
+        Assert.True(SeriesEpisodesFilter.RecentlyFilled(series, now + SeriesEpisodesFilter.Recheck - TimeSpan.FromSeconds(1)));
+        Assert.False(SeriesEpisodesFilter.RecentlyFilled(series, now + SeriesEpisodesFilter.Recheck));
+    }
+
+    [Fact]
+    public void Linking_an_episode_sets_its_series_season_and_missing_season_number()
+    {
+        var series = new Series { Id = Guid.NewGuid(), Name = "Show" };
+        var season = new Season { Id = Guid.NewGuid(), Name = "Temporada 2", IndexNumber = 2 };
+        var episode = new Episode();
+
+        Assert.True(SeriesEpisodesFilter.Link(episode, series, "key", season));
+        Assert.Equal(series.Id, episode.SeriesId);
+        Assert.Equal("key", episode.SeriesPresentationUniqueKey);
+        Assert.Equal(season.Id, episode.SeasonId);
+        Assert.Equal(2, episode.ParentIndexNumber);
+        Assert.False(SeriesEpisodesFilter.Link(episode, series, "key", season)); // nothing left to change
+
+        var numbered = new Episode { ParentIndexNumber = 5 };
+        SeriesEpisodesFilter.Link(numbered, series, "key", season);
+        Assert.Equal(5, numbered.ParentIndexNumber); // the channel's own number is kept
     }
 
     [Fact]
