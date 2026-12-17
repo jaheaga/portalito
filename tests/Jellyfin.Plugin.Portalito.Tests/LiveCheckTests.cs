@@ -192,6 +192,7 @@ public sealed class LiveCheckTests
 
             Assert.False(all["x1"].Hidden);
             Assert.True(all["x2"].Hidden);
+            Assert.Equal(new[] { "x2" }, LiveCheckStore.HiddenIn(data)); // what the "En vivo" sync reads
         }
         finally
         {

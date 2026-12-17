@@ -43,7 +43,7 @@ public sealed record LiveCheckEntry
 
 /// <summary>
 /// The live channels' check results (<c>portalito/live-checks.json</c> under Jellyfin's data folder), by channel code.
-/// The rules, from the Pluto TV plugin: a channel is hidden after <see cref="FailuresToHide"/> failed checks in a row, or
+/// The rules, from the Pluto TV plugin: a channel is hidden after <see cref="FailuresToHide"/> failed checks in a row,
 /// whatever the failure (a missing playlist too: the proxy answers 404 for a CDN's bad moment); a check that works brings it back; an unknown outcome changes
 /// nothing. Written whole, through a temporary file.
 /// </summary>
@@ -175,13 +175,6 @@ public sealed class LiveCheckStore
         if (_entries is null)
         {
             var file = Read(_path);
-
-            // 1.3.18.0 hid on one check (a 404, an ended list); since 1.3.18.1 it takes two in a row.
-            foreach (var (code, entry) in file.Channels.Where(p => p.Value.Hidden && p.Value.Failures < FailuresToHide).ToList())
-            {
-                file.Channels[code] = entry with { Hidden = false };
-            }
-
             _entries = file.Channels;
             _portalRound ??= file.PortalRound;
         }
@@ -205,6 +198,14 @@ public sealed class LiveCheckStore
             if (File.Exists(path) && JsonSerializer.Deserialize<StoreFile>(File.ReadAllText(path), Json) is { } file)
             {
                 file.Channels = new Dictionary<string, LiveCheckEntry>(file.Channels ?? new(), StringComparer.Ordinal);
+
+                // 1.3.18.0 hid on one check (a 404, an ended list); since 1.3.18.1 it takes two in a row. Here, so the
+                // sync's HiddenIn and the store read the same.
+                foreach (var (code, entry) in file.Channels.Where(p => p.Value.Hidden && p.Value.Failures < FailuresToHide).ToList())
+                {
+                    file.Channels[code] = entry with { Hidden = false };
+                }
+
                 return file;
             }
         }
