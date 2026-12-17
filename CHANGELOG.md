@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.19.2 — 2026-12-17
+
+### Changed
+
+- **A channel's live picture is on all its copies.** The card drawn for a main feed (`LiveThumbChannels`) now goes on
+  every file of the same broadcast: the same channel in other "En vivo" rows, and its backup feeds for the same
+  country ("WIN Sports HD" beside "WIN Sports COL HD", "… #2") -- not another country's feed, whose programmes differ,
+  nor channels on air only during matches. Each file's logo cards are kept aside and come back together.
+
+### Fixed
+
+- **Card images listed as photos at the head of a live row.** A channel written back into its folder (one the first
+  live checks hid) got its two card images listed as photos too, newest of all, so they led the row ("Teleislas
+  [portalito-…]"). The "En vivo" sync and "Hoy en vivo" now take such photos out of the index after each scan (the
+  files stay: they're the channel's images).
+
 ## 1.3.19.1 — 2026-12-17
 
 ### Changed

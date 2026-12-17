@@ -1953,6 +1953,11 @@ public sealed class RecentSyncTask : IScheduledTask
             await host.ScanAsync(library, new DirectoryService(_fileSystem), cancellationToken).ConfigureAwait(false);
         }
 
+        if (LiveFiles.RemoveCardPhotos(_library, library) is > 0 and var photos)
+        {
+            _logger.LogInformation("Novedades: {Library}: {Count} channel card images listed as photos taken out", target.Spec.Name, photos);
+        }
+
         _logger.LogInformation(
             "Novedades: {Library} holds {Channels} live channels from {Folder}{Changed}; {Users} users updated",
             target.Spec.Name,

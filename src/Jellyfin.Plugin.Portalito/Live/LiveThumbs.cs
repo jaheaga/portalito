@@ -108,22 +108,65 @@ public sealed partial class LiveThumbs
         => guide.FirstOrDefault(p => p.Start <= now && now < p.End && p.Title.Length > 0).Title;
 
     /// <summary>
-    /// Draws <paramref name="channel"/>'s card from <paramref name="segment"/> (the start of its newest segment) and puts it
-    /// in place of its logo cards. Returns whether it did; never throws but on cancellation.
+    /// Every channel file of the "En vivo" folders under <paramref name="liveRoot"/>, a channel in several folders once per
+    /// folder ("Hoy en vivo" left out: its files are events). The stem is the file's path without extension.
     /// </summary>
-    public async Task<bool> DrawAsync(LiveChannelFile channel, byte[] segment, string liveRoot, string dataPath, CancellationToken cancellationToken)
+    public static IReadOnlyList<LiveCardFile> AllFiles(string liveRoot)
+    {
+        if (!Directory.Exists(liveRoot))
+        {
+            return Array.Empty<LiveCardFile>();
+        }
+
+        return Directory.EnumerateDirectories(liveRoot)
+            .Where(d => Path.GetFileName(d) != RecentLibraries.TodayFolder)
+            .OrderBy(d => d, StringComparer.Ordinal)
+            .SelectMany(d => Directory.EnumerateFiles(d, "*.strm").OrderBy(f => f, StringComparer.Ordinal).Select(f =>
+            {
+                var stem = Path.GetFileNameWithoutExtension(f);
+                return FollowFiles.ShowIdOfFolder(stem) is { } code
+                    ? new LiveCardFile(code, LiveCheckTask.ChannelName(stem), Path.GetFileName(d), Path.Combine(d, stem))
+                    : null;
+            }))
+            .OfType<LiveCardFile>()
+            .ToList();
+    }
+
+    /// <summary>
+    /// The files showing the same broadcast as <paramref name="main"/>, which get its card: its own copies in every folder,
+    /// and its backups -- feeds of the same channel (<see cref="ChannelKey"/>) for the same country ("WIN Sports HD" with
+    /// "WIN Sports COL HD", "… #2"), not another country's ("ESPN 2 · AR", whose programmes differ) nor channels on air
+    /// only during matches.
+    /// </summary>
+    public static IReadOnlyList<LiveCardFile> SameBroadcast(IReadOnlyList<LiveCardFile> files, LiveChannelFile main)
+    {
+        var key = ChannelKey(main.Name);
+        var foreign = Foreign(main.Name);
+        return files
+            .Where(f => f.Code == main.Code
+                        || (ChannelKey(f.Name) == key && Foreign(f.Name) == foreign && !new LiveChannelFile(f.Code, f.Name, f.Folder, string.Empty).EventsOnly))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Draws <paramref name="channel"/>'s card from <paramref name="segment"/> (the start of its newest segment) and puts it
+    /// in place of the logo cards of every file of the same broadcast (<see cref="SameBroadcast"/>), each file's logo cards
+    /// kept aside first. Returns whether it did; never throws but on cancellation.
+    /// </summary>
+    public async Task<bool> DrawAsync(LiveChannelFile channel, byte[] segment, IReadOnlyList<LiveCardFile> files, string dataPath, CancellationToken cancellationToken)
     {
         try
         {
-            var (square, wide, strm) = Files(liveRoot, channel);
-            if (!File.Exists(strm) || await FrameAsync(segment, cancellationToken).ConfigureAwait(false) is not { } frame)
+            var targets = SameBroadcast(files, channel);
+            var own = targets.FirstOrDefault(f => f.Code == channel.Code);
+            if (own is null || await FrameAsync(segment, cancellationToken).ConfigureAwait(false) is not { } frame)
             {
                 return false;
             }
 
             // The logo: the one kept aside, else the channel's own card (no live picture yet).
-            var (keptSquare, keptWide) = Kept(dataPath, channel.Code);
-            var logoFile = File.Exists(keptSquare) ? keptSquare : square;
+            var (keptSquare, _) = Kept(dataPath, channel.Code);
+            var logoFile = File.Exists(keptSquare) ? keptSquare : own.Stem + ".jpg";
             var logo = File.Exists(logoFile) ? await File.ReadAllBytesAsync(logoFile, cancellationToken).ConfigureAwait(false) : null;
             var programme = await ProgrammeAsync(channel, dataPath, cancellationToken).ConfigureAwait(false);
             var squareCard = Collage.CollageRenderer.RenderLiveNow(frame, logo, programme, Collage.CollageRenderer.SquareSize, Collage.CollageRenderer.SquareSize);
@@ -133,21 +176,33 @@ public sealed partial class LiveThumbs
                 return false;
             }
 
-            // Drawn: the logo cards are kept aside now, once (the sync writes a channel's cards only when they're missing).
-            Directory.CreateDirectory(Path.GetDirectoryName(keptSquare)!);
-            if (!File.Exists(keptSquare) && File.Exists(square))
+            foreach (var file in targets)
             {
-                File.Copy(square, keptSquare);
+                var square = file.Stem + ".jpg";
+                var wide = file.Stem + LiveFiles.ThumbSuffix + ".jpg";
+                if (!File.Exists(file.Stem + ".strm"))
+                {
+                    continue;
+                }
+
+                // Drawn: this file's logo cards are kept aside now, once per channel (the sync writes cards only when missing).
+                var (fileSquare, fileWide) = Kept(dataPath, file.Code);
+                Directory.CreateDirectory(Path.GetDirectoryName(fileSquare)!);
+                if (!File.Exists(fileSquare) && File.Exists(square))
+                {
+                    File.Copy(square, fileSquare);
+                }
+
+                if (!File.Exists(fileWide) && File.Exists(wide))
+                {
+                    File.Copy(wide, fileWide);
+                }
+
+                await File.WriteAllBytesAsync(square, squareCard, cancellationToken).ConfigureAwait(false);
+                await File.WriteAllBytesAsync(wide, wideCard, cancellationToken).ConfigureAwait(false);
+                await RefreshAsync(file.Stem + ".strm", square, wide).ConfigureAwait(false);
             }
 
-            if (!File.Exists(keptWide) && File.Exists(wide))
-            {
-                File.Copy(wide, keptWide);
-            }
-
-            await File.WriteAllBytesAsync(square, squareCard, cancellationToken).ConfigureAwait(false);
-            await File.WriteAllBytesAsync(wide, wideCard, cancellationToken).ConfigureAwait(false);
-            await RefreshAsync(strm, square, wide).ConfigureAwait(false);
             return true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -158,11 +213,12 @@ public sealed partial class LiveThumbs
     }
 
     /// <summary>
-    /// Puts the logo cards back for every channel that has a live card and isn't in <paramref name="mains"/> any more, or
-    /// whose card is older than <see cref="Stale"/>. Returns the names put back. Never throws.
+    /// Puts the logo cards back on every file of a channel that has a live card and whose broadcast isn't pictured any more
+    /// (<paramref name="pictured"/>: the codes of the main feeds' broadcasts), or whose card is older than
+    /// <see cref="Stale"/>. Returns the names put back. Never throws.
     /// </summary>
     /// <param name="keep">Channels whose card stays however old (someone is watching: the check that draws it was skipped).</param>
-    public async Task<IReadOnlyList<string>> RestoreAsync(IReadOnlyList<LiveChannelFile> listed, IReadOnlyList<LiveChannelFile> mains, string liveRoot, string dataPath, DateTimeOffset now, IReadOnlySet<string>? keep = null)
+    public async Task<IReadOnlyList<string>> RestoreAsync(IReadOnlyList<LiveCardFile> files, IReadOnlySet<string> pictured, string dataPath, DateTimeOffset now, IReadOnlySet<string>? keep = null)
     {
         var restored = new List<string>();
         var folder = Path.Combine(dataPath, "portalito", "live-thumbs");
@@ -176,9 +232,9 @@ public sealed partial class LiveThumbs
             var code = Path.GetFileName(kept)[..^".logo.jpg".Length];
             try
             {
-                var channel = listed.FirstOrDefault(c => c.Code == code);
+                var copies = files.Where(f => f.Code == code).ToList();
                 var (keptSquare, keptWide) = Kept(dataPath, code);
-                if (channel is null)
+                if (copies.Count == 0)
                 {
                     // Not listed this time (a file being rewritten, a channel gone): kept, and dropped only weeks later.
                     if (now - File.GetLastWriteTimeUtc(keptSquare) > TimeSpan.FromDays(14))
@@ -190,23 +246,26 @@ public sealed partial class LiveThumbs
                     continue;
                 }
 
-                var (square, wide, strm) = Files(liveRoot, channel);
-                var fresh = File.Exists(square) && now - File.GetLastWriteTimeUtc(square) < Stale;
-                if (mains.Any(m => m.Code == code) && (fresh || keep?.Contains(code) == true))
+                var fresh = copies.Any(f => File.Exists(f.Stem + ".jpg") && now - File.GetLastWriteTimeUtc(f.Stem + ".jpg") < Stale);
+                if (pictured.Contains(code) && (fresh || keep?.Contains(code) == true))
                 {
                     continue;
                 }
 
-                File.Copy(keptSquare, square, overwrite: true);
-                if (File.Exists(keptWide))
+                foreach (var copy in copies)
                 {
-                    File.Copy(keptWide, wide, overwrite: true);
+                    File.Copy(keptSquare, copy.Stem + ".jpg", overwrite: true);
+                    if (File.Exists(keptWide))
+                    {
+                        File.Copy(keptWide, copy.Stem + LiveFiles.ThumbSuffix + ".jpg", overwrite: true);
+                    }
+
+                    await RefreshAsync(copy.Stem + ".strm", copy.Stem + ".jpg", copy.Stem + LiveFiles.ThumbSuffix + ".jpg").ConfigureAwait(false);
                 }
 
                 File.Delete(keptSquare);
                 File.Delete(keptWide);
-                await RefreshAsync(strm, square, wide).ConfigureAwait(false);
-                restored.Add(channel.Name);
+                restored.Add(copies[0].Name);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -220,19 +279,13 @@ public sealed partial class LiveThumbs
     // Another country's feed ("ESPN 2 · AR HD", "FOX SPORTS 1 USA") after the plain one.
     private static readonly HashSet<string> Countries = new(StringComparer.Ordinal) { "AR", "US", "USA", "MX", "ES", "PE", "EC", "UY", "CL", "BR", "VE", "PY", "BO" };
 
-    private static bool Foreign(string name) => RecentLibraries.MatchKey(name).Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(Countries.Contains);
+    internal static bool Foreign(string name) => RecentLibraries.MatchKey(name).Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(Countries.Contains);
 
     // Full HD first, then HD, then the rest.
     private static int Quality(string name)
     {
         var key = RecentLibraries.MatchKey(name);
         return key.Contains(" FHD ", StringComparison.Ordinal) ? 0 : key.Contains(" HD ", StringComparison.Ordinal) ? 1 : 2;
-    }
-
-    private static (string Square, string Wide, string Strm) Files(string liveRoot, LiveChannelFile channel)
-    {
-        var stem = Path.Combine(liveRoot, channel.Folder, FollowFiles.ShowFolder(channel.Name, channel.Code));
-        return (stem + ".jpg", stem + LiveFiles.ThumbSuffix + ".jpg", stem + ".strm");
     }
 
     /// <summary>Where a channel's logo cards are kept aside while its card shows a live picture.</summary>
@@ -415,3 +468,6 @@ public sealed partial class LiveThumbs
     [GeneratedRegex(@"#\s*\d+")]
     private static partial Regex Numbered();
 }
+
+/// <summary>One channel file of an "En vivo" folder: its code, name, folder, and path without extension.</summary>
+public sealed record LiveCardFile(string Code, string Name, string Folder, string Stem);
