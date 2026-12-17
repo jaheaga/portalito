@@ -138,6 +138,35 @@ public static partial class RecentLibraries
     /// <summary>The library of the live folder called <paramref name="folder"/>: "En vivo · Deportes".</summary>
     public static string LiveName(string folder) => "En vivo · " + folder;
 
+    /// <summary>The key of the "Hoy en vivo" library in the plan and in <c>DisabledLibraries</c>.</summary>
+    public const string TodayKey = "live__today"; // the double underscore: no folder's "live-" + slug key reads the same
+
+    /// <summary>
+    /// The folder of the "Hoy en vivo" library under <see cref="LiveRoot"/>. It starts like an IPTV folder
+    /// (<see cref="Live.IptvLive.FolderPrefix"/>) so no lookup for a portal channel's copy (<see cref="Events.LiveCopies"/>)
+    /// takes an event's file for the channel's, while an IPTV channel's event still plays like its channel; the double
+    /// underscore keeps it apart from every category's (<see cref="Slug"/> never starts with one).
+    /// </summary>
+    public const string TodayFolder = "iptv__hoy";
+
+    /// <summary>The stand-in "TV en vivo" folder of the "Hoy en vivo" plan entry: no folder of the portal's, no slug of its own.</summary>
+    public const string TodayLiveFolder = "∙";
+
+    /// <summary>
+    /// "Hoy en vivo": today's featured events (<see cref="Events.FeaturedEvents"/>) as a row of cards, right after "Para ti",
+    /// for the apps without the "Destacados" banner (Roku, the TV apps on the web client, Android TV's own app). The sync
+    /// creates and shares it; <see cref="Events.TodayRow"/> writes its files as events come and go.
+    /// </summary>
+    public static readonly MirrorLibrarySpec Today = new(
+        "Hoy en vivo",
+        MediaBrowser.Model.Entities.CollectionTypeOptions.homevideos,
+        "portalito-envivo-" + TodayFolder + ".txt",
+        Hidden: false,
+        new[] { "Video" });
+
+    /// <summary>The "Hoy en vivo" library's folder.</summary>
+    public static string TodayRoot(PluginConfiguration config, string dataPath) => Path.Combine(LiveRoot(config, dataPath), TodayFolder);
+
     /// <summary>
     /// The library a "TV en vivo" folder becomes: a home-videos library (Jellyfin shows its home row as wide cards, which
     /// suit channel logos), visible, with its own marker file.
@@ -623,6 +652,24 @@ public static partial class RecentLibraries
                 null,
                 spec.MarkerFile,
                 ForUser: user.Id));
+        }
+
+        // "Hoy en vivo" right after "Para ti" (owner decision 2026-12-17), whenever there are live libraries at all.
+        if (ParseLiveFolders(config.LiveLibraryFolders).Count > 0 || ParseIptvLiveFolders(config.IptvLiveLibraryFolders).Count > 0)
+        {
+            list.Add(new PlannedLibrary(
+                TodayKey,
+                Today.Name,
+                LibraryGroup.Live,
+                on && !disabled.Contains(TodayKey),
+                null,
+                Today,
+                TodayRoot(config, dataPath),
+                false,
+                null,
+                null,
+                Today.MarkerFile,
+                TodayLiveFolder));
         }
 
         // "Top 10 de hoy" right after (owner decision 2026-12-06).

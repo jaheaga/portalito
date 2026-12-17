@@ -240,6 +240,12 @@ public static class WholphinHome
             return new HomeLibrary(library.Id, HomeRowKind.Mixed, library.Name);
         }
 
+        // "Hoy en vivo" is for the apps without "Destacados"; Wholphin opens on the events already.
+        if (Has(RecentLibraries.Today.MarkerFile))
+        {
+            return new HomeLibrary(library.Id, HomeRowKind.Skip);
+        }
+
         if (Has("portalito-envivo-*.txt"))
         {
             return new HomeLibrary(library.Id, HomeRowKind.Live);

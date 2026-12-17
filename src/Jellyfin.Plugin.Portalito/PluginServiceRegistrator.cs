@@ -78,6 +78,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<Recent.BecauseYouWatched>();
         serviceCollection.AddSingleton<Events.FeaturedEvents>();
         serviceCollection.AddSingleton(_ => new Events.EventPictures());
+        serviceCollection.AddSingleton<Events.TodayRow>();
         serviceCollection.AddSingleton<Events.EventClock>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Events.EventClock>());
         serviceCollection.AddSingleton<Following.LocalTitles>();

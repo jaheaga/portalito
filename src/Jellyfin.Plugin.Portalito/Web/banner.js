@@ -164,6 +164,8 @@
     // ---- "Porque viste X" rows, after the new titles' rows ----
     var because = { at: 0, rows: null, loading: false };
     var NEW_ROWS = ['Series nuevas', 'Películas nuevas', 'Anime nuevo'];
+    // The events' own row, for the apps without this banner: here the banner shows them already.
+    var TODAY_ROW = 'Hoy en vivo';
     var RETRY_MS = 600000;
     // The "Destacados" titles last asked for: an empty or failed answer isn't asked again before RETRY_MS.
     var featured = { at: 0, empty: false };
@@ -177,6 +179,18 @@
         because = { at: 0, rows: null, loading: false };
         featured = { at: 0, empty: false };
         Array.prototype.forEach.call(document.querySelectorAll('.' + CLASS + ',.ptlBecause'), function (node) { node.parentNode.removeChild(node); });
+    }
+
+    // By the library's id in the row's title link (any title setting), else by its title.
+    function hideToday(sections) {
+        var ids = (window.ptlHome || {}).todayIds || [];
+        Array.prototype.forEach.call(sections.querySelectorAll('.verticalSection:not(.ptlBecause)'), function (section) {
+            if (section.style.display === 'none') { return; }
+            var link = section.querySelector('.sectionTitleContainer a[href]');
+            var href = link ? link.getAttribute('href').replace(/-/g, '') : '';
+            var title = section.querySelector('.sectionTitle');
+            if (ids.some(function (id) { return href.indexOf(id) >= 0; }) || (title && title.textContent.trim() === TODAY_ROW)) { section.style.display = 'none'; }
+        });
     }
 
     // Whether a home section is one of the new titles' rows: by its library's id in its title link, else by its title.
@@ -314,6 +328,7 @@
         var api = client();
         if (!sections || !api) { return; }
         forUser(api);
+        if ((window.ptlHome || {}).featured !== false) { hideToday(sections); }
         if ((window.ptlHome || {}).because !== false) {
             style();
             ensureBecause(api, sections);

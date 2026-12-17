@@ -193,7 +193,10 @@ public class PortalitoEventsController : ControllerBase
         => item.GetBaseItemKind() == BaseItemKind.Video
            && Plugin.Instance?.Configuration is { } config
            && item.Path is { Length: > 0 } path
-           && path.StartsWith(Recent.RecentLibraries.LiveRoot(config, _paths.DataPath) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+           && path.StartsWith(Recent.RecentLibraries.LiveRoot(config, _paths.DataPath) + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+
+           // Not an event's card in "Hoy en vivo": a copy of a channel, under the event's title.
+           && !path.StartsWith(Recent.RecentLibraries.TodayRoot(config, _paths.DataPath) + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 
     /// <summary>
     /// The first live channel whose name is one of <paramref name="names"/> (in their order, any case): a Live TV channel,

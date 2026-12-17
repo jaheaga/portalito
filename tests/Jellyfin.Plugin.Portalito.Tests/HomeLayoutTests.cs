@@ -210,8 +210,9 @@ public class HomeLayoutTests
     {
         var plan = RecentLibraries.Plan(new PluginConfiguration { TmdbApiKey = "k" }, Data, new[] { new ForYouUser(Guid.NewGuid(), "Ana") });
 
-        Assert.Equal(new[] { LibraryGroup.ForYou, LibraryGroup.Top }, plan.Take(2).Select(p => p.Group));
-        var top = plan[1];
+        // "Hoy en vivo" sits between them (the default settings have live rows).
+        Assert.Equal(new[] { RecentLibraries.ForYouKey(plan[0].ForUser!.Value), RecentLibraries.TodayKey, RecentLibraries.TopKey }, plan.Take(3).Select(p => p.Key));
+        var top = plan[2];
         Assert.Equal("Top 10 de hoy", top.Name);
         Assert.Null(top.Spec!.Type);
         Assert.Null(top.Spec.OnlyFor);
@@ -369,6 +370,7 @@ public class HomeLayoutTests
 
         var id = Guid.NewGuid();
         Assert.Contains("newIds:[\"" + id.ToString("N") + "\"]", HomeTitlesMiddleware.WithBanner(page, newLibraries: new[] { id }), StringComparison.Ordinal);
+        Assert.Contains("todayIds:[\"" + id.ToString("N") + "\"]", HomeTitlesMiddleware.WithBanner(page, todayLibraries: new[] { id }), StringComparison.Ordinal);
     }
 
     [Fact]
