@@ -20,7 +20,7 @@ public class ConfigPageTests
 
     private static readonly Lazy<string> Html = new(() =>
     {
-        var path = PluginWithoutHost().GetPages().Single().EmbeddedResourcePath;
+        var path = PluginWithoutHost().GetPages().First().EmbeddedResourcePath;
         using var stream = typeof(Plugin).Assembly.GetManifestResourceStream(path)
             ?? throw new InvalidOperationException($"Embedded resource '{path}' not found. Resources: {string.Join(", ", typeof(Plugin).Assembly.GetManifestResourceNames())}");
         using var reader = new StreamReader(stream);
@@ -78,13 +78,13 @@ public class ConfigPageTests
             .ToArray();
 
     [Fact]
-    public void The_page_resource_named_by_GetPages_is_embedded_in_the_assembly()
+    public void The_page_resources_named_by_GetPages_are_embedded_in_the_assembly()
     {
-        var plugin = PluginWithoutHost();
-        var page = Assert.Single(plugin.GetPages());
+        var pages = PluginWithoutHost().GetPages().ToList();
 
-        Assert.NotNull(typeof(Plugin).Assembly.GetManifestResourceStream(page.EmbeddedResourcePath));
-        Assert.Equal("Portalito", page.Name);
+        Assert.All(pages, page => Assert.NotNull(typeof(Plugin).Assembly.GetManifestResourceStream(page.EmbeddedResourcePath)));
+        Assert.Equal(new[] { "Portalito", "PortalitoEnVivo" }, pages.Select(p => p.Name));
+        Assert.True(pages[1].EnableInMainMenu);
     }
 
     [Fact]

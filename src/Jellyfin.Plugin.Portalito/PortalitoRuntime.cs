@@ -278,7 +278,7 @@ public sealed class PortalitoRuntime : IPortalitoServicesProvider
         var liveDevices = BuildLiveDevices(config, core.Options, core.Transport, core.Discovery, core.LiveDevices);
         var pool = liveDevices.Count == 0 ? null : new LiveIdentityPool(new IStreamResolver[] { core.Portal }.Concat(liveDevices).ToList(), _liveLogger);
         var options = core.Options;
-        var proxy = new PortalitoProxyService(_upstream, core.Portal, core.Signer, core.ContentAuth, new ProxyIdentity(options.AppId, options.ApkVersion, options.CdnUserAgent), _clock, _liveSequencers, pool);
+        var proxy = new PortalitoProxyService(_upstream, core.Portal, core.Signer, core.ContentAuth, new ProxyIdentity(options.AppId, options.ApkVersion, options.CdnUserAgent), _clock, _liveSequencers, pool, _liveLogger);
         return core with { Proxy = proxy, LiveDevices = liveDevices, Pool = pool };
     }
 

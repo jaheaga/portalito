@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.3.18.0 — 2026-12-17
+
+### Added
+
+- **"Revisar canales en vivo": every live channel is checked, and the ones that keep failing are hidden.** Borrowed
+  from the Pluto TV plugin's stream check. A scheduled task (every 12 hours) plays each channel of the "En vivo"
+  libraries the way a viewer does -- through the plugin's own proxy, so portal identities, signing and the IPTV account
+  are used as for anyone -- and reads the start of its newest segment: the MPEG-TS tables must list a video stream with
+  packets. Two failed checks in a row (or a channel that's plainly gone: 404, an empty or finished list) hide it from
+  its library; it's still checked, and comes back on its own once it works. A time-out, a refusal, every identity busy
+  say nothing about the channel. When most of a source's checks fail at once, the trouble is on this side and that
+  round changes nothing; and a library never loses more than half its channels to hiding. The portal's channels are
+  checked once every 20 hours, one at a time, each on a free portal identity given back right after; a channel someone
+  is watching isn't checked; channels on air only during matches ("Solo Eventos", "En vivo · Eventos") never are. An
+  event's channel is also checked an hour before it starts. Results: `GET /Portalito/Live/Checks` (administrators).
+- **"En vivo ahora", a dashboard page.** After the BBC and Pluto TV plugins' status pages: who is watching which live
+  channel, on which device and app, how it plays (direct, remuxed or converted, codecs and bitrate), which portal
+  identity the channel holds and its ffmpeg's CPU, with the machine's CPU beside it; the identities in use; the
+  checks' hidden and failing channels and the channels whose sound and picture are stamped apart; and the latest
+  live activity (identities taken and given back, refusals, failed playlists and segments, a panel restarting a
+  channel, the CDN renumbering its segments, checks), kept in memory.
+- The log now says when an IPTV panel restarts a channel and when the CDN shifts a channel's segment numbers (both
+  smoothed over already), so they can be counted.
+
 ## 1.3.17.0 — 2026-12-17
 
 ### Added

@@ -1752,6 +1752,27 @@ public sealed class RecentSyncTask : IScheduledTask
     /// play from the account.
     /// </summary>
     /// <summary>
+    /// <paramref name="channels"/> without the ones the live checks hid (<see cref="Live.LiveCheckTask"/>) -- unless that
+    /// would empty more than half the library, which says more about the checks than about the channels: then all stay.
+    /// </summary>
+    internal IReadOnlyList<LiveChannelEntry> HideFailing(IReadOnlyList<LiveChannelEntry> channels, IReadOnlySet<string> hidden, string library)
+    {
+        var kept = channels.Where(c => !hidden.Contains(c.Code)).ToList();
+        if (kept.Count == channels.Count)
+        {
+            return channels;
+        }
+
+        if ((channels.Count - kept.Count) * 2 > channels.Count)
+        {
+            _logger.LogWarning("Novedades: the live checks would hide {Hidden} of the {Count} channels of {Library}; all of them stay", channels.Count - kept.Count, channels.Count, library);
+            return channels;
+        }
+
+        return kept;
+    }
+
+    /// <summary>
     /// The "Hoy en vivo" library (<see cref="RecentLibraries.Today"/>): its folder, marker and library, shared like the
     /// "En vivo" ones. Its files are <see cref="Events.TodayRow"/>'s, written as events come and go -- not here.
     /// </summary>
@@ -1838,7 +1859,7 @@ public sealed class RecentSyncTask : IScheduledTask
         var today = DateTime.Now;
         var wanted = new HashSet<string>(StringComparer.Ordinal);
         var changed = false;
-        var listed = channels.Where(c => VodItemId.IsSafePart(c.Code)).ToList();
+        var listed = HideFailing(channels.Where(c => VodItemId.IsSafePart(c.Code)).ToList(), Live.LiveCheckStore.HiddenIn(_paths.DataPath), target.Spec.Name);
         IReadOnlyList<LiveChannelEntry> arranged;
         if (iptv is null)
         {

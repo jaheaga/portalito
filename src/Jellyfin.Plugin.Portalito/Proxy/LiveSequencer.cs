@@ -39,6 +39,12 @@ public sealed partial class LiveSequencer
     private long _lastEnd = -1; // the newest number of the last list served
 
     /// <summary>
+    /// Gets how far the last <see cref="Renumber"/> moved this channel's offset to undo a shift of the CDN's numbering
+    /// (0 when it didn't): for the log, which the daily check counts.
+    /// </summary>
+    public long LastShift { get; private set; }
+
+    /// <summary>
     /// <paramref name="playlist"/> with its <c>#EXT-X-MEDIA-SEQUENCE</c> set to the CDN's number plus this channel's
     /// offset, the offset first corrected when the newest file already served sits within <see cref="MaxShift"/> of where
     /// that number puts it. A playlist without that tag comes back unchanged.
@@ -85,6 +91,7 @@ public sealed partial class LiveSequencer
             }
 
             first = Math.Max(0, first);
+            LastShift = _lastEnd >= 0 ? (first - upstream) - _offset : 0;
             _offset = first - upstream;
             _lastEnd = first + keys.Count - 1;
             if (named)

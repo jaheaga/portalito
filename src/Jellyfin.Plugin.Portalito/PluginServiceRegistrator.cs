@@ -79,6 +79,8 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<Events.FeaturedEvents>();
         serviceCollection.AddSingleton(_ => new Events.EventPictures());
         serviceCollection.AddSingleton<Events.TodayRow>();
+        // The live channels' check results ("Revisar canales en vivo"), shared by the task, the events' clock and the API.
+        serviceCollection.AddSingleton(sp => new Live.LiveCheckStore(sp.GetRequiredService<IApplicationPaths>().DataPath));
         serviceCollection.AddSingleton<Events.EventClock>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Events.EventClock>());
         serviceCollection.AddSingleton<Following.LocalTitles>();

@@ -45,10 +45,18 @@ public sealed class EventClock : IHostedService, IDisposable
     private Timer? _timer;
 
     private readonly TodayRow? _today;
+    private readonly MediaBrowser.Model.Tasks.ITaskManager? _tasks;
 
-    public EventClock(FeaturedEvents events, ILibraryManager library, ISessionManager sessions, IUserManager users, ILogger<EventClock> logger, MediaBrowser.Common.Configuration.IApplicationPaths paths, TodayRow? today = null)
+    /// <summary>How long before an event its channel is checked (<see cref="Live.LiveCheckTask.CheckOneAsync"/>).</summary>
+    public static readonly TimeSpan CheckBefore = TimeSpan.FromMinutes(60);
+
+    // The events whose channel was checked before the start, so it's done once.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _checked = new(StringComparer.Ordinal);
+
+    public EventClock(FeaturedEvents events, ILibraryManager library, ISessionManager sessions, IUserManager users, ILogger<EventClock> logger, MediaBrowser.Common.Configuration.IApplicationPaths paths, TodayRow? today = null, MediaBrowser.Model.Tasks.ITaskManager? tasks = null)
     {
         _today = today;
+        _tasks = tasks;
         _paths = paths;
         _events = events;
         _library = library;
@@ -145,6 +153,21 @@ public sealed class EventClock : IHostedService, IDisposable
                 }
             }
 
+            // An hour before each event, its channel is checked (in the background: a check takes seconds). Events gone
+            // are forgotten, so a long-running server doesn't keep them.
+            foreach (var gone in _checked.Keys.Where(id => all.All(e => e.Id != id)).ToList())
+            {
+                _checked.TryRemove(gone, out _);
+            }
+
+            foreach (var featured in all.Where(e => now >= e.Start - CheckBefore && now < e.Start - CheckBefore + TimeSpan.FromMinutes(15)))
+            {
+                if (_checked.TryAdd(featured.Id, 0))
+                {
+                    _ = CheckChannelAsync(featured);
+                }
+            }
+
             // The "Hoy en vivo" row follows the same look (it never throws).
             if (_today is not null)
             {
@@ -183,6 +206,36 @@ public sealed class EventClock : IHostedService, IDisposable
         if (now - featured.End > FeaturedEvents.KeepAfterEnd)
         {
             await RemoveUnlockedAsync(featured.Id).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Checks an event's channel before its start (<see cref="Live.LiveCheckTask"/>); a channel that fails is said in the
+    /// log, and its result is in the checks the automatic events read, so they can move it. Never throws.
+    /// </summary>
+    private async Task CheckChannelAsync(FeaturedEvent featured)
+    {
+        try
+        {
+            if (_tasks?.ScheduledTasks.FirstOrDefault(t => t.ScheduledTask.Key == "PortalitoLiveCheck")?.ScheduledTask is not Live.LiveCheckTask checks
+                || _library.GetItemById(featured.ChannelItemId) is not { } channel
+                || await checks.CheckOneAsync(channel, CancellationToken.None).ConfigureAwait(false) is not { } result)
+            {
+                return;
+            }
+
+            if (result.Outcome == Live.LiveCheckOutcome.Works)
+            {
+                _logger.LogInformation("Events: the channel of {Event} ({Channel}) works, an hour before the start", featured.Title, channel.Name);
+            }
+            else
+            {
+                _logger.LogWarning("Events: the channel of {Event} ({Channel}) didn't pass its check an hour before the start: {Problem}", featured.Title, channel.Name, result.Problem);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Events: couldn't check the channel of {Event}", featured.Title);
         }
     }
 

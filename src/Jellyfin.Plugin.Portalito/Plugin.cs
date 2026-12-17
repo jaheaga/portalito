@@ -37,5 +37,15 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
             Name = Name,
             EmbeddedResourcePath = string.Format(CultureInfo.InvariantCulture, "{0}.Configuration.configPage.html", GetType().Namespace),
         };
+
+        // "En vivo ahora": who watches which channel, the portal identities, the channels' checks and recent activity.
+        yield return new PluginPageInfo
+        {
+            Name = "PortalitoEnVivo",
+            DisplayName = "En vivo ahora",
+            EmbeddedResourcePath = string.Format(CultureInfo.InvariantCulture, "{0}.Configuration.livePage.html", GetType().Namespace),
+            EnableInMainMenu = true,
+            MenuIcon = "live_tv",
+        };
     }
 }

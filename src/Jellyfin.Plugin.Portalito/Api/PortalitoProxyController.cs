@@ -77,10 +77,12 @@ public class PortalitoProxyController : ControllerBase
             if (playlist.Status == System.Net.HttpStatusCode.Conflict)
             {
                 _logger.LogWarning("live/{Channel}: license in use elsewhere (409); every CDN refused", channel);
+                Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, "licencia en uso en otro lado (409)");
             }
             else
             {
                 _logger.LogWarning("live/{Channel}: no CDN served a playlist, answering {Status}", channel, (int)playlist.Status);
+                Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, $"ningún CDN dio la lista ({(int)playlist.Status})");
             }
 
             return StatusCode((int)playlist.Status);
@@ -186,6 +188,7 @@ public class PortalitoProxyController : ControllerBase
 
         var lastStatus = playlist.Status;
         _logger.LogWarning("xlive/{Id}: IPTV live playlist unavailable ({Why}), answering {Status}", id, playlist.Why ?? "no reason given", (int)lastStatus);
+        Live.LiveActivity.Add(Live.LiveActivityKind.Problem, "x" + id, $"el panel IPTV no dio la lista ({(int)lastStatus}: {playlist.Why ?? "sin motivo"})");
         return StatusCode((int)lastStatus);
     }
 
@@ -515,6 +518,7 @@ public class PortalitoProxyController : ControllerBase
         if (segment.Body is null && segment.Problem is not null)
         {
             _logger.LogWarning("Live {Channel}: answering {Status} for a segment: {Problem}", channel, (int)segment.Status, segment.Problem);
+            Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, $"segmento fallido ({(int)segment.Status}: {segment.Problem})");
         }
         else if (segment.Refetches > 0)
         {
