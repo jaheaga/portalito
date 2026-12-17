@@ -1873,8 +1873,9 @@ public sealed class RecentSyncTask : IScheduledTask
             arranged = LiveChannelOrder.Arrange(listed.Select(c => c with { Name = IptvLive.OrderName(c.Name) }).ToList(), numberedFeedsAreCopies: false).Select(c => byCode[c.Code]).ToList();
         }
 
-        // The important channels' main feeds (LiveThumbChannels) lead the row, in the setting's order.
-        arranged = Live.LiveThumbs.ImportantFirst(arranged, Path.GetFileName(root), Plugin.Instance?.Configuration.LiveThumbChannels, Live.LiveCheckStore.EntriesIn(_paths.DataPath));
+        // The important channels' main feeds (LiveThumbChannels) lead the row, in the setting's order. Without the checks'
+        // failures (the hidden feeds are out already): one failed check doesn't reshuffle the row.
+        arranged = Live.LiveThumbs.ImportantFirst(arranged, Path.GetFileName(root), Plugin.Instance?.Configuration.LiveThumbChannels, new Dictionary<string, Live.LiveCheckEntry>());
 
         // IPTV logos are looked for ahead, several at once and within a total time: panels list icons on hosts that never answer.
         // A channel whose logo couldn't be looked up (an outage, the time ran out) has a card with its name and a marker
