@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.19.1 — 2026-12-17
+
+### Changed
+
+- **The important channels lead their "En vivo" rows.** In each live library, the main feed of every channel named in
+  `LiveThumbChannels` comes first, in the setting's order (Caracol, RCN, Win Sports… before the rest of the row as it was
+  arranged).
+
 ## 1.3.19.0 — 2026-12-17
 
 ### Added

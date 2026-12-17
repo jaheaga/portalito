@@ -45,6 +45,18 @@ public sealed class LiveThumbsTests
     }
 
     [Fact]
+    public void The_important_channels_lead_their_row_in_the_settings_order()
+    {
+        LiveChannelEntry E(string code, string name) => new(code, name, null, null);
+        var row = new[] { E("a", "BABY FIRTS FHD"), E("c2", "Caracol 2"), E("chd", "CARACOL COL HD"), E("cfhd", "CARACOL COL FHD"), E("w", "WIN Sports COL HD"), E("z", "ZOOM TV") };
+
+        var ordered = LiveThumbs.ImportantFirst(row, "colombia", "Win Sports; Caracol; RCN", new Dictionary<string, LiveCheckEntry>());
+
+        Assert.Equal(new[] { "w", "cfhd", "a", "c2", "chd", "z" }, ordered.Select(c => c.Code));
+        Assert.Same(row, LiveThumbs.ImportantFirst(row, "colombia", string.Empty, new Dictionary<string, LiveCheckEntry>()));
+    }
+
+    [Fact]
     public void Nothing_named_means_no_pictures()
     {
         Assert.Empty(LiveThumbs.MainFeeds(new[] { Feed("c", "CARACOL HD") }, string.Empty, new Dictionary<string, LiveCheckEntry>()));

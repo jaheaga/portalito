@@ -85,6 +85,24 @@ public sealed partial class LiveThumbs
         return mains;
     }
 
+    /// <summary>
+    /// A live row's channels with the important ones first: of the row's own feeds, each named channel's main one
+    /// (<see cref="MainFeeds"/> over this row, in <paramref name="configured"/>'s order), then the rest as they were.
+    /// </summary>
+    public static IReadOnlyList<LiveChannelEntry> ImportantFirst(IReadOnlyList<LiveChannelEntry> row, string folder, string? configured, IReadOnlyDictionary<string, LiveCheckEntry> checks)
+    {
+        var mains = MainFeeds(row.Select(c => new LiveChannelFile(c.Code, c.Name, folder, string.Empty)).ToList(), configured, checks)
+            .Select(m => m.Code)
+            .ToList();
+        if (mains.Count == 0)
+        {
+            return row;
+        }
+
+        var byCode = row.GroupBy(c => c.Code, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        return mains.Select(code => byCode[code]).Concat(row.Where(c => !mains.Contains(c.Code))).ToList();
+    }
+
     /// <summary>The programme on at <paramref name="now"/> in <paramref name="guide"/>; null when none.</summary>
     public static string? OnNow(IEnumerable<(string Title, DateTimeOffset Start, DateTimeOffset End)> guide, DateTimeOffset now)
         => guide.FirstOrDefault(p => p.Start <= now && now < p.End && p.Title.Length > 0).Title;

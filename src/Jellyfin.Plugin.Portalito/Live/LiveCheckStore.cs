@@ -120,6 +120,9 @@ public sealed class LiveCheckStore
         }
     }
 
+    /// <summary>Every channel's entry, read from the file in <paramref name="dataPath"/> (empty when there's none or it doesn't read).</summary>
+    public static IReadOnlyDictionary<string, LiveCheckEntry> EntriesIn(string dataPath) => Read(PathIn(dataPath)).Channels;
+
     /// <summary>The codes of the hidden channels, read from the file in <paramref name="dataPath"/> (empty when there's none or it doesn't read).</summary>
     public static IReadOnlySet<string> HiddenIn(string dataPath)
         => Read(PathIn(dataPath)).Channels.Where(p => p.Value.Hidden).Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
