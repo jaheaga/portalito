@@ -139,7 +139,7 @@ public static partial class RecentLibraries
     public static string LiveName(string folder) => "En vivo · " + folder;
 
     /// <summary>The key of the "Hoy en vivo" library in the plan and in <c>DisabledLibraries</c>.</summary>
-    public const string TodayKey = "live-today";
+    public const string TodayKey = "live__today"; // the double underscore: no folder's "live-" + slug key reads the same
 
     /// <summary>
     /// The folder of the "Hoy en vivo" library under <see cref="LiveRoot"/>. It starts like an IPTV folder

@@ -12,7 +12,7 @@
   "EN VIVO" mark centered, square and wide. Playing it plays the channel. The cards follow the events within a
   minute (added, moved, started, ended). An event for some people only stays out (a library is shared whole). The web
   and Wholphin, which show the events already, leave the row out. It's in the plan whenever there are live libraries,
-  and switched off like any other with `live-today` in `DisabledLibraries`.
+  and switched off like any other with `live__today` in `DisabledLibraries`.
 
 ## 1.3.16.4 — 2026-12-16
 

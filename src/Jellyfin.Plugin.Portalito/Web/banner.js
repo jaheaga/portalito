@@ -181,10 +181,15 @@
         Array.prototype.forEach.call(document.querySelectorAll('.' + CLASS + ',.ptlBecause'), function (node) { node.parentNode.removeChild(node); });
     }
 
+    // By the library's id in the row's title link (any title setting), else by its title.
     function hideToday(sections) {
-        Array.prototype.forEach.call(sections.querySelectorAll('.verticalSection'), function (section) {
+        var ids = (window.ptlHome || {}).todayIds || [];
+        Array.prototype.forEach.call(sections.querySelectorAll('.verticalSection:not(.ptlBecause)'), function (section) {
+            if (section.style.display === 'none') { return; }
+            var link = section.querySelector('.sectionTitleContainer a[href]');
+            var href = link ? link.getAttribute('href').replace(/-/g, '') : '';
             var title = section.querySelector('.sectionTitle');
-            if (title && title.textContent.trim() === TODAY_ROW && section.style.display !== 'none') { section.style.display = 'none'; }
+            if (ids.some(function (id) { return href.indexOf(id) >= 0; }) || (title && title.textContent.trim() === TODAY_ROW)) { section.style.display = 'none'; }
         });
     }
 

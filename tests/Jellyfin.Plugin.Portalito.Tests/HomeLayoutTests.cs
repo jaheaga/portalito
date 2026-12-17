@@ -370,6 +370,7 @@ public class HomeLayoutTests
 
         var id = Guid.NewGuid();
         Assert.Contains("newIds:[\"" + id.ToString("N") + "\"]", HomeTitlesMiddleware.WithBanner(page, newLibraries: new[] { id }), StringComparison.Ordinal);
+        Assert.Contains("todayIds:[\"" + id.ToString("N") + "\"]", HomeTitlesMiddleware.WithBanner(page, todayLibraries: new[] { id }), StringComparison.Ordinal);
     }
 
     [Fact]

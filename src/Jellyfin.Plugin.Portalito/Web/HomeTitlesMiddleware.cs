@@ -32,7 +32,7 @@ public sealed partial class HomeTitlesMiddleware
     /// works: the "Destacados" banner and the "Porque viste X" rows, each when switched on) loaded before
     /// <c>&lt;/body&gt;</c>; unchanged when it has no body or already loads it.
     /// </summary>
-    public static string WithBanner(string html, bool featured = true, bool because = true, IEnumerable<Guid>? newLibraries = null)
+    public static string WithBanner(string html, bool featured = true, bool because = true, IEnumerable<Guid>? newLibraries = null, IEnumerable<Guid>? todayLibraries = null)
     {
         var end = html.LastIndexOf("</body>", StringComparison.OrdinalIgnoreCase);
         if ((!featured && !because) || end < 0 || html.Contains("Portalito/Web/banner.js", StringComparison.Ordinal))
@@ -42,7 +42,9 @@ public sealed partial class HomeTitlesMiddleware
 
         // The new titles' libraries by id: the "Porque viste X" rows go after their home rows, whatever those are titled.
         var ids = string.Join(',', (newLibraries ?? Enumerable.Empty<Guid>()).Select(id => "\"" + id.ToString("N", System.Globalization.CultureInfo.InvariantCulture) + "\""));
-        var flags = "<script>window.ptlHome={featured:" + (featured ? "true" : "false") + ",because:" + (because ? "true" : "false") + ",newIds:[" + ids + "]};</script>";
+        // "Hoy en vivo" by id: the banner shows its events already, so its row is left out here.
+        var today = string.Join(',', (todayLibraries ?? Enumerable.Empty<Guid>()).Select(id => "\"" + id.ToString("N", System.Globalization.CultureInfo.InvariantCulture) + "\""));
+        var flags = "<script>window.ptlHome={featured:" + (featured ? "true" : "false") + ",because:" + (because ? "true" : "false") + ",newIds:[" + ids + "],todayIds:[" + today + "]};</script>";
         return html.Insert(end, flags + "<script src=\"../Portalito/Web/banner.js\" defer></script>");
     }
 
@@ -123,6 +125,26 @@ public sealed partial class HomeTitlesMiddleware
     private static (DateTime At, IReadOnlyList<Guid> Ids) _new = (DateTime.MinValue, Array.Empty<Guid>());
 
     /// <summary>The new titles' libraries ("Series nuevas", ...): those holding a Novedades marker.</summary>
+    private static (DateTime At, IReadOnlyList<Guid> Ids) _today = (DateTime.MinValue, Array.Empty<Guid>());
+
+    // The "Hoy en vivo" library's id (by its marker), looked for at most once a minute.
+    private static IReadOnlyList<Guid> TodayLibraries(ILibraryManager library)
+    {
+        var cached = _today;
+        if (DateTime.UtcNow - cached.At < TimeSpan.FromMinutes(1))
+        {
+            return cached.Ids;
+        }
+
+        var ids = library.GetVirtualFolders()
+            .Where(f => f.Locations.Any(l => File.Exists(Path.Combine(l, Recent.RecentLibraries.Today.MarkerFile))))
+            .Select(f => Guid.TryParse(f.ItemId, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .ToList();
+        _today = (DateTime.UtcNow, ids);
+        return ids;
+    }
+
     private static IReadOnlyList<Guid> NewLibraries(ILibraryManager library)
     {
         var cached = _new;
@@ -200,7 +222,7 @@ public sealed partial class HomeTitlesMiddleware
                 context.Response.Headers.CacheControl = "no-cache";
                 return Task.CompletedTask;
             });
-            await RewriteBodyAsync(context, html => WithBanner(html, on && home.FeaturedRow, on && home.BecauseYouWatchedRows, NewLibraries(library))).ConfigureAwait(false);
+            await RewriteBodyAsync(context, html => WithBanner(html, on && home.FeaturedRow, on && home.BecauseYouWatchedRows, NewLibraries(library), TodayLibraries(library))).ConfigureAwait(false);
             return;
         }
 

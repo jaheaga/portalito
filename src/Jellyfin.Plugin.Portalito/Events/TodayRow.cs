@@ -30,6 +30,13 @@ public sealed class TodayRow
     private readonly ILogger _logger;
     private string? _lastSaid;
 
+    // Files written but not yet seen by a scan that worked: kept across looks, so a scan that failed (or found no library
+    // yet) is done on the next one.
+    private bool _dirty;
+
+    // Pictures that didn't decode, by their source line: not read again every look.
+    private readonly HashSet<string> _undecodable = new(StringComparer.Ordinal);
+
     public TodayRow(FeaturedEvents events, ILibraryManager library, IUserManager users, IFileSystem fileSystem, ILogger<TodayRow> logger)
     {
         _events = events;
@@ -78,11 +85,19 @@ public sealed class TodayRow
             new XElement("tag", FollowFiles.HiddenTag)));
 
     /// <summary>
-    /// Writes the row's files for <paramref name="now"/> and scans the library when any changed. Nothing when the library
-    /// is switched off or not created yet (the sync creates it). Never throws.
+    /// Writes the row's files for <paramref name="now"/> and scans the library when any changed (or a scan is still owed).
+    /// Nothing when the library is switched off or not created yet (the sync creates it), or while the sync or the
+    /// cleaner holds it. Never throws.
     /// </summary>
     public async Task SyncAsync(DateTimeOffset now, string dataPath, CancellationToken cancellationToken)
     {
+        // The library's lock, as the sync and the cleaner take it: a library being switched off isn't written into.
+        var gate = LibraryCleaner.Lock(RecentLibraries.Today.MarkerFile);
+        if (!await gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        {
+            return;
+        }
+
         try
         {
             if (Plugin.Instance?.Configuration is not { } config
@@ -131,16 +146,25 @@ public sealed class TodayRow
                 changed = true;
             }
 
-            if (!changed)
+            _dirty |= changed;
+            var host = new FollowLibrary(_library, _users, _logger, RecentLibraries.Today);
+            if (host.Find(root) is not { } library)
             {
-                return;
+                return; // not created yet: the files wait for it (_dirty stays)
             }
 
-            var host = new FollowLibrary(_library, _users, _logger, RecentLibraries.Today);
-            if (host.Find(root) is { } library)
+            if (!_dirty)
             {
-                await host.ScanAsync(library, new DirectoryService(_fileSystem), cancellationToken).ConfigureAwait(false);
+                // As the "En vivo" sync does: a library that lists fewer videos than it has files is scanned again.
+                var indexed = _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { Jellyfin.Data.Enums.BaseItemKind.Video }, AncestorIds = new[] { library.Id } }).Count;
+                if (indexed == wanted.Count)
+                {
+                    return;
+                }
             }
+
+            await host.ScanAsync(library, new DirectoryService(_fileSystem), cancellationToken).ConfigureAwait(false);
+            _dirty = false;
 
             var said = string.Join(", ", wanted);
             if (said != _lastSaid)
@@ -149,9 +173,15 @@ public sealed class TodayRow
                 _logger.LogInformation("Events: \"{Library}\" now holds {Count} events{List}", RecentLibraries.Today.Name, wanted.Count, wanted.Count > 0 ? ": " + said : string.Empty);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
+            // Anything, a cancellation from inside Jellyfin's scan too: the clock's look (and an administrator's save
+            // waiting on it) must go on.
             _logger.LogWarning(ex, "Events: the \"{Library}\" row couldn't be written; trying again shortly", RecentLibraries.Today.Name);
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 
@@ -163,7 +193,7 @@ public sealed class TodayRow
         var wide = Path.Combine(root, stem + LiveFiles.ThumbSuffix + ".jpg");
         var sourceFile = Path.Combine(root, stem + SourceExtension);
         var picture = _events.ImagePathAt(featured, now) is { } at && File.Exists(at) ? at : _events.ImagePath(featured);
-        string source;
+        var source = string.Empty;
         byte[]? squareBytes = null, wideBytes = null;
         if (picture is not null && File.Exists(picture))
         {
@@ -173,20 +203,23 @@ public sealed class TodayRow
                 return false;
             }
 
-            var banner = await File.ReadAllBytesAsync(picture, cancellationToken).ConfigureAwait(false);
-            squareBytes = Collage.CollageRenderer.RenderEventCard(banner, Collage.CollageRenderer.SquareSize, Collage.CollageRenderer.SquareSize);
-            wideBytes = Collage.CollageRenderer.RenderEventCard(banner, Collage.CollageRenderer.CardWidth, Collage.CollageRenderer.CardHeight);
+            if (!_undecodable.Contains(source))
+            {
+                var banner = await File.ReadAllBytesAsync(picture, cancellationToken).ConfigureAwait(false);
+                squareBytes = Collage.CollageRenderer.RenderEventCard(banner, Collage.CollageRenderer.SquareSize, Collage.CollageRenderer.SquareSize);
+                wideBytes = Collage.CollageRenderer.RenderEventCard(banner, Collage.CollageRenderer.CardWidth, Collage.CollageRenderer.CardHeight);
+                if (squareBytes is null || wideBytes is null)
+                {
+                    _undecodable.Add(source);
+                }
+            }
         }
-        else
-        {
-            source = "channel|" + channelPath;
-        }
-
         if (squareBytes is null || wideBytes is null)
         {
-            // The channel's own cards, next to its file.
+            // The channel's own cards, next to its file (redrawn when the channel's card is: a logo found later).
             var channelStem = Path.Combine(Path.GetDirectoryName(channelPath)!, Path.GetFileNameWithoutExtension(channelPath));
-            source = "channel|" + channelPath;
+            var channelCard = channelStem + ".jpg";
+            source = "channel|" + channelPath + "|" + (File.Exists(channelCard) ? File.GetLastWriteTimeUtc(channelCard).Ticks.ToString(CultureInfo.InvariantCulture) : "-");
             if (Current(sourceFile, source, square, wide))
             {
                 return false;

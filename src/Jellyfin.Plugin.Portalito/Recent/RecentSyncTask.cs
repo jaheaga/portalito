@@ -1777,11 +1777,17 @@ public sealed class RecentSyncTask : IScheduledTask
             return;
         }
 
-        var library = await host.FindNamedAsync(root).ConfigureAwait(false) ?? await host.EnsureAsync(root).ConfigureAwait(false);
+        var library = await host.FindNamedAsync(root).ConfigureAwait(false);
         if (library is null)
         {
-            _logger.LogWarning("Novedades: the library at {Root} couldn't be created", root);
-            return;
+            if ((library = await host.EnsureAsync(root).ConfigureAwait(false)) is null)
+            {
+                _logger.LogWarning("Novedades: the library at {Root} couldn't be created", root);
+                return;
+            }
+
+            // Files the events' clock wrote before the library existed are picked up now.
+            await host.ScanAsync(library, new DirectoryService(_fileSystem), CancellationToken.None).ConfigureAwait(false);
         }
 
         var users = await host.HideAndShareAsync(library.Id, channelId).ConfigureAwait(false);
