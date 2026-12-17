@@ -57,6 +57,22 @@ public sealed class LiveThumbsTests
     }
 
     [Fact]
+    public void A_broadcasts_copies_and_backups_share_its_card_but_not_another_countrys_feed()
+    {
+        LiveCardFile F(string code, string name, string folder) => new(code, name, folder, "/live/" + folder + "/" + name);
+        var files = new[]
+        {
+            F("w", "WIN Sports COL HD", "colombia"), F("w", "WIN Sports COL HD", "deportes"), F("w2", "WIN Sports HD", "colombia"),
+            F("w3", "WIN SPORTS · FHD #2", "iptv_zona-win"), F("wp", "WIN Sports+ COL HD", "colombia"), F("wa", "WIN Sports · AR HD", "iptv_zona-win"),
+            F("e", "WIN SPORTS Solo Eventos", "iptv_zona-win"),
+        };
+
+        var shared = LiveThumbs.SameBroadcast(files, new LiveChannelFile("w", "WIN Sports COL HD", "colombia", string.Empty));
+
+        Assert.Equal(new[] { "w@colombia", "w@deportes", "w2@colombia", "w3@iptv_zona-win" }, shared.Select(f => f.Code + "@" + f.Folder));
+    }
+
+    [Fact]
     public void Nothing_named_means_no_pictures()
     {
         Assert.Empty(LiveThumbs.MainFeeds(new[] { Feed("c", "CARACOL HD") }, string.Empty, new Dictionary<string, LiveCheckEntry>()));
