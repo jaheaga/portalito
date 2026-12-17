@@ -70,6 +70,10 @@ public sealed class LiveThumbsTests
         var shared = LiveThumbs.SameBroadcast(files, new LiveChannelFile("w", "WIN Sports COL HD", "colombia", string.Empty));
 
         Assert.Equal(new[] { "w@colombia", "w@deportes", "w2@colombia", "w3@iptv_zona-win" }, shared.Select(f => f.Code + "@" + f.Folder));
+
+        // Another country's main feed shares only with that country's feeds.
+        var argentine = LiveThumbs.SameBroadcast(files.Append(F("wm", "WIN Sports · MX HD", "iptv_zona-win")).ToList(), new LiveChannelFile("wa", "WIN Sports · AR HD", "iptv_zona-win", string.Empty));
+        Assert.Equal(new[] { "wa" }, argentine.Select(f => f.Code));
     }
 
     [Fact]

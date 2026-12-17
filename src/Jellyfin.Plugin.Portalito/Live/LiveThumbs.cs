@@ -141,10 +141,10 @@ public sealed partial class LiveThumbs
     public static IReadOnlyList<LiveCardFile> SameBroadcast(IReadOnlyList<LiveCardFile> files, LiveChannelFile main)
     {
         var key = ChannelKey(main.Name);
-        var foreign = Foreign(main.Name);
+        var country = CountryOf(main.Name);
         return files
             .Where(f => f.Code == main.Code
-                        || (ChannelKey(f.Name) == key && Foreign(f.Name) == foreign && !new LiveChannelFile(f.Code, f.Name, f.Folder, string.Empty).EventsOnly))
+                        || (ChannelKey(f.Name) == key && CountryOf(f.Name) == country && !new LiveChannelFile(f.Code, f.Name, f.Folder, string.Empty).EventsOnly))
             .ToList();
     }
 
@@ -252,8 +252,9 @@ public sealed partial class LiveThumbs
                     continue;
                 }
 
-                foreach (var copy in copies)
+                foreach (var copy in copies.Where(c => File.Exists(c.Stem + ".strm")))
                 {
+                    // Not for a copy whose channel file went meanwhile: lone images would be listed as photos.
                     File.Copy(keptSquare, copy.Stem + ".jpg", overwrite: true);
                     if (File.Exists(keptWide))
                     {
@@ -279,7 +280,11 @@ public sealed partial class LiveThumbs
     // Another country's feed ("ESPN 2 · AR HD", "FOX SPORTS 1 USA") after the plain one.
     private static readonly HashSet<string> Countries = new(StringComparer.Ordinal) { "AR", "US", "USA", "MX", "ES", "PE", "EC", "UY", "CL", "BR", "VE", "PY", "BO" };
 
-    internal static bool Foreign(string name) => RecentLibraries.MatchKey(name).Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(Countries.Contains);
+    internal static bool Foreign(string name) => CountryOf(name).Length > 0;
+
+    // The other countries a feed's name marks ("AR", "MX US"); empty for a home feed.
+    private static string CountryOf(string name)
+        => string.Join(' ', RecentLibraries.MatchKey(name).Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(Countries.Contains).Order(StringComparer.Ordinal));
 
     // Full HD first, then HD, then the rest.
     private static int Quality(string name)
