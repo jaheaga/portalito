@@ -43,8 +43,8 @@ public sealed record LiveCheckEntry
 
 /// <summary>
 /// The live channels' check results (<c>portalito/live-checks.json</c> under Jellyfin's data folder), by channel code.
-/// The rules, from the Pluto TV plugin: a channel is hidden after <see cref="FailuresToHide"/> failed checks in a row, or
-/// at once when it's <see cref="LiveCheckOutcome.Gone"/>; a check that works brings it back; an unknown outcome changes
+/// The rules, from the Pluto TV plugin: a channel is hidden after <see cref="FailuresToHide"/> failed checks in a row,
+/// whatever the failure (a missing playlist too: the proxy answers 404 for a CDN's bad moment); a check that works brings it back; an unknown outcome changes
 /// nothing. Written whole, through a temporary file.
 /// </summary>
 public sealed class LiveCheckStore
@@ -111,8 +111,8 @@ public sealed class LiveCheckStore
         return result.Outcome switch
         {
             LiveCheckOutcome.Works => entry with { Failures = 0, Hidden = false, Worked = now, Problem = null, Skew = result.Skew },
-            LiveCheckOutcome.Gone => entry with { Failures = entry.Failures + 1, Hidden = hidden || mayHide, Problem = result.Problem },
-            LiveCheckOutcome.Fails => entry with { Failures = entry.Failures + 1, Hidden = hidden || (mayHide && entry.Failures + 1 >= FailuresToHide), Problem = result.Problem },
+            // A missing playlist hides like any failure, on the second in a row: the proxy answers 404 for a CDN's moment too.
+            LiveCheckOutcome.Gone or LiveCheckOutcome.Fails => entry with { Failures = entry.Failures + 1, Hidden = hidden || (mayHide && entry.Failures + 1 >= FailuresToHide), Problem = result.Problem },
             _ => entry with { Problem = result.Problem ?? entry.Problem },
         };
     }
@@ -198,6 +198,14 @@ public sealed class LiveCheckStore
             if (File.Exists(path) && JsonSerializer.Deserialize<StoreFile>(File.ReadAllText(path), Json) is { } file)
             {
                 file.Channels = new Dictionary<string, LiveCheckEntry>(file.Channels ?? new(), StringComparer.Ordinal);
+
+                // 1.3.18.0 hid on one check (a 404, an ended list); since 1.3.18.1 it takes two in a row. Here, so the
+                // sync's HiddenIn and the store read the same.
+                foreach (var (code, entry) in file.Channels.Where(p => p.Value.Hidden && p.Value.Failures < FailuresToHide).ToList())
+                {
+                    file.Channels[code] = entry with { Hidden = false };
+                }
+
                 return file;
             }
         }

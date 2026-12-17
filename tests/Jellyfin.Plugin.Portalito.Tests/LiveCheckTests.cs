@@ -55,11 +55,28 @@ public sealed class LiveCheckTests
     }
 
     [Fact]
-    public async Task An_empty_or_finished_list_is_gone()
+    public async Task An_empty_or_finished_list_that_stays_so_fails_and_a_missing_playlist_is_gone()
     {
-        Assert.Equal(LiveCheckOutcome.Gone, (await Check(new() { ["/Portalito/tv/ch.m3u8"] = () => Text("#EXTM3U\n#EXT-X-TARGETDURATION:6\n") })).Outcome);
-        Assert.Equal(LiveCheckOutcome.Gone, (await Check(new() { ["/Portalito/tv/ch.m3u8"] = () => Text(Media + "#EXT-X-ENDLIST\n") })).Outcome);
+        LiveChecker.RetryWait = TimeSpan.Zero;
+        Assert.Equal(LiveCheckOutcome.Fails, (await Check(new() { ["/Portalito/tv/ch.m3u8"] = () => Text("#EXTM3U\n#EXT-X-TARGETDURATION:6\n") })).Outcome);
+        Assert.Equal(LiveCheckOutcome.Fails, (await Check(new() { ["/Portalito/tv/ch.m3u8"] = () => Text(Media + "#EXT-X-ENDLIST\n") })).Outcome);
         Assert.Equal(LiveCheckOutcome.Gone, (await Check(new())).Outcome); // the channel's own playlist: 404
+    }
+
+    [Fact]
+    public async Task A_panel_starting_the_channel_with_an_ended_list_is_asked_again()
+    {
+        LiveChecker.RetryWait = TimeSpan.Zero;
+        var asked = 0;
+        var result = await Check(new()
+        {
+            // As measured: a one-segment list marked as ended first, the live list once the channel runs.
+            ["/Portalito/tv/ch.m3u8"] = () => Text(++asked == 1 ? "#EXTM3U\n#EXT-X-TARGETDURATION:11\n#EXTINF:10.0,\nseg41.ts\n#EXT-X-ENDLIST\n" : Media),
+            ["/Portalito/tv/seg41.ts"] = () => Bytes(TsAvSkewTests.Segment(90000, 90000)),
+        });
+
+        Assert.Equal(LiveCheckOutcome.Works, result.Outcome);
+        Assert.Equal(2, asked);
     }
 
     [Theory]
@@ -110,6 +127,7 @@ public sealed class LiveCheckTests
             var hidden = new LiveChannelFile("x1", "A", "iptv_z", "http://h/1");
             var visible = new LiveChannelFile("x2", "B", "iptv_z", "http://h/2");
             store.Apply(new[] { (hidden, new LiveCheckResult(LiveCheckOutcome.Gone)), (visible, LiveCheckResult.Working(null)) }, T0);
+            store.Apply(new[] { (hidden, new LiveCheckResult(LiveCheckOutcome.Gone)) }, T0.AddHours(1));
             store.Keep(new HashSet<string> { "x1", "x2" }, T0);
 
             store.Keep(new HashSet<string>(), T0.AddDays(1));
@@ -153,9 +171,33 @@ public sealed class LiveCheckTests
     }
 
     [Fact]
-    public void A_channel_that_is_gone_is_hidden_at_once()
+    public void A_missing_playlist_hides_only_the_second_time_in_a_row()
     {
-        Assert.True(LiveCheckStore.After(null, "X", "colombia", new LiveCheckResult(LiveCheckOutcome.Gone, "no existe (404)"), T0).Hidden);
+        var gone = new LiveCheckResult(LiveCheckOutcome.Gone, "no existe (404)");
+        var once = LiveCheckStore.After(null, "X", "colombia", gone, T0);
+        Assert.False(once.Hidden);
+        Assert.True(LiveCheckStore.After(once, "X", "colombia", gone, T0.AddHours(12)).Hidden);
+    }
+
+    [Fact]
+    public void A_channel_hidden_on_one_check_by_the_first_version_shows_again()
+    {
+        var data = Path.Combine(Path.GetTempPath(), "checks-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(data, "portalito"));
+            File.WriteAllText(LiveCheckStore.PathIn(data), "{\"Channels\":{\"x1\":{\"Name\":\"ESPN 2\",\"Failures\":1,\"Hidden\":true,\"Last\":\"Gone\"},\"x2\":{\"Name\":\"B\",\"Failures\":2,\"Hidden\":true}}}");
+
+            var all = new LiveCheckStore(data).All;
+
+            Assert.False(all["x1"].Hidden);
+            Assert.True(all["x2"].Hidden);
+            Assert.Equal(new[] { "x2" }, LiveCheckStore.HiddenIn(data)); // what the "En vivo" sync reads
+        }
+        finally
+        {
+            Directory.Delete(data, recursive: true);
+        }
     }
 
     [Fact]
@@ -178,7 +220,9 @@ public sealed class LiveCheckTests
         try
         {
             var channel = new LiveChannelFile("x1", "ESPN", "iptv_zona", "http://127.0.0.1/Portalito/xtv/1.m3u8?s=a");
-            new LiveCheckStore(data).Apply(new[] { (channel, new LiveCheckResult(LiveCheckOutcome.Gone, "no existe (404)")) }, T0);
+            var gone = new LiveCheckResult(LiveCheckOutcome.Gone, "no existe (404)");
+            new LiveCheckStore(data).Apply(new[] { (channel, gone) }, T0);
+            new LiveCheckStore(data).Apply(new[] { (channel, gone) }, T0.AddHours(12));
 
             Assert.Equal(new[] { "x1" }, LiveCheckStore.HiddenIn(data));
             var again = new LiveCheckStore(data).All["x1"];
