@@ -44,8 +44,11 @@ public sealed class EventClock : IHostedService, IDisposable
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> _copyLooked = new(StringComparer.Ordinal);
     private Timer? _timer;
 
-    public EventClock(FeaturedEvents events, ILibraryManager library, ISessionManager sessions, IUserManager users, ILogger<EventClock> logger, MediaBrowser.Common.Configuration.IApplicationPaths paths)
+    private readonly TodayRow? _today;
+
+    public EventClock(FeaturedEvents events, ILibraryManager library, ISessionManager sessions, IUserManager users, ILogger<EventClock> logger, MediaBrowser.Common.Configuration.IApplicationPaths paths, TodayRow? today = null)
     {
+        _today = today;
         _paths = paths;
         _events = events;
         _library = library;
@@ -140,6 +143,12 @@ public sealed class EventClock : IHostedService, IDisposable
                 {
                     _logger.LogWarning(ex, "Events: {Event} couldn't be updated; trying again shortly", featured.Title);
                 }
+            }
+
+            // The "Hoy en vivo" row follows the same look (it never throws).
+            if (_today is not null)
+            {
+                await _today.SyncAsync(now, _paths.DataPath, CancellationToken.None).ConfigureAwait(false);
             }
         }
     }

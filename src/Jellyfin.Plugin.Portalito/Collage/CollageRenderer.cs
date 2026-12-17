@@ -333,6 +333,71 @@ public static class CollageRenderer
         return data.ToArray();
     }
 
+    /// <summary>Where an event's picture (<see cref="RenderEvent"/>) keeps its badges, logos and mark: its right side, from this share of its width.</summary>
+    public const float EventContentLeft = 840f / 1920f;
+
+    /// <summary>
+    /// A card for one event, made from its banner picture (<see cref="RenderEvent"/>, whose left side is left dark for
+    /// the banner's text): the right side, which holds the badges, the logos and the "EN VIVO" / "PRÓXIMO" mark, centered.
+    /// Square: that side alone, filling the card (<paramref name="width"/> = <paramref name="height"/>). Wide: that side
+    /// in the middle, over itself blurred and darkened. Null when the picture doesn't decode.
+    /// </summary>
+    public static byte[]? RenderEventCard(byte[] banner, int width, int height)
+    {
+        using var picture = TryDecode(banner);
+        if (picture is null || picture.Width < 2 || picture.Height < 2)
+        {
+            return null;
+        }
+
+        var left = (float)Math.Floor(picture.Width * EventContentLeft);
+        var content = SKRect.Create(left, 0, picture.Width - left, picture.Height);
+        using var surface = SKSurface.Create(new SKImageInfo(width, height));
+        var canvas = surface.Canvas;
+        canvas.Clear(Background);
+        using var image = SKImage.FromBitmap(picture);
+        var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
+        var whole = SKRect.Create(0, 0, width, height);
+
+        // The content scaled to the card's height (cropped to its width when the card is narrower), centered.
+        var scale = height / content.Height;
+        var shownWidth = Math.Min(content.Width * scale, width);
+        var source = SKRect.Create(content.MidX - (shownWidth / scale / 2), content.Top, shownWidth / scale, content.Height);
+        var target = SKRect.Create((width - shownWidth) / 2, 0, shownWidth, height);
+        if (shownWidth < width)
+        {
+            // The same side, blurred, behind it: both edges match (the picture's own left side is dark).
+            var cover = Math.Max(width / content.Width, height / content.Height);
+            var back = SKRect.Create(content.MidX - (width / cover / 2), content.MidY - (height / cover / 2), width / cover, height / cover);
+            using (var blurred = new SKPaint { ImageFilter = SKImageFilter.CreateBlur(28, 28) })
+            {
+                canvas.DrawImage(image, back, whole, sampling, blurred);
+            }
+
+            using var dim = new SKPaint { Color = new SKColor(0, 0, 0, 120) };
+            canvas.DrawRect(whole, dim);
+        }
+
+        using (var paint = new SKPaint { IsAntialias = true })
+        {
+            canvas.DrawImage(image, source, target, sampling, paint);
+        }
+
+        if (shownWidth < width)
+        {
+            // Soft edges where the sharp part meets the blur.
+            foreach (var (from, to) in new[] { (target.Left, target.Left + 60), (target.Right, target.Right - 60) })
+            {
+                using var edge = new SKPaint { Shader = SKShader.CreateLinearGradient(new SKPoint(from, 0), new SKPoint(to, 0), new[] { new SKColor(0, 0, 0, 110), new SKColor(0, 0, 0, 0) }, SKShaderTileMode.Clamp) };
+                canvas.DrawRect(SKRect.Create(Math.Min(from, to), 0, 60, height), edge);
+            }
+        }
+
+        using var snapshot = surface.Snapshot();
+        using var data = snapshot.Encode(SKEncodedImageFormat.Jpeg, 90);
+        return data.ToArray();
+    }
+
     /// <summary>A color from <c>#rrggbb</c> or <c>rrggbb</c>; null when it doesn't read.</summary>
     public static SKColor? ParseColor(string? hex)
         => hex is { Length: > 0 } && SKColor.TryParse(hex.StartsWith('#') ? hex : "#" + hex, out var color) ? color : null;

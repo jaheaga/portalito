@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.17.0 — 2026-12-17
+
+### Added
+
+- **"Hoy en vivo": today's events as a row of their own, for every app.** The featured events reached only the apps with
+  the "Destacados" banner (the web and Wholphin); on Roku, the web client's TV apps or Android TV's own app a match was
+  only a channel at the bottom of a live row. A new library, right after "Para ti", holds one card per event of the day
+  (from the start of the day until it ends, soonest first): the event's title, its line ("Hoy 7:30 p. m. · Liga ·
+  Canal", "En vivo ahora" once it started) and a card cut from the event's picture -- the badges, logos and "PRÓXIMO" /
+  "EN VIVO" mark centered, square and wide. Playing it plays the channel. The cards follow the events within a
+  minute (added, moved, started, ended). An event for some people only stays out (a library is shared whole). The web
+  and Wholphin, which show the events already, leave the row out. It's in the plan whenever there are live libraries,
+  and switched off like any other with `live-today` in `DisabledLibraries`.
+
 ## 1.3.16.4 — 2026-12-16
 
 ### Fixed

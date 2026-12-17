@@ -164,6 +164,8 @@
     // ---- "Porque viste X" rows, after the new titles' rows ----
     var because = { at: 0, rows: null, loading: false };
     var NEW_ROWS = ['Series nuevas', 'Películas nuevas', 'Anime nuevo'];
+    // The events' own row, for the apps without this banner: here the banner shows them already.
+    var TODAY_ROW = 'Hoy en vivo';
     var RETRY_MS = 600000;
     // The "Destacados" titles last asked for: an empty or failed answer isn't asked again before RETRY_MS.
     var featured = { at: 0, empty: false };
@@ -177,6 +179,13 @@
         because = { at: 0, rows: null, loading: false };
         featured = { at: 0, empty: false };
         Array.prototype.forEach.call(document.querySelectorAll('.' + CLASS + ',.ptlBecause'), function (node) { node.parentNode.removeChild(node); });
+    }
+
+    function hideToday(sections) {
+        Array.prototype.forEach.call(sections.querySelectorAll('.verticalSection'), function (section) {
+            var title = section.querySelector('.sectionTitle');
+            if (title && title.textContent.trim() === TODAY_ROW && section.style.display !== 'none') { section.style.display = 'none'; }
+        });
     }
 
     // Whether a home section is one of the new titles' rows: by its library's id in its title link, else by its title.
@@ -314,6 +323,7 @@
         var api = client();
         if (!sections || !api) { return; }
         forUser(api);
+        if ((window.ptlHome || {}).featured !== false) { hideToday(sections); }
         if ((window.ptlHome || {}).because !== false) {
             style();
             ensureBecause(api, sections);

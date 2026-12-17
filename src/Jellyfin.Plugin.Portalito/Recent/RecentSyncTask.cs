@@ -293,7 +293,9 @@ public sealed class RecentSyncTask : IScheduledTask
             {
                 if (StillWanted(target.Key))
                 {
-                    await (target.LiveFolder is { } folder
+                    await (target.LiveFolder == RecentLibraries.TodayLiveFolder
+                        ? SyncTodayAsync(channel.Id, target)
+                        : target.LiveFolder is { } folder
                         ? SyncLiveAsync(services, channel.Id, target, folder, cancellationToken)
                         : SyncAsync(services, mirror, channel.Id, target, share, cancellationToken)).ConfigureAwait(false);
                 }
@@ -410,9 +412,9 @@ public sealed class RecentSyncTask : IScheduledTask
         }
 
         var ours = found.Select(f => f.Id!.Value).ToList();
-        var lead = found.Where(f => f.Plan.Group is LibraryGroup.ForYou or LibraryGroup.Top or LibraryGroup.Personal).Select(f => f.Id!.Value).ToHashSet();
+        var lead = found.Where(f => f.Plan.Group is LibraryGroup.ForYou or LibraryGroup.Top or LibraryGroup.Personal || f.Plan.Key == RecentLibraries.TodayKey).Select(f => f.Id!.Value).ToHashSet();
         var seasonal = found.Where(f => inSeason.Contains(f.Plan.Name)).Select(f => f.Id!.Value).ToHashSet();
-        var last = found.Where(f => f.Plan.Group == LibraryGroup.Live).Select(f => f.Id!.Value).ToHashSet();
+        var last = found.Where(f => f.Plan.Group == LibraryGroup.Live && f.Plan.Key != RecentLibraries.TodayKey).Select(f => f.Id!.Value).ToHashSet();
 
         // A person's rows below the fixed ones follow their taste (RowOrder): each library's main genres and titles,
         // matched against what they watched.
@@ -1749,6 +1751,43 @@ public sealed class RecentSyncTask : IScheduledTask
     /// the library as it was. An IPTV target reads the account's live category of that name instead, and its channels
     /// play from the account.
     /// </summary>
+    /// <summary>
+    /// The "Hoy en vivo" library (<see cref="RecentLibraries.Today"/>): its folder, marker and library, shared like the
+    /// "En vivo" ones. Its files are <see cref="Events.TodayRow"/>'s, written as events come and go -- not here.
+    /// </summary>
+    private async Task SyncTodayAsync(Guid channelId, Target target)
+    {
+        var root = target.Root;
+        var host = new FollowLibrary(_library, _users, _logger, target.Spec);
+        if (host.RootProblem(root) is { } problem)
+        {
+            _logger.LogError("Novedades: the folder {Root} can't be used ({Problem}); fix it in the plugin settings", root, problem);
+            return;
+        }
+
+        Directory.CreateDirectory(root);
+        var marker = Path.Combine(root, target.Spec.MarkerFile);
+        if (!File.Exists(marker))
+        {
+            File.WriteAllText(marker, RecentLibraries.MarkerText);
+        }
+
+        if (!StillWanted(target.Key))
+        {
+            return;
+        }
+
+        var library = await host.FindNamedAsync(root).ConfigureAwait(false) ?? await host.EnsureAsync(root).ConfigureAwait(false);
+        if (library is null)
+        {
+            _logger.LogWarning("Novedades: the library at {Root} couldn't be created", root);
+            return;
+        }
+
+        var users = await host.HideAndShareAsync(library.Id, channelId).ConfigureAwait(false);
+        _logger.LogInformation("Novedades: {Library} is ready for today's events; {Users} users updated", target.Spec.Name, users);
+    }
+
     private async Task SyncLiveAsync(PortalitoServices services, Guid channelId, Target target, string folder, CancellationToken cancellationToken)
     {
         var root = target.Root;
