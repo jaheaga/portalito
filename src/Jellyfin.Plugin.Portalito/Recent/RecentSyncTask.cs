@@ -1858,6 +1858,7 @@ public sealed class RecentSyncTask : IScheduledTask
             : folder;
         var today = DateTime.Now;
         var wanted = new HashSet<string>(StringComparer.Ordinal);
+        var places = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         var changed = false;
         var listed = HideFailing(channels.Where(c => VodItemId.IsSafePart(c.Code)).ToList(), Live.LiveCheckStore.HiddenIn(_paths.DataPath), target.Spec.Name);
         IReadOnlyList<LiveChannelEntry> arranged;
@@ -1894,7 +1895,9 @@ public sealed class RecentSyncTask : IScheduledTask
             }
 
             changed |= WriteIfChanged(Path.Combine(root, stem + ".strm"), LiveFiles.Strm(channel, playUrl));
-            changed |= WriteIfChanged(Path.Combine(root, stem + ".nfo"), LiveFiles.Nfo(channel, shown, RecentPlanner.RankAdded(today, wanted.Count - 1)));
+            var added = RecentPlanner.RankAdded(today, wanted.Count - 1);
+            places[Path.Combine(root, stem + ".strm")] = added;
+            changed |= WriteIfChanged(Path.Combine(root, stem + ".nfo"), LiveFiles.Nfo(channel, shown, added));
             var card = Path.Combine(root, stem + ".jpg");
             var retry = Path.Combine(root, stem + LiveFiles.RetryLogoExtension);
             var found = iptvLogos?.Logos.GetValueOrDefault(channel.Code);
@@ -1951,6 +1954,25 @@ public sealed class RecentSyncTask : IScheduledTask
         if (changed || indexed < wanted.Count)
         {
             await host.ScanAsync(library, new DirectoryService(_fileSystem), cancellationToken).ConfigureAwait(false);
+        }
+
+        // A row's order is its channels' "date added" (the NFO's): a scan doesn't always read a changed one again (measured
+        // on production 2026-12-17: "WIN Sports HD" kept its old place ahead of Win Sports+), so it's set here.
+        var moved = 0;
+        foreach (var (strm, added) in places)
+        {
+            var date = DateTime.SpecifyKind(added, DateTimeKind.Utc);
+            if (_library.FindByPath(strm, false) is { } item && item.DateCreated != date)
+            {
+                item.DateCreated = date;
+                await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+                moved++;
+            }
+        }
+
+        if (moved > 0)
+        {
+            _logger.LogInformation("Novedades: {Library}: {Count} channels put in their place in the row", target.Spec.Name, moved);
         }
 
         if (LiveFiles.RemoveCardPhotos(_library, library) is > 0 and var photos)

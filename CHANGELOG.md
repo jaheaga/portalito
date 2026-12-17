@@ -15,6 +15,8 @@
   live checks hid) got its two card images listed as photos too, newest of all, so they led the row ("Teleislas
   [portalito-…]"). The "En vivo" sync and "Hoy en vivo" now take such photos out of the index after each scan (the
   files stay: they're the channel's images).
+- **A channel out of place in its row.** A row's order is its channels' "date added", which a scan doesn't always read
+  again when it changes ("WIN Sports HD" kept its old place ahead of Win Sports+); the "En vivo" sync now sets it.
 
 ## 1.3.19.1 — 2026-12-17
 
