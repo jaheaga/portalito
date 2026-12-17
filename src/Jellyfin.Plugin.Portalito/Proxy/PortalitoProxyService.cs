@@ -83,6 +83,7 @@ public sealed partial class PortalitoProxyService
     private readonly IContentAuthSigner _contentAuth;
     private readonly ProxyIdentity _identity;
     private readonly TimeProvider _clock;
+    private readonly Microsoft.Extensions.Logging.ILogger _logger;
     private readonly StreamSessionCache<LiveStream> _live;
     private readonly StreamSessionCache<VodStream> _vod;
 
@@ -94,8 +95,10 @@ public sealed partial class PortalitoProxyService
         ProxyIdentity identity,
         TimeProvider clock,
         LiveSequencers? sequencers = null,
-        LiveIdentityPool? pool = null)
+        LiveIdentityPool? pool = null,
+        Microsoft.Extensions.Logging.ILogger? logger = null)
     {
+        _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
         _sequencers = sequencers ?? new LiveSequencers();
         _pool = pool;
         _http = http;
@@ -169,7 +172,15 @@ public sealed partial class PortalitoProxyService
                     if (text is not null)
                     {
                         _lastGoodCdn[channel] = cdn.Host;
-                        var numbered = _sequencers.For("portal:" + channel, _clock.GetUtcNow()).Renumber(text, finalUri);
+                        var sequencer = _sequencers.For("portal:" + channel, _clock.GetUtcNow());
+                        var numbered = sequencer.Renumber(text, finalUri);
+                        if (sequencer.LastShift != 0)
+                        {
+                            // Counted by the daily check, with the panel's restarts below.
+                            Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(_logger, "live/{Channel}: the CDN shifted its segment numbers by {Shift}; kept steady", channel, -sequencer.LastShift);
+                            Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, channel, $"el CDN corrió la numeración {-sequencer.LastShift}; se mantuvo");
+                        }
+
                         var body = HlsRewriter.Rewrite(numbered, finalUri, url => _signer.SegmentUrl(channel, url, SegmentUrlValidity));
                         return (new PlaylistResult(HttpStatusCode.OK, body), false);
                     }
@@ -772,6 +783,10 @@ public sealed partial class PortalitoProxyService
                     var numbered = numbers?.Renumber(text) ?? text;
                     if (numbers is { Restarted: true })
                     {
+                        // The stream id only: the panel's address carries the account.
+                        Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(_logger, "xlive/{Id}: the IPTV panel restarted the channel; its segment numbers carry on", StreamIdOf(channel ?? uri.AbsoluteUri));
+                        Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, "x" + StreamIdOf(channel ?? uri.AbsoluteUri), "el panel IPTV reinició el canal; la numeración sigue");
+
                         // A restarted channel reuses its segment names, in this list and the next ones: what is kept
                         // from its host is dropped (another channel's segments there are simply fetched once more).
                         var host = "://" + uri.Authority + "/";
@@ -853,6 +868,26 @@ public sealed partial class PortalitoProxyService
 
         return new LiveRoute(key, lease.Resolver, lease);
     }
+
+    // An IPTV channel's stream id from its panel address (".../live/user/pass/123.m3u8" -> "123").
+    private static string StreamIdOf(string address)
+        => Uri.TryCreate(address, UriKind.Absolute, out var uri) ? Path.GetFileNameWithoutExtension(uri.AbsolutePath) : "?";
+
+    /// <summary>The portal channels holding a portal identity now (all of them on the main client without a pool: none).</summary>
+    public IReadOnlyDictionary<string, int> LiveHolders()
+        => _pool?.Holders(_clock.GetUtcNow()) ?? new Dictionary<string, int>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether a portal channel could be played now without taking anyone's license: a free healthy identity of the pool.
+    /// Without a pool there's one license, and this can't tell whether someone uses it: false.
+    /// </summary>
+    public bool HasFreeLiveIdentity() => _pool?.HasHealthyFree(_clock.GetUtcNow()) == true;
+
+    /// <summary>How many portal channels can play at once: the pool's identities, or one (the main client) without a pool.</summary>
+    public int LiveIdentityCount => _pool?.Count ?? 1;
+
+    /// <summary>Gives <paramref name="channel"/>'s portal identity back now (after a check), when no request of it is running.</summary>
+    public bool ReleaseLiveIdentity(string channel) => _pool?.Release(channel) == true;
 
     private void LeaveRoute(LiveRoute route)
     {

@@ -82,6 +82,19 @@ public class LiveIdentityPoolTests
     }
 
     [Fact]
+    public void A_checked_channel_gives_its_identity_back_at_once_but_not_while_a_request_runs()
+    {
+        var pool = Pool(1);
+        var running = pool.Acquire("a", T0)!;
+
+        Assert.False(pool.Release("a"));            // its request is still running
+        pool.Leave(running, T0);
+        Assert.True(pool.Release("a"));
+        Assert.False(pool.Release("a"));            // holds none now
+        Assert.Equal(0, Ask(pool, "b", T0.AddSeconds(1))!.Index); // free for another channel right away
+    }
+
+    [Fact]
     public void Resizing_keeps_the_channels_on_identities_that_remain()
     {
         var resolvers = Enumerable.Range(0, 3).Select(_ => (IStreamResolver)new FakeResolver()).ToList();
