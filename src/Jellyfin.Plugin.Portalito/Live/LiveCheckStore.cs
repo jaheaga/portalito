@@ -69,6 +69,31 @@ public sealed class LiveCheckStore
     public static readonly TimeSpan ForgetUnlisted = TimeSpan.FromDays(14);
 
     private DateTimeOffset? _portalRound;
+    private DateTimeOffset? _fullRound;
+
+    /// <summary>Gets when every channel was last checked (between full rounds only the main feeds are, for their pictures).</summary>
+    public DateTimeOffset? FullRound
+    {
+        get
+        {
+            lock (_gate)
+            {
+                Load();
+                return _fullRound;
+            }
+        }
+    }
+
+    /// <summary>Saves <see cref="FullRound"/> with the entries.</summary>
+    public void SaveFullRound(DateTimeOffset at)
+    {
+        lock (_gate)
+        {
+            var entries = Load();
+            _fullRound = at;
+            Save(entries);
+        }
+    }
 
     /// <summary>Gets when the portal's channels were last all checked (they're checked less often than the IPTV ones).</summary>
     public DateTimeOffset? PortalRound
@@ -177,6 +202,7 @@ public sealed class LiveCheckStore
             var file = Read(_path);
             _entries = file.Channels;
             _portalRound ??= file.PortalRound;
+            _fullRound ??= file.FullRound;
         }
 
         return _entries;
@@ -187,7 +213,7 @@ public sealed class LiveCheckStore
         _entries = entries;
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(_path)!);
         var temp = _path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(new StoreFile { PortalRound = _portalRound, Channels = entries }, Json));
+        File.WriteAllText(temp, JsonSerializer.Serialize(new StoreFile { PortalRound = _portalRound, FullRound = _fullRound, Channels = entries }, Json));
         File.Move(temp, _path, overwrite: true);
     }
 
@@ -220,6 +246,8 @@ public sealed class LiveCheckStore
     private sealed class StoreFile
     {
         public DateTimeOffset? PortalRound { get; set; }
+
+        public DateTimeOffset? FullRound { get; set; }
 
         public Dictionary<string, LiveCheckEntry> Channels { get; set; } = new(StringComparer.Ordinal);
     }

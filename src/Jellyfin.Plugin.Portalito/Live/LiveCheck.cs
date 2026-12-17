@@ -24,6 +24,9 @@ public enum LiveCheckOutcome
 /// <summary>A live channel's check: how it came out, why, and its audio-video skew when a segment was read.</summary>
 public sealed record LiveCheckResult(LiveCheckOutcome Outcome, string? Problem = null, double? Skew = null)
 {
+    /// <summary>Gets the start of the newest segment a working check read (for the live pictures); never stored.</summary>
+    public byte[]? Segment { get; init; }
+
     /// <summary>A check that found the channel working.</summary>
     public static LiveCheckResult Working(double? skew) => new(LiveCheckOutcome.Works, null, skew);
 }
@@ -60,7 +63,8 @@ public sealed class LiveChecker
     public LiveChecker(HttpClient http) => _http = http;
 
     /// <summary>Checks the channel whose playlist is <paramref name="playlist"/>. Never throws (but on cancellation).</summary>
-    public async Task<LiveCheckResult> CheckAsync(Uri playlist, CancellationToken cancellationToken)
+    /// <param name="segmentBytes">How much of the newest segment to read: more for a feed whose picture is drawn from it.</param>
+    public async Task<LiveCheckResult> CheckAsync(Uri playlist, CancellationToken cancellationToken, int segmentBytes = SegmentBytes)
     {
         try
         {
@@ -108,7 +112,7 @@ public sealed class LiveChecker
                 return new LiveCheckResult(LiveCheckOutcome.Fails, "la lista terminó (no es en vivo)");
             }
 
-            var (bytes, segmentFailure) = await GetStartAsync(segments[^1], cancellationToken).ConfigureAwait(false);
+            var (bytes, segmentFailure) = await GetStartAsync(segments[^1], segmentBytes, cancellationToken).ConfigureAwait(false);
             if (bytes is null)
             {
                 return segmentFailure!;
@@ -117,7 +121,7 @@ public sealed class LiveChecker
             var content = Inspect(bytes);
             return !content.HasTables ? new LiveCheckResult(LiveCheckOutcome.Fails, "el segmento no es MPEG-TS")
                 : !content.HasVideo ? new LiveCheckResult(LiveCheckOutcome.Fails, "el segmento no trae video")
-                : LiveCheckResult.Working(TsAvSkew.Measure(bytes));
+                : LiveCheckResult.Working(TsAvSkew.Measure(bytes)) with { Segment = bytes };
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
@@ -236,7 +240,7 @@ public sealed class LiveChecker
         return ((text, response.RequestMessage?.RequestUri ?? url), null);
     }
 
-    private async Task<(byte[]? Bytes, LiveCheckResult? Failure)> GetStartAsync(Uri url, CancellationToken cancellationToken)
+    private async Task<(byte[]? Bytes, LiveCheckResult? Failure)> GetStartAsync(Uri url, int size, CancellationToken cancellationToken)
     {
         using var step = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         step.CancelAfter(SegmentTimeout);
@@ -247,7 +251,7 @@ public sealed class LiveChecker
         }
 
         await using var stream = await response.Content.ReadAsStreamAsync(step.Token).ConfigureAwait(false);
-        var buffer = new byte[SegmentBytes];
+        var buffer = new byte[size];
         var read = 0;
         int got;
         while (read < buffer.Length && (got = await stream.ReadAsync(buffer.AsMemory(read), step.Token).ConfigureAwait(false)) > 0)

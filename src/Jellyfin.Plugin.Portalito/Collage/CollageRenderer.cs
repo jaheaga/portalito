@@ -398,6 +398,97 @@ public static class CollageRenderer
         return data.ToArray();
     }
 
+    /// <summary>
+    /// A live channel's card showing what's on now (<c>LiveThumbChannels</c>), <paramref name="width"/> x
+    /// <paramref name="height"/> JPEG: a <paramref name="frame"/> of the channel filling it, darkened toward the bottom;
+    /// the channel's own logo card (<paramref name="logoCard"/>) in a rounded box at the top left; and at the bottom left a
+    /// red "AHORA" mark with the programme on now (<paramref name="programme"/>), or "EN VIVO" without one. Null when the
+    /// frame doesn't decode.
+    /// </summary>
+    public static byte[]? RenderLiveNow(byte[] frame, byte[]? logoCard, string? programme, int width, int height)
+    {
+        using var shot = TryDecode(frame);
+        if (shot is null || shot.Width < 2 || shot.Height < 2)
+        {
+            return null;
+        }
+
+        using var logo = logoCard is null ? null : TryDecode(logoCard);
+        using var surface = SKSurface.Create(new SKImageInfo(width, height));
+        var canvas = surface.Canvas;
+        canvas.Clear(Background);
+        var whole = SKRect.Create(0, 0, width, height);
+        DrawInto(canvas, shot, whole, CollageFit.Cover);
+
+        using (var fade = new SKPaint { Shader = SKShader.CreateLinearGradient(new SKPoint(0, height), new SKPoint(0, height * 0.4f), new[] { new SKColor(0, 0, 0, 235), new SKColor(0, 0, 0, 0) }, SKShaderTileMode.Clamp) })
+        {
+            canvas.DrawRect(whole, fade);
+        }
+
+        var unit = Math.Min(width, height);
+        var margin = unit * 0.05f;
+        if (logo is not null)
+        {
+            // The channel's logo card, in a rounded box with a thin light edge.
+            var size = unit * 0.26f;
+            var box = new SKRoundRect(SKRect.Create(margin, margin, size, size), size * 0.12f);
+            canvas.Save();
+            canvas.ClipRoundRect(box, antialias: true);
+
+            // The card's middle: a logo card keeps its logo well inside a dark margin, which would leave it tiny here.
+            var crop = SKRect.Create(logo.Width * 0.2f, logo.Height * 0.2f, logo.Width * 0.6f, logo.Height * 0.6f);
+            using (var image = SKImage.FromBitmap(logo))
+            using (var paint = new SKPaint { IsAntialias = true })
+            {
+                canvas.DrawImage(image, crop, box.Rect, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear), paint);
+            }
+
+            canvas.Restore();
+            using var edge = new SKPaint { Color = new SKColor(255, 255, 255, 90), IsStroke = true, StrokeWidth = Math.Max(2, unit * 0.004f), IsAntialias = true };
+            canvas.DrawRoundRect(box, edge);
+        }
+
+        using var face = SKTypeface.FromFamilyName("DejaVu Sans", SKFontStyle.Bold) ?? SKTypeface.Default;
+        using var white = new SKPaint { Color = SKColors.White, IsAntialias = true };
+        var hasProgramme = !string.IsNullOrWhiteSpace(programme);
+        var mark = hasProgramme ? "AHORA" : "EN VIVO";
+        using var markFont = new SKFont(face, unit * 0.055f);
+        var pillHeight = unit * 0.085f;
+        var pillWidth = markFont.MeasureText(mark) + (pillHeight * 1.3f);
+        var textFont = new SKFont(face, unit * 0.072f);
+        var textBottom = height - margin;
+        var pillTop = hasProgramme ? textBottom - (unit * 0.09f) - pillHeight - (unit * 0.02f) : textBottom - pillHeight;
+        using (var pill = new SKPaint { Color = new SKColor(0xe5, 0x09, 0x14), IsAntialias = true })
+        {
+            canvas.DrawRoundRect(new SKRoundRect(SKRect.Create(margin, pillTop, pillWidth, pillHeight), pillHeight / 2), pill);
+        }
+
+        canvas.DrawCircle(margin + (pillHeight * 0.45f), pillTop + (pillHeight / 2), pillHeight * 0.13f, white);
+        canvas.DrawText(mark, margin + (pillHeight * 0.8f), pillTop + (pillHeight / 2) + (markFont.Metrics.CapHeight / 2), markFont, white);
+        if (hasProgramme)
+        {
+            // One line, shortened with "…" to fit.
+            var text = programme!.Trim();
+            var room = width - (2 * margin);
+            if (textFont.MeasureText(text) > room)
+            {
+                while (text.Length > 1 && textFont.MeasureText(text + "…") > room)
+                {
+                    text = text[..^1].TrimEnd();
+                }
+
+                text += "…";
+            }
+
+            canvas.DrawText(text, margin, textBottom - (unit * 0.015f), textFont, white);
+        }
+
+        textFont.Dispose();
+        using var snapshot = surface.Snapshot();
+        using var data = snapshot.Encode(SKEncodedImageFormat.Jpeg, 88);
+        return data.ToArray();
+    }
+
     /// <summary>A color from <c>#rrggbb</c> or <c>rrggbb</c>; null when it doesn't read.</summary>
     public static SKColor? ParseColor(string? hex)
         => hex is { Length: > 0 } && SKColor.TryParse(hex.StartsWith('#') ? hex : "#" + hex, out var color) ? color : null;

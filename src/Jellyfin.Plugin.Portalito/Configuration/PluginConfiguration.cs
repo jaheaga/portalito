@@ -619,6 +619,16 @@ public class PluginConfiguration : BasePluginConfiguration
     public string IptvEventChannels { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets the channels whose "En vivo" card shows what's on now: names separated by <c>;</c> or new lines
+    /// ("Caracol; ESPN 2; Win Sports+"), any case and accents. Of all of a channel's feeds only its main one gets it --
+    /// the one named plainly ("CARACOL COL HD", not "CARACOL HD2" or "… #2"), from the portal before the IPTV account,
+    /// working by the live checks. Every run of "Revisar canales en vivo" (every 30 minutes) checks those feeds and,
+    /// from the segment the check reads, draws the card: a frame of the channel, its logo in a corner and the programme
+    /// on now from the guide. Empty by default (logo cards only).
+    /// </summary>
+    public string LiveThumbChannels { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the catalog (its code or label, from <see cref="Catalogs"/>) whose best-rated recent movies fill the
     /// visible "Novedades · Películas" library, so they reach Jellyfin's "Recently added" home row (which never reads
     /// channels). The library needs one; empty (the default) leaves it out.
