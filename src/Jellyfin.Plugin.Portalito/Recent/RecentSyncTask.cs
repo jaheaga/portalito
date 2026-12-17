@@ -1965,7 +1965,9 @@ public sealed class RecentSyncTask : IScheduledTask
             if (_library.FindByPath(strm, false) is { } item && item.DateCreated != date)
             {
                 item.DateCreated = date;
-                await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+
+                // An import, not an edit: an edit would have Jellyfin write its own NFO over ours.
+                await item.UpdateToRepositoryAsync(ItemUpdateType.MetadataImport, cancellationToken).ConfigureAwait(false);
                 moved++;
             }
         }
