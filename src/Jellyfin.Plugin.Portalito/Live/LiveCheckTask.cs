@@ -181,13 +181,18 @@ public sealed class LiveCheckTask : IScheduledTask
             var mains = LiveThumbs.MainFeeds(listed, config.LiveThumbChannels, known);
             var pictured = mains.Select(m => m.Code).ToHashSet(StringComparer.Ordinal);
 
+            // Every file of the main feeds' broadcasts (their copies and backups) shows the main feed's card.
+            var files = LiveThumbs.AllFiles(RecentLibraries.LiveRoot(config, _paths.DataPath));
+            var broadcasts = mains.ToDictionary(m => m.Code, m => LiveThumbs.SameBroadcast(files, m).Select(f => f.Code).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+            var showing = broadcasts.Values.SelectMany(c => c).ToHashSet(StringComparer.Ordinal);
+
             // Between full rounds, only the main feeds; in a full one, every channel (the portal's when due).
             var todo = full
                 ? channels.Where(c => !c.EventsOnly && (c.Iptv || portalDue || pictured.Contains(c.Code))).OrderBy(c => !c.Iptv).ToList()
                 : mains.ToList();
             if (todo.Count == 0)
             {
-                await RestorePicturesAsync(config, listed, mains, now).ConfigureAwait(false);
+                await _thumbs.RestoreAsync(files, showing, _paths.DataPath, now).ConfigureAwait(false);
                 return;
             }
 
@@ -210,7 +215,7 @@ public sealed class LiveCheckTask : IScheduledTask
                     var result = await CheckAsync(channel, cancellationToken, pictured.Contains(channel.Code) ? PictureBytes : LiveChecker.SegmentBytes).ConfigureAwait(false);
                     if (result.Segment is { } segment && pictured.Contains(channel.Code))
                     {
-                        drawn += await _thumbs.DrawAsync(channel, segment, RecentLibraries.LiveRoot(config, _paths.DataPath), _paths.DataPath, cancellationToken).ConfigureAwait(false) ? 1 : 0;
+                        drawn += await _thumbs.DrawAsync(channel, segment, files, _paths.DataPath, cancellationToken).ConfigureAwait(false) ? 1 : 0;
                     }
 
                     results.Add((channel, result with { Segment = null }));
@@ -268,8 +273,8 @@ public sealed class LiveCheckTask : IScheduledTask
             // A main feed someone is watching (or any IPTV one while IPTV is watched) wasn't drawn: its card stays.
             var watchedNow = WatchedCodes();
             var iptvWatched = watchedNow.Any(IsIptvCode);
-            var keep = mains.Where(m => watchedNow.Contains(m.Code) || (m.Iptv && iptvWatched)).Select(m => m.Code).ToHashSet(StringComparer.Ordinal);
-            var restored = await RestorePicturesAsync(config, listed, mains, now, keep).ConfigureAwait(false);
+            var keep = mains.Where(m => watchedNow.Contains(m.Code) || (m.Iptv && iptvWatched)).SelectMany(m => broadcasts[m.Code]).ToHashSet(StringComparer.Ordinal);
+            var restored = await _thumbs.RestoreAsync(files, showing, _paths.DataPath, now, keep).ConfigureAwait(false);
             if (mains.Count > 0)
             {
                 _logger.LogInformation("Live pictures: {Drawn} of {Mains} main feeds drawn{Restored}", drawn, mains.Count, restored.Count == 0 ? string.Empty : "; logo cards back for " + string.Join(", ", restored));
@@ -353,10 +358,6 @@ public sealed class LiveCheckTask : IScheduledTask
             _one.Release();
         }
     }
-
-    // Logo cards back for the channels whose picture went stale or that stopped being a main feed.
-    private Task<IReadOnlyList<string>> RestorePicturesAsync(Configuration.PluginConfiguration config, IReadOnlyList<LiveChannelFile> listed, IReadOnlyList<LiveChannelFile> mains, DateTimeOffset now, IReadOnlySet<string>? keep = null)
-        => _thumbs.RestoreAsync(listed, mains, RecentLibraries.LiveRoot(config, _paths.DataPath), _paths.DataPath, now, keep);
 
     private async Task<LiveCheckResult> CheckAsync(LiveChannelFile channel, CancellationToken cancellationToken, int segmentBytes = LiveChecker.SegmentBytes)
     {

@@ -168,6 +168,7 @@ public sealed class TodayRow
             }
 
             await host.ScanAsync(library, new DirectoryService(_fileSystem), cancellationToken).ConfigureAwait(false);
+            LiveFiles.RemoveCardPhotos(_library, library);
             _dirty = false;
 
             var said = string.Join(", ", wanted);

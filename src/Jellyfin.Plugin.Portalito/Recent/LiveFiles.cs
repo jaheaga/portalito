@@ -43,6 +43,33 @@ public static class LiveFiles
             new XElement("tag", FollowFiles.HiddenTag)));
 
     /// <summary>
+    /// Takes out of <paramref name="library"/>'s index the photos Jellyfin made of a channel's own card images (seen on
+    /// production 2026-12-17: a channel written back into its folder got its square and wide cards listed as photos too,
+    /// newest of all, so they led the row). Only the index entries go; the files are the channel's images. Returns how
+    /// many.
+    /// </summary>
+    public static int RemoveCardPhotos(MediaBrowser.Controller.Library.ILibraryManager libraryManager, MediaBrowser.Controller.Entities.BaseItem library)
+    {
+        var removed = 0;
+        foreach (var photo in libraryManager.GetItemList(new MediaBrowser.Controller.Entities.InternalItemsQuery { IncludeItemTypes = new[] { Jellyfin.Data.Enums.BaseItemKind.Photo }, AncestorIds = new[] { library.Id } }))
+        {
+            var stem = Path.GetFileNameWithoutExtension(photo.Path ?? string.Empty);
+            if (stem.EndsWith(ThumbSuffix, StringComparison.Ordinal))
+            {
+                stem = stem[..^ThumbSuffix.Length];
+            }
+
+            if (FollowFiles.ShowIdOfFolder(stem) is not null)
+            {
+                libraryManager.DeleteItem(photo, new MediaBrowser.Controller.Library.DeleteOptions { DeleteFileLocation = false }, notifyParentItem: true);
+                removed++;
+            }
+        }
+
+        return removed;
+    }
+
+    /// <summary>
     /// The files in a library folder that belong to channels no longer listed: any file whose name (without extension
     /// and thumb suffix) carries a channel tag not in <paramref name="wanted"/>. Untagged files (the marker) stay.
     /// </summary>
