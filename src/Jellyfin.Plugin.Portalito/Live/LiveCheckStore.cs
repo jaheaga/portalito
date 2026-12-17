@@ -36,6 +36,9 @@ public sealed record LiveCheckEntry
 
     /// <summary>Gets the audio-video skew the last working check measured, in seconds.</summary>
     public double? Skew { get; init; }
+
+    /// <summary>Gets when an "En vivo" library last listed the channel (a hidden one is forgotten some days after).</summary>
+    public DateTimeOffset? Listed { get; init; }
 }
 
 /// <summary>
@@ -62,8 +65,23 @@ public sealed class LiveCheckStore
     /// <summary>The store's file for Jellyfin's data folder <paramref name="dataPath"/>.</summary>
     public static string PathIn(string dataPath) => System.IO.Path.Combine(dataPath, "portalito", FileName);
 
-    /// <summary>Gets or sets when the portal's channels were last all checked (they're checked less often than the IPTV ones).</summary>
-    public DateTimeOffset? PortalRound { get; set; }
+    /// <summary>How long a hidden channel no library lists any more is kept (still checked) before it's forgotten.</summary>
+    public static readonly TimeSpan ForgetUnlisted = TimeSpan.FromDays(14);
+
+    private DateTimeOffset? _portalRound;
+
+    /// <summary>Gets when the portal's channels were last all checked (they're checked less often than the IPTV ones).</summary>
+    public DateTimeOffset? PortalRound
+    {
+        get
+        {
+            lock (_gate)
+            {
+                Load();
+                return _portalRound;
+            }
+        }
+    }
 
     /// <summary>Every channel's entry, by code.</summary>
     public IReadOnlyDictionary<string, LiveCheckEntry> All
@@ -85,48 +103,56 @@ public sealed class LiveCheckStore
     /// The entry after a check of <paramref name="before"/> (null: never checked) came out as <paramref name="result"/> at
     /// <paramref name="now"/>. Pure.
     /// </summary>
-    public static LiveCheckEntry After(LiveCheckEntry? before, string name, string folder, LiveCheckResult result, DateTimeOffset now, string? url = null)
+    /// <param name="mayHide">False for a check that can't hide the channel on its own (one before an event): it only counts.</param>
+    public static LiveCheckEntry After(LiveCheckEntry? before, string name, string folder, LiveCheckResult result, DateTimeOffset now, string? url = null, bool mayHide = true)
     {
         var entry = (before ?? new LiveCheckEntry()) with { Name = name, Folder = folder, Checked = now, Last = result.Outcome, Url = url ?? before?.Url };
+        var hidden = entry.Hidden;
         return result.Outcome switch
         {
             LiveCheckOutcome.Works => entry with { Failures = 0, Hidden = false, Worked = now, Problem = null, Skew = result.Skew },
-            LiveCheckOutcome.Gone => entry with { Failures = entry.Failures + 1, Hidden = true, Problem = result.Problem },
-            LiveCheckOutcome.Fails => entry with { Failures = entry.Failures + 1, Hidden = entry.Hidden || entry.Failures + 1 >= FailuresToHide, Problem = result.Problem },
+            LiveCheckOutcome.Gone => entry with { Failures = entry.Failures + 1, Hidden = hidden || mayHide, Problem = result.Problem },
+            LiveCheckOutcome.Fails => entry with { Failures = entry.Failures + 1, Hidden = hidden || (mayHide && entry.Failures + 1 >= FailuresToHide), Problem = result.Problem },
             _ => entry with { Problem = result.Problem ?? entry.Problem },
         };
     }
 
-    /// <summary>Applies one round's results and saves.</summary>
-    public void Apply(IEnumerable<(LiveChannelFile Channel, LiveCheckResult Result)> results, DateTimeOffset now)
+    /// <summary>Applies one round's results and saves (<paramref name="mayHide"/>: see <see cref="After"/>).</summary>
+    public void Apply(IEnumerable<(LiveChannelFile Channel, LiveCheckResult Result)> results, DateTimeOffset now, bool mayHide = true)
     {
         lock (_gate)
         {
             var entries = Load();
             foreach (var (channel, result) in results)
             {
-                entries[channel.Code] = After(entries.GetValueOrDefault(channel.Code), channel.Name, channel.Folder, result, now, channel.Url);
+                entries[channel.Code] = After(entries.GetValueOrDefault(channel.Code), channel.Name, channel.Folder, result, now, channel.Url, mayHide);
             }
 
             Save(entries);
         }
     }
 
-    /// <summary>Forgets the channels no "En vivo" library holds any more.</summary>
-    public void Keep(IReadOnlySet<string> codes)
+    /// <summary>
+    /// Notes the channels the "En vivo" libraries list now (<paramref name="listed"/>), and forgets the ones no library
+    /// holds: at once when they're not hidden, after <see cref="ForgetUnlisted"/> when they are (a hidden channel's file
+    /// is gone, so it's never listed; one the portal dropped stops being checked in time).
+    /// </summary>
+    public void Keep(IReadOnlySet<string> listed, DateTimeOffset now)
     {
         lock (_gate)
         {
             var entries = Load();
-            var gone = entries.Keys.Where(c => !codes.Contains(c)).ToList();
-            if (gone.Count == 0)
+            foreach (var code in entries.Keys.ToList())
             {
-                return;
-            }
-
-            foreach (var code in gone)
-            {
-                entries.Remove(code);
+                var entry = entries[code];
+                if (listed.Contains(code))
+                {
+                    entries[code] = entry with { Listed = now };
+                }
+                else if (!entry.Hidden || now - (entry.Listed ?? entry.Checked ?? now) > ForgetUnlisted)
+                {
+                    entries.Remove(code);
+                }
             }
 
             Save(entries);
@@ -138,8 +164,9 @@ public sealed class LiveCheckStore
     {
         lock (_gate)
         {
-            PortalRound = at;
-            Save(Load());
+            var entries = Load();
+            _portalRound = at;
+            Save(entries);
         }
     }
 
@@ -149,7 +176,7 @@ public sealed class LiveCheckStore
         {
             var file = Read(_path);
             _entries = file.Channels;
-            PortalRound ??= file.PortalRound;
+            _portalRound ??= file.PortalRound;
         }
 
         return _entries;
@@ -160,7 +187,7 @@ public sealed class LiveCheckStore
         _entries = entries;
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(_path)!);
         var temp = _path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(new StoreFile { PortalRound = PortalRound, Channels = entries }, Json));
+        File.WriteAllText(temp, JsonSerializer.Serialize(new StoreFile { PortalRound = _portalRound, Channels = entries }, Json));
         File.Move(temp, _path, overwrite: true);
     }
 

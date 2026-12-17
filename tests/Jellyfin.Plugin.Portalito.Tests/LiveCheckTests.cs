@@ -59,7 +59,7 @@ public sealed class LiveCheckTests
     {
         Assert.Equal(LiveCheckOutcome.Gone, (await Check(new() { ["/Portalito/tv/ch.m3u8"] = () => Text("#EXTM3U\n#EXT-X-TARGETDURATION:6\n") })).Outcome);
         Assert.Equal(LiveCheckOutcome.Gone, (await Check(new() { ["/Portalito/tv/ch.m3u8"] = () => Text(Media + "#EXT-X-ENDLIST\n") })).Outcome);
-        Assert.Equal(LiveCheckOutcome.Gone, (await Check(new())).Outcome); // 404
+        Assert.Equal(LiveCheckOutcome.Gone, (await Check(new())).Outcome); // the channel's own playlist: 404
     }
 
     [Theory]
@@ -68,10 +68,60 @@ public sealed class LiveCheckTests
     [InlineData(HttpStatusCode.Forbidden, LiveCheckOutcome.Unknown)]
     [InlineData(HttpStatusCode.Conflict, LiveCheckOutcome.Unknown)]
     [InlineData(HttpStatusCode.BadGateway, LiveCheckOutcome.Fails)]
-    [InlineData(HttpStatusCode.Gone, LiveCheckOutcome.Gone)]
+    [InlineData(HttpStatusCode.Gone, LiveCheckOutcome.Fails)]
+    [InlineData(HttpStatusCode.NotFound, LiveCheckOutcome.Fails)]
     public void Statuses_read_for_the_channel_or_say_nothing(HttpStatusCode status, LiveCheckOutcome expected)
     {
         Assert.Equal(expected, LiveChecker.FromStatus(status).Outcome);
+    }
+
+    [Fact]
+    public void Only_the_channels_own_playlist_missing_says_it_is_gone()
+    {
+        Assert.Equal(LiveCheckOutcome.Gone, LiveChecker.FromStatus(HttpStatusCode.NotFound, definite: true).Outcome);
+    }
+
+    [Fact]
+    public async Task A_missing_segment_on_a_lagging_edge_is_a_failure_not_gone()
+    {
+        var result = await Check(new() { ["/Portalito/tv/ch.m3u8"] = () => Text(Media) }); // seg41.ts answers 404
+        Assert.Equal(LiveCheckOutcome.Fails, result.Outcome);
+    }
+
+    [Fact]
+    public void A_check_before_an_event_counts_but_never_hides()
+    {
+        var gone = new LiveCheckResult(LiveCheckOutcome.Gone, "no existe (404)");
+        var fails = new LiveCheckResult(LiveCheckOutcome.Fails, "respondió 502");
+        Assert.False(LiveCheckStore.After(null, "X", "deportes", gone, T0, mayHide: false).Hidden);
+        var once = LiveCheckStore.After(null, "X", "deportes", fails, T0);
+        var twice = LiveCheckStore.After(once, "X", "deportes", fails, T0.AddHours(1), mayHide: false);
+        Assert.False(twice.Hidden);
+        Assert.Equal(2, twice.Failures);
+    }
+
+    [Fact]
+    public void A_hidden_channel_no_library_lists_is_forgotten_after_two_weeks_a_visible_one_at_once()
+    {
+        var data = Path.Combine(Path.GetTempPath(), "checks-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new LiveCheckStore(data);
+            var hidden = new LiveChannelFile("x1", "A", "iptv_z", "http://h/1");
+            var visible = new LiveChannelFile("x2", "B", "iptv_z", "http://h/2");
+            store.Apply(new[] { (hidden, new LiveCheckResult(LiveCheckOutcome.Gone)), (visible, LiveCheckResult.Working(null)) }, T0);
+            store.Keep(new HashSet<string> { "x1", "x2" }, T0);
+
+            store.Keep(new HashSet<string>(), T0.AddDays(1));
+            Assert.Equal(new[] { "x1" }, store.All.Keys);
+
+            store.Keep(new HashSet<string>(), T0.AddDays(15));
+            Assert.Empty(store.All);
+        }
+        finally
+        {
+            Directory.Delete(data, recursive: true);
+        }
     }
 
     [Fact]

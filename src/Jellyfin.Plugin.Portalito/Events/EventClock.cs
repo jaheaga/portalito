@@ -153,7 +153,13 @@ public sealed class EventClock : IHostedService, IDisposable
                 }
             }
 
-            // An hour before each event, its channel is checked (in the background: a check takes seconds).
+            // An hour before each event, its channel is checked (in the background: a check takes seconds). Events gone
+            // are forgotten, so a long-running server doesn't keep them.
+            foreach (var gone in _checked.Keys.Where(id => all.All(e => e.Id != id)).ToList())
+            {
+                _checked.TryRemove(gone, out _);
+            }
+
             foreach (var featured in all.Where(e => now >= e.Start - CheckBefore && now < e.Start - CheckBefore + TimeSpan.FromMinutes(15)))
             {
                 if (_checked.TryAdd(featured.Id, 0))

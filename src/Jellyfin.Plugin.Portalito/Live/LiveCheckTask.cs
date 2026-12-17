@@ -41,6 +41,12 @@ public sealed class LiveCheckTask : IScheduledTask
 
     private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>
+    /// The wait after an IPTV check: a panel session lingers on the account for about a minute after its last request, so
+    /// checks this far apart keep at most a couple of the account's connections.
+    /// </summary>
+    public static readonly TimeSpan IptvPause = TimeSpan.FromSeconds(25);
+
     private readonly IApplicationPaths _paths;
     private readonly IPortalitoServicesProvider _services;
     private readonly ISessionManager _sessions;
@@ -147,9 +153,10 @@ public sealed class LiveCheckTask : IScheduledTask
 
             // The hidden ones too: their files are gone from the libraries, so they're checked from what the store kept.
             var channels = listed.Concat(known
-                    .Where(p => p.Value.Hidden && p.Value.Url is { Length: > 0 } && !listed.Any(c => c.Code == p.Key))
-                    .Select(p => new LiveChannelFile(p.Key, p.Value.Name, p.Value.Folder, p.Value.Url!)))
+                    .Where(p => p.Value.Hidden && !listed.Any(c => c.Code == p.Key))
+                    .Select(p => new LiveChannelFile(p.Key, p.Value.Name, p.Value.Folder, p.Value.Url ?? string.Empty)))
                 .ToList();
+            var hiddenBefore = known.Where(p => p.Value.Hidden).Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
             var portalDue = _store.PortalRound is not { } round || now - round >= PortalEvery;
             var todo = channels.Where(c => !c.EventsOnly && (c.Iptv || portalDue)).OrderBy(c => !c.Iptv).ToList();
             var watched = WatchedCodes();
@@ -158,10 +165,17 @@ public sealed class LiveCheckTask : IScheduledTask
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var channel = todo[i];
+                if (channel.Iptv && WatchedCodes().Any(IsIptvCode))
+                {
+                    // Someone is watching an IPTV channel: the account's connections are theirs; the rest waits for the next round.
+                    progress.Report(100.0 * (i + 1) / Math.Max(todo.Count, 1));
+                    continue;
+                }
+
                 if (!watched.Contains(channel.Code))
                 {
                     results.Add((channel, await CheckAsync(channel, cancellationToken).ConfigureAwait(false)));
-                    await Task.Delay(Pause, cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(channel.Iptv ? IptvPause : Pause, cancellationToken).ConfigureAwait(false);
                 }
 
                 progress.Report(100.0 * (i + 1) / Math.Max(todo.Count, 1));
@@ -171,12 +185,15 @@ public sealed class LiveCheckTask : IScheduledTask
             foreach (var source in results.GroupBy(r => r.Channel.Iptv))
             {
                 var name = source.Key ? "IPTV" : "portal";
-                if (Trusted(source.Select(r => r.Result)))
+
+                // Judged on the channels showing: the hidden ones are expected to fail. A channel that works always counts.
+                if (Trusted(source.Where(r => !hiddenBefore.Contains(r.Channel.Code)).Select(r => r.Result)))
                 {
                     applied.AddRange(source);
                 }
                 else
                 {
+                    applied.AddRange(source.Where(r => r.Result.Outcome == LiveCheckOutcome.Works));
                     _logger.LogWarning(
                         "Live checks: most of the {Source}'s {Count} channels failed this time ({Problems}); likely trouble on this side, so nothing changes",
                         name,
@@ -185,14 +202,19 @@ public sealed class LiveCheckTask : IScheduledTask
                 }
             }
 
-            var hiddenBefore = known.Where(p => p.Value.Hidden).Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
             _store.Apply(applied, now);
-            if (portalDue && results.Any(r => !r.Channel.Iptv))
+
+            // 5: a round that learned nothing (no free identity all along) is tried again on the next run.
+            if (portalDue && results.Any(r => !r.Channel.Iptv && r.Result.Outcome != LiveCheckOutcome.Unknown))
             {
                 _store.SavePortalRound(now);
             }
+            else if (portalDue && todo.Any(c => !c.Iptv))
+            {
+                _logger.LogInformation("Live checks: no portal channel could be checked this time (no free portal identity); trying on the next run");
+            }
 
-            _store.Keep(channels.Select(c => c.Code).ToHashSet(StringComparer.Ordinal));
+            _store.Keep(listed.Select(c => c.Code).ToHashSet(StringComparer.Ordinal), now);
             var after = _store.All;
             var hidden = after.Where(p => p.Value.Hidden && !hiddenBefore.Contains(p.Key)).Select(p => p.Value.Name).ToList();
             var back = hiddenBefore.Where(c => after.TryGetValue(c, out var e) && !e.Hidden).Select(c => after[c].Name).ToList();
@@ -257,7 +279,9 @@ public sealed class LiveCheckTask : IScheduledTask
         try
         {
             var result = await CheckAsync(channel, cancellationToken).ConfigureAwait(false);
-            _store.Apply(new[] { (channel, result) }, DateTimeOffset.UtcNow);
+
+            // One check can't hide an event's channel right before its match: it's only counted.
+            _store.Apply(new[] { (channel, result) }, DateTimeOffset.UtcNow, mayHide: false);
             LiveActivity.Add(LiveActivityKind.Check, code, result.Outcome == LiveCheckOutcome.Works ? "revisado antes de un evento: funciona" : "revisado antes de un evento: " + result.Problem);
             return result;
         }
@@ -269,22 +293,25 @@ public sealed class LiveCheckTask : IScheduledTask
 
     private async Task<LiveCheckResult> CheckAsync(LiveChannelFile channel, CancellationToken cancellationToken)
     {
-        var url = new Uri(channel.Url);
-        if (channel.Iptv)
-        {
-            return await _checker.CheckAsync(url, cancellationToken).ConfigureAwait(false);
-        }
-
-        // A portal channel takes a portal identity for the check: only a free one, given back right after.
-        Proxy.PortalitoProxyService proxy;
+        PortalitoServices services;
         try
         {
-            proxy = _services.Get().Proxy;
+            services = _services.Get();
         }
         catch (Portal.PortalException ex)
         {
             return new LiveCheckResult(LiveCheckOutcome.Unknown, "el plugin no está listo: " + ex.Message);
         }
+
+        // The address made now from the code, as the sync writes it: a stored one may carry an old signature.
+        var url = new Uri(IsIptvCode(channel.Code) ? services.Signer.XtreamLivePlayUrl(IptvLive.StreamId(channel.Code)) : services.Signer.LivePlayUrl(channel.Code));
+        if (IsIptvCode(channel.Code))
+        {
+            return await _checker.CheckAsync(url, cancellationToken).ConfigureAwait(false);
+        }
+
+        // A portal channel takes a portal identity for the check: only a free one, given back right after.
+        var proxy = services.Proxy;
 
         if (proxy.LiveHolders().ContainsKey(channel.Code))
         {
@@ -302,9 +329,16 @@ public sealed class LiveCheckTask : IScheduledTask
         }
         finally
         {
-            proxy.ReleaseLiveIdentity(channel.Code);
+            // Not if someone started the channel meanwhile: the identity is theirs now.
+            if (!WatchedCodes().Contains(channel.Code))
+            {
+                proxy.ReleaseLiveIdentity(channel.Code);
+            }
         }
     }
+
+    // An IPTV channel's code ("x" and its stream id) rather than a portal channel's.
+    private static bool IsIptvCode(string code) => code.Length > 1 && code[0] == 'x' && code[1..].All(char.IsAsciiDigit);
 
     // The channels people are playing now, by code (an "En vivo" file's or an event card's tag).
     private HashSet<string> WatchedCodes()

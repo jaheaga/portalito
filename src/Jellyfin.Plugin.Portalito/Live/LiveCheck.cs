@@ -56,7 +56,7 @@ public sealed class LiveChecker
     {
         try
         {
-            var (first, firstFailure) = await GetTextAsync(playlist, cancellationToken).ConfigureAwait(false);
+            var (first, firstFailure) = await GetTextAsync(playlist, cancellationToken, definite: true).ConfigureAwait(false);
             if (first is null)
             {
                 return firstFailure!;
@@ -102,11 +102,14 @@ public sealed class LiveChecker
         }
     }
 
-    /// <summary>How an HTTP status reads for the channel: 404 and 410 are gone, refusals and busy say nothing, the rest fail.</summary>
-    public static LiveCheckResult FromStatus(HttpStatusCode status)
+    /// <summary>
+    /// How an HTTP status reads for the channel: refusals and busy say nothing, the rest fail; 404 and 410 are gone only
+    /// for the channel's own playlist (<paramref name="definite"/>) -- a variant or a segment missing once is a lagging edge.
+    /// </summary>
+    public static LiveCheckResult FromStatus(HttpStatusCode status, bool definite = false)
         => status switch
         {
-            HttpStatusCode.NotFound or HttpStatusCode.Gone => new LiveCheckResult(LiveCheckOutcome.Gone, "no existe (" + (int)status + ")"),
+            HttpStatusCode.NotFound or HttpStatusCode.Gone => new LiveCheckResult(definite ? LiveCheckOutcome.Gone : LiveCheckOutcome.Fails, "no existe (" + (int)status + ")"),
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
                 => new LiveCheckResult(LiveCheckOutcome.Unknown, "rechazado u ocupado (" + (int)status + ")"),
             HttpStatusCode.Conflict => new LiveCheckResult(LiveCheckOutcome.Unknown, "licencia en uso en otro lado (409)"),
@@ -196,14 +199,14 @@ public sealed class LiveChecker
     private static IEnumerable<string> Lines(string text)
         => text.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0);
 
-    private async Task<((string Text, Uri Url)? Body, LiveCheckResult? Failure)> GetTextAsync(Uri url, CancellationToken cancellationToken)
+    private async Task<((string Text, Uri Url)? Body, LiveCheckResult? Failure)> GetTextAsync(Uri url, CancellationToken cancellationToken, bool definite = false)
     {
         using var step = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         step.CancelAfter(PlaylistTimeout);
         using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseContentRead, step.Token).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            return (null, FromStatus(response.StatusCode));
+            return (null, FromStatus(response.StatusCode, definite));
         }
 
         var text = await response.Content.ReadAsStringAsync(step.Token).ConfigureAwait(false);

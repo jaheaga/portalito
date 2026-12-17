@@ -56,6 +56,22 @@ public class PortalitoLiveController : ControllerBase
                 }),
         });
 
+    private static (DateTime At, string Root, IReadOnlyList<LiveChannelFile> Files) _channels = (DateTime.MinValue, string.Empty, Array.Empty<LiveChannelFile>());
+
+    // The libraries' channels, read at most every 30 s: the page asks every 5 s, and each read opens every channel's file.
+    private static IReadOnlyList<LiveChannelFile> CachedChannels(string root)
+    {
+        var cached = _channels;
+        if (cached.Root == root && DateTime.UtcNow - cached.At < TimeSpan.FromSeconds(30))
+        {
+            return cached.Files;
+        }
+
+        var files = LiveCheckTask.Channels(root);
+        _channels = (DateTime.UtcNow, root, files);
+        return files;
+    }
+
     /// <summary>
     /// What's live now: each person watching a live channel (who, device, app, how it plays, the portal identity the
     /// channel holds, its ffmpeg's CPU), the portal identities in use, the machine's CPU, the checks' totals and the
@@ -66,7 +82,7 @@ public class PortalitoLiveController : ControllerBase
     {
         var config = Plugin.Instance?.Configuration;
         var liveRoot = config is null ? null : Recent.RecentLibraries.LiveRoot(config, _paths.DataPath) + Path.DirectorySeparatorChar;
-        var files = config is null ? Array.Empty<LiveChannelFile>() : LiveCheckTask.Channels(Recent.RecentLibraries.LiveRoot(config, _paths.DataPath));
+        var files = config is null ? Array.Empty<LiveChannelFile>() : CachedChannels(Recent.RecentLibraries.LiveRoot(config, _paths.DataPath));
         var checks = _checks.All;
         var names = files.GroupBy(f => f.Code).ToDictionary(g => g.Key, g => g.First().Name, StringComparer.Ordinal);
         foreach (var (code, entry) in checks)
