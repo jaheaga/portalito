@@ -1,0 +1,116 @@
+using Jellyfin.Plugin.Portalito.Collage;
+using Jellyfin.Plugin.Portalito.Live;
+using SkiaSharp;
+using Xunit;
+
+namespace Jellyfin.Plugin.Portalito.Tests;
+
+public sealed class LiveThumbsTests
+{
+    private static LiveChannelFile Feed(string code, string name, string folder = "colombia") => new(code, name, folder, "http://127.0.0.1/" + code);
+
+    [Theory]
+    [InlineData("CARACOL COL FHD", " CARACOL ")]
+    [InlineData("CARACOL HD", " CARACOL ")]
+    [InlineData("CARACOL HD2", " CARACOL HD2 ")]
+    [InlineData("Caracol 2", " CARACOL 2 ")]
+    [InlineData("LA LIGA TV · FHD #3", " LA LIGA TV ")]
+    [InlineData("ESPN 2 · AR HD #2", " ESPN 2 ")]
+    [InlineData("WIN Sports+ COL HD", " WIN SPORTS+ ")]
+    public void A_feeds_channel_is_its_name_without_quality_country_or_feed_number(string name, string key)
+    {
+        Assert.Equal(key, LiveThumbs.ChannelKey(name));
+    }
+
+    [Fact]
+    public void Each_named_channel_gets_one_main_feed_the_portals_full_hd_one_that_works()
+    {
+        // As on the server: six Caracol feeds in the Colombia folder, two ESPN 2 feeds of the IPTV account.
+        var channels = new[]
+        {
+            Feed("c2", "Caracol 2"), Feed("c3", "Caracol 3"), Feed("cfhd", "CARACOL COL FHD"), Feed("chd", "CARACOL COL HD"),
+            Feed("cint", "CARACOL INTERNACIONAL FHD"), Feed("chd2", "CARACOL HD2"),
+            Feed("x3", "ESPN 2 · AR HD", "iptv_zona-espn-premium"), Feed("x1", "ESPN 2 · HD", "iptv_zona-espn-premium"), Feed("x2", "ESPN 2 · AR HD #2", "iptv_zona-espn-premium"),
+            Feed("x9", "LA LIGA TV 4 Solo Eventos · FHD", "iptv_zona-laliga"),
+        };
+        var none = new Dictionary<string, LiveCheckEntry>();
+
+        var mains = LiveThumbs.MainFeeds(channels, "Caracol; ESPN 2; RCN; LaLiga TV 4 Solo Eventos", none);
+
+        Assert.Equal(new[] { "cfhd", "x1" }, mains.Select(m => m.Code));
+
+        // The full HD one failing its checks: the HD one takes over.
+        var failing = new Dictionary<string, LiveCheckEntry> { ["cfhd"] = new() { Failures = 1 } };
+        Assert.Equal("chd", LiveThumbs.MainFeeds(channels, "Caracol", failing).Single().Code);
+    }
+
+    [Fact]
+    public void Nothing_named_means_no_pictures()
+    {
+        Assert.Empty(LiveThumbs.MainFeeds(new[] { Feed("c", "CARACOL HD") }, string.Empty, new Dictionary<string, LiveCheckEntry>()));
+    }
+
+    [Fact]
+    public void The_programme_on_now_is_the_one_whose_time_holds_now()
+    {
+        var now = new DateTimeOffset(2026, 12, 17, 15, 0, 0, TimeSpan.Zero);
+        var guide = new[] { ("Noticias", now.AddHours(-2), now.AddHours(-1)), ("Día a Día", now.AddHours(-1), now.AddHours(1)), ("Novela", now.AddHours(1), now.AddHours(2)) };
+
+        Assert.Equal("Día a Día", LiveThumbs.OnNow(guide, now));
+        Assert.Null(LiveThumbs.OnNow(guide, now.AddHours(5)));
+    }
+
+    [Fact]
+    public void A_public_guide_file_names_the_programme_by_channel()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "guide-" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllText(path, "{\"caracol\":[[\"2026-12-17T15:00:00+00:00\",\"2026-12-17T16:00:00+00:00\",\"Día a Día\"]],\"win sports+\":[[\"2026-12-17T15:00:00+00:00\",\"2026-12-17T17:00:00+00:00\",\"Fútbol\"]]}");
+            var at = new DateTimeOffset(2026, 12, 17, 15, 30, 0, TimeSpan.Zero);
+
+            Assert.Equal("Día a Día", LiveThumbs.OnNow(LiveThumbs.PublicGuide(path, "CARACOL COL FHD"), at));
+            Assert.Equal("Fútbol", LiveThumbs.OnNow(LiveThumbs.PublicGuide(path, "WIN Sports+ COL HD"), at));
+            Assert.Empty(LiveThumbs.PublicGuide(path, "RCN FHD"));
+            Assert.Empty(LiveThumbs.PublicGuide(path + ".missing", "CARACOL"));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(800, 800, "Día a Día")]
+    [InlineData(1280, 720, null)]
+    public void A_live_card_is_drawn_from_a_frame_with_or_without_a_programme(int width, int height, string? programme)
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(1280, 720));
+        surface.Canvas.Clear(SKColors.SteelBlue);
+        using var image = surface.Snapshot();
+        using var jpeg = image.Encode(SKEncodedImageFormat.Jpeg, 80);
+        var logo = CollageRenderer.RenderCard(null, "CARACOL", 800, 800);
+
+        var card = CollageRenderer.RenderLiveNow(jpeg.ToArray(), logo, programme, width, height);
+
+        using var bitmap = SKBitmap.Decode(card);
+        Assert.Equal((width, height), (bitmap.Width, bitmap.Height));
+        Assert.Null(CollageRenderer.RenderLiveNow(new byte[] { 1, 2 }, logo, programme, width, height));
+    }
+
+    [Fact]
+    public void The_store_keeps_when_every_channel_was_last_checked()
+    {
+        var data = Path.Combine(Path.GetTempPath(), "checks-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var at = new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero);
+            new LiveCheckStore(data).SaveFullRound(at);
+            Assert.Equal(at, new LiveCheckStore(data).FullRound);
+        }
+        finally
+        {
+            Directory.Delete(data, recursive: true);
+        }
+    }
+}

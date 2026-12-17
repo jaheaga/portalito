@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.3.19.0 — 2026-12-17
+
+### Added
+
+- **Live pictures on the main channels' cards** (`LiveThumbChannels`, "Live pictures on channel cards"). For each channel
+  named there, its main feed -- the one named plainly ("CARACOL COL FHD", not "Caracol 2" or "… #2" or another
+  country's), from the portal before the IPTV account, working by the live checks -- gets an "En vivo" card showing what's
+  on: a frame of the channel, its logo in a corner and a red "AHORA" with the programme on now (from the portal's or the
+  IPTV account's guide, else from a public guide file another process may keep, `public-guide.json`), refreshed every
+  30 minutes. No stream is opened for it: "Revisar canales en vivo" now runs every 30 minutes, checking only those main
+  feeds between its full rounds (still every 12 hours), and the frame is decoded from the segment the check reads. The
+  channel's logo cards are kept aside and come back when the feed stops being the main one or no frame came for two
+  hours. Empty by default.
+
 ## 1.3.18.1 — 2026-12-17
 
 ### Fixed

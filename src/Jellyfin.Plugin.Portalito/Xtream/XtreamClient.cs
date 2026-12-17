@@ -79,6 +79,46 @@ public sealed class XtreamClient
     }
 
     /// <summary>
+    /// A live channel's next programmes (<c>get_short_epg</c>): title (the panel sends it base64), start and end, soonest
+    /// first; empty when the panel has no guide for it.
+    /// </summary>
+    public async Task<IReadOnlyList<(string Title, DateTimeOffset Start, DateTimeOffset End)>> GetShortEpgAsync(int streamId, int limit, CancellationToken cancellationToken)
+    {
+        var node = await GetJsonAsync(Api("get_short_epg", ("stream_id", streamId.ToString(CultureInfo.InvariantCulture)), ("limit", limit.ToString(CultureInfo.InvariantCulture))), cancellationToken).ConfigureAwait(false);
+        var list = new List<(string, DateTimeOffset, DateTimeOffset)>();
+        if (node is not JsonObject answer || answer["epg_listings"] is not JsonArray listings)
+        {
+            return list;
+        }
+
+        foreach (var entry in listings.OfType<JsonObject>())
+        {
+            if (!long.TryParse(Str(entry["start_timestamp"]), NumberStyles.None, CultureInfo.InvariantCulture, out var start)
+                || !long.TryParse(Str(entry["stop_timestamp"]), NumberStyles.None, CultureInfo.InvariantCulture, out var stop))
+            {
+                continue;
+            }
+
+            string title;
+            try
+            {
+                title = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(Str(entry["title"]) ?? string.Empty)).Trim();
+            }
+            catch (FormatException)
+            {
+                title = (Str(entry["title"]) ?? string.Empty).Trim();
+            }
+
+            if (title.Length > 0)
+            {
+                list.Add((title, DateTimeOffset.FromUnixTimeSeconds(start), DateTimeOffset.FromUnixTimeSeconds(stop)));
+            }
+        }
+
+        return list.OrderBy(p => p.Item2).ToList();
+    }
+
+    /// <summary>
     /// Lists every VOD stream (id, name, container extension). The bulk list carries no TMDB id -- that is only in
     /// <see cref="GetVodInfoAsync"/> -- so movie matching is by title + year, with a lazy TMDB confirmation.
     /// </summary>

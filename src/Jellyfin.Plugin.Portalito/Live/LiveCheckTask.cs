@@ -36,6 +36,15 @@ public sealed class LiveCheckTask : IScheduledTask
     /// <summary>How often the portal's channels are all checked.</summary>
     public static readonly TimeSpan PortalEvery = TimeSpan.FromHours(20);
 
+    /// <summary>
+    /// How often every channel is checked. The task runs every 30 minutes; between full rounds it checks only the main
+    /// feeds of <c>LiveThumbChannels</c>, whose pictures (<see cref="LiveThumbs"/>) come from those checks.
+    /// </summary>
+    public static readonly TimeSpan FullEvery = TimeSpan.FromHours(12) - TimeSpan.FromMinutes(15);
+
+    /// <summary>How much of the newest segment is read for a feed whose picture is drawn: enough for a whole keyframe.</summary>
+    public const int PictureBytes = 2 * 1024 * 1024;
+
     /// <summary>A source's round counts only with at least this many checks that said something.</summary>
     public const int SafetyMinimum = 6;
 
@@ -55,9 +64,19 @@ public sealed class LiveCheckTask : IScheduledTask
     private readonly ILogger<LiveCheckTask> _logger;
     private readonly LiveChecker _checker;
     private readonly SemaphoreSlim _one = new(1, 1);
+    private readonly LiveThumbs _thumbs;
 
-    public LiveCheckTask(IApplicationPaths paths, IPortalitoServicesProvider services, ISessionManager sessions, ITaskManager tasks, LiveCheckStore store, ILogger<LiveCheckTask> logger)
+    public LiveCheckTask(
+        IApplicationPaths paths,
+        IPortalitoServicesProvider services,
+        ISessionManager sessions,
+        ITaskManager tasks,
+        LiveCheckStore store,
+        ILogger<LiveCheckTask> logger,
+        MediaBrowser.Controller.Library.ILibraryManager library,
+        MediaBrowser.Controller.MediaEncoding.IMediaEncoder encoder)
     {
+        _thumbs = new LiveThumbs(library, services, logger, () => encoder.EncoderPath);
         _paths = paths;
         _services = services;
         _sessions = sessions;
@@ -71,13 +90,13 @@ public sealed class LiveCheckTask : IScheduledTask
 
     public string Key => "PortalitoLiveCheck";
 
-    public string Description => "Comprueba que cada canal de las bibliotecas \"En vivo\" transmita video. Oculta los que fallan dos veces seguidas y los vuelve a mostrar cuando funcionan.";
+    public string Description => "Comprueba que cada canal de las bibliotecas \"En vivo\" transmita video (todos cada 12 horas; cada 30 minutos la señal principal de los canales con imagen en vivo, cuya tarjeta se actualiza). Oculta los que fallan dos veces seguidas y los vuelve a mostrar cuando funcionan.";
 
     public string Category => "Portalito";
 
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers() => new[]
     {
-        new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromHours(12).Ticks },
+        new TaskTriggerInfo { Type = TaskTriggerInfoType.IntervalTrigger, IntervalTicks = TimeSpan.FromMinutes(30).Ticks },
     };
 
     /// <summary>
@@ -157,10 +176,24 @@ public sealed class LiveCheckTask : IScheduledTask
                     .Select(p => new LiveChannelFile(p.Key, p.Value.Name, p.Value.Folder, p.Value.Url ?? string.Empty)))
                 .ToList();
             var hiddenBefore = known.Where(p => p.Value.Hidden).Select(p => p.Key).ToHashSet(StringComparer.Ordinal);
-            var portalDue = _store.PortalRound is not { } round || now - round >= PortalEvery;
-            var todo = channels.Where(c => !c.EventsOnly && (c.Iptv || portalDue)).OrderBy(c => !c.Iptv).ToList();
+            var full = _store.FullRound is not { } fullAt || now - fullAt >= FullEvery;
+            var portalDue = full && (_store.PortalRound is not { } round || now - round >= PortalEvery);
+            var mains = LiveThumbs.MainFeeds(listed, config.LiveThumbChannels, known);
+            var pictured = mains.Select(m => m.Code).ToHashSet(StringComparer.Ordinal);
+
+            // Between full rounds, only the main feeds; in a full one, every channel (the portal's when due).
+            var todo = full
+                ? channels.Where(c => !c.EventsOnly && (c.Iptv || portalDue || pictured.Contains(c.Code))).OrderBy(c => !c.Iptv).ToList()
+                : mains.ToList();
+            if (todo.Count == 0)
+            {
+                await RestorePicturesAsync(config, listed, mains, now).ConfigureAwait(false);
+                return;
+            }
+
             var watched = WatchedCodes();
             var results = new List<(LiveChannelFile Channel, LiveCheckResult Result)>();
+            var drawn = 0;
             for (var i = 0; i < todo.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -174,7 +207,13 @@ public sealed class LiveCheckTask : IScheduledTask
 
                 if (!watched.Contains(channel.Code))
                 {
-                    results.Add((channel, await CheckAsync(channel, cancellationToken).ConfigureAwait(false)));
+                    var result = await CheckAsync(channel, cancellationToken, pictured.Contains(channel.Code) ? PictureBytes : LiveChecker.SegmentBytes).ConfigureAwait(false);
+                    if (result.Segment is { } segment && pictured.Contains(channel.Code))
+                    {
+                        drawn += await _thumbs.DrawAsync(channel, segment, RecentLibraries.LiveRoot(config, _paths.DataPath), _paths.DataPath, cancellationToken).ConfigureAwait(false) ? 1 : 0;
+                    }
+
+                    results.Add((channel, result with { Segment = null }));
                     await Task.Delay(channel.Iptv ? IptvPause : Pause, cancellationToken).ConfigureAwait(false);
                 }
 
@@ -202,9 +241,15 @@ public sealed class LiveCheckTask : IScheduledTask
                 }
             }
 
-            _store.Apply(applied, now);
+            // A short round only counts: hiding is for full rounds, whose safety net sees enough channels to tell an outage.
+            _store.Apply(applied, now, mayHide: full);
 
             // 5: a round that learned nothing (no free identity all along) is tried again on the next run.
+            if (full)
+            {
+                _store.SaveFullRound(now);
+            }
+
             if (portalDue && results.Any(r => !r.Channel.Iptv && r.Result.Outcome != LiveCheckOutcome.Unknown))
             {
                 _store.SavePortalRound(now);
@@ -214,7 +259,22 @@ public sealed class LiveCheckTask : IScheduledTask
                 _logger.LogInformation("Live checks: no portal channel could be checked this time (no free portal identity); trying on the next run");
             }
 
-            _store.Keep(listed.Select(c => c.Code).ToHashSet(StringComparer.Ordinal), now);
+            if (full)
+            {
+                // Only a full round sees every listed channel: a short one would forget the others' results.
+                _store.Keep(listed.Select(c => c.Code).ToHashSet(StringComparer.Ordinal), now);
+            }
+
+            // A main feed someone is watching (or any IPTV one while IPTV is watched) wasn't drawn: its card stays.
+            var watchedNow = WatchedCodes();
+            var iptvWatched = watchedNow.Any(IsIptvCode);
+            var keep = mains.Where(m => watchedNow.Contains(m.Code) || (m.Iptv && iptvWatched)).Select(m => m.Code).ToHashSet(StringComparer.Ordinal);
+            var restored = await RestorePicturesAsync(config, listed, mains, now, keep).ConfigureAwait(false);
+            if (mains.Count > 0)
+            {
+                _logger.LogInformation("Live pictures: {Drawn} of {Mains} main feeds drawn{Restored}", drawn, mains.Count, restored.Count == 0 ? string.Empty : "; logo cards back for " + string.Join(", ", restored));
+            }
+
             var after = _store.All;
             var hidden = after.Where(p => p.Value.Hidden && !hiddenBefore.Contains(p.Key)).Select(p => p.Value.Name).ToList();
             var back = hiddenBefore.Where(c => after.TryGetValue(c, out var e) && !e.Hidden).Select(c => after[c].Name).ToList();
@@ -234,7 +294,10 @@ public sealed class LiveCheckTask : IScheduledTask
                 LiveActivity.Add(LiveActivityKind.Check, channel.Code, "falló la revisión: " + result.Problem);
             }
 
-            LiveActivity.Add(LiveActivityKind.Check, string.Empty, $"revisión: {results.Count} canales, {results.Count(r => r.Result.Outcome == LiveCheckOutcome.Works)} funcionan; ocultos ahora: {(hidden.Count == 0 ? "ninguno" : string.Join(", ", hidden))}; vuelven: {(back.Count == 0 ? "ninguno" : string.Join(", ", back))}");
+            if (full || hidden.Count > 0 || back.Count > 0)
+            {
+                LiveActivity.Add(LiveActivityKind.Check, string.Empty, $"revisión: {results.Count} canales, {results.Count(r => r.Result.Outcome == LiveCheckOutcome.Works)} funcionan; ocultos ahora: {(hidden.Count == 0 ? "ninguno" : string.Join(", ", hidden))}; vuelven: {(back.Count == 0 ? "ninguno" : string.Join(", ", back))}");
+            }
 
             if ((hidden.Count > 0 || back.Count > 0)
                 && _tasks.ScheduledTasks.FirstOrDefault(t => t.ScheduledTask.Key == "PortalitoLiveSync") is { State: TaskState.Idle } sync)
@@ -291,7 +354,11 @@ public sealed class LiveCheckTask : IScheduledTask
         }
     }
 
-    private async Task<LiveCheckResult> CheckAsync(LiveChannelFile channel, CancellationToken cancellationToken)
+    // Logo cards back for the channels whose picture went stale or that stopped being a main feed.
+    private Task<IReadOnlyList<string>> RestorePicturesAsync(Configuration.PluginConfiguration config, IReadOnlyList<LiveChannelFile> listed, IReadOnlyList<LiveChannelFile> mains, DateTimeOffset now, IReadOnlySet<string>? keep = null)
+        => _thumbs.RestoreAsync(listed, mains, RecentLibraries.LiveRoot(config, _paths.DataPath), _paths.DataPath, now, keep);
+
+    private async Task<LiveCheckResult> CheckAsync(LiveChannelFile channel, CancellationToken cancellationToken, int segmentBytes = LiveChecker.SegmentBytes)
     {
         PortalitoServices services;
         try
@@ -307,7 +374,7 @@ public sealed class LiveCheckTask : IScheduledTask
         var url = new Uri(IsIptvCode(channel.Code) ? services.Signer.XtreamLivePlayUrl(IptvLive.StreamId(channel.Code)) : services.Signer.LivePlayUrl(channel.Code));
         if (IsIptvCode(channel.Code))
         {
-            return await _checker.CheckAsync(url, cancellationToken).ConfigureAwait(false);
+            return await _checker.CheckAsync(url, cancellationToken, segmentBytes).ConfigureAwait(false);
         }
 
         // A portal channel takes a portal identity for the check: only a free one, given back right after.
@@ -325,7 +392,7 @@ public sealed class LiveCheckTask : IScheduledTask
 
         try
         {
-            return await _checker.CheckAsync(url, cancellationToken).ConfigureAwait(false);
+            return await _checker.CheckAsync(url, cancellationToken, segmentBytes).ConfigureAwait(false);
         }
         finally
         {

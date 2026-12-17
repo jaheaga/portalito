@@ -1910,9 +1910,13 @@ public sealed class RecentSyncTask : IScheduledTask
                     : channel.PosterUrl is { } url ? await TryDownloadAsync(services, url, cancellationToken).ConfigureAwait(false) : null;
                 var square = Collage.CollageRenderer.RenderCard(logo, channel.Name, Collage.CollageRenderer.SquareSize, Collage.CollageRenderer.SquareSize);
                 var wide = Collage.CollageRenderer.RenderCard(logo, channel.Name);
-                await File.WriteAllBytesAsync(Path.Combine(root, stem + LiveFiles.ThumbSuffix + ".jpg"), wide, cancellationToken).ConfigureAwait(false);
-                await File.WriteAllBytesAsync(card, square, cancellationToken).ConfigureAwait(false);
-                changed = true;
+
+                // A channel showing a live picture (Live.LiveThumbs) has its logo cards kept aside: they're the ones redrawn.
+                var (keptSquare, keptWide) = Live.LiveThumbs.Kept(_paths.DataPath, channel.Code);
+                var live = File.Exists(keptSquare);
+                await File.WriteAllBytesAsync(live ? keptWide : Path.Combine(root, stem + LiveFiles.ThumbSuffix + ".jpg"), wide, cancellationToken).ConfigureAwait(false);
+                await File.WriteAllBytesAsync(live ? keptSquare : card, square, cancellationToken).ConfigureAwait(false);
+                changed |= !live;
             }
         }
 

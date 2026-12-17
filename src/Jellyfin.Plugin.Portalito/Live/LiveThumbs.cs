@@ -1,0 +1,399 @@
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+using Jellyfin.Plugin.Portalito.Following;
+using Jellyfin.Plugin.Portalito.Recent;
+using MediaBrowser.Controller.Entities;
+using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
+using Microsoft.Extensions.Logging;
+
+namespace Jellyfin.Plugin.Portalito.Live;
+
+/// <summary>
+/// The "what's on now" cards of the main feed of each channel named in <c>LiveThumbChannels</c> (after the old server's
+/// live thumbnails, but one feed per channel): drawn by <see cref="LiveCheckTask"/> from the segment its check of the
+/// feed just read -- no extra stream is opened -- with the programme on now from the portal's guide or the IPTV
+/// account's. The card replaces the channel's own logo cards in its "En vivo" folder (square and wide); those are kept
+/// aside under <c>portalito/live-thumbs</c> and put back when the feed stops being the main one or no frame came for
+/// <see cref="Stale"/>.
+/// </summary>
+public sealed partial class LiveThumbs
+{
+    /// <summary>A card older than this goes back to the logo: an old frame says nothing about now.</summary>
+    public static readonly TimeSpan Stale = TimeSpan.FromHours(2);
+
+    private static readonly TimeSpan GuideKept = TimeSpan.FromHours(3);
+    private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(20);
+
+    // Words that don't make another channel of a feed: quality and country marks.
+    private static readonly HashSet<string> FeedWords = new(StringComparer.Ordinal) { "HD", "FHD", "UHD", "SD", "4K", "COL", "CO", "AR", "US", "MX", "ES", "PC", "LAT", "LATAM", "HEVC" };
+
+    private readonly ILibraryManager _library;
+    private readonly IPortalitoServicesProvider _services;
+    private readonly ILogger _logger;
+    private readonly Func<string?> _ffmpeg;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset At, IReadOnlyList<(string Title, DateTimeOffset Start, DateTimeOffset End)> Guide)> _guides = new(StringComparer.Ordinal);
+
+    public LiveThumbs(ILibraryManager library, IPortalitoServicesProvider services, ILogger logger, Func<string?> ffmpeg)
+    {
+        _library = library;
+        _services = services;
+        _logger = logger;
+        _ffmpeg = ffmpeg;
+    }
+
+    /// <summary>
+    /// A feed's name as a channel's: its <see cref="RecentLibraries.MatchKey"/> without feed numbers ("#2"), brackets, and
+    /// quality or country words -- "CARACOL COL FHD" and "CARACOL HD" are " CARACOL ", "CARACOL HD2" stays itself.
+    /// </summary>
+    public static string ChannelKey(string name)
+    {
+        var words = RecentLibraries.MatchKey(FeedNumber().Replace(name, " "))
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(w => !FeedWords.Contains(w));
+        return " " + string.Join(' ', words) + " ";
+    }
+
+    /// <summary>
+    /// The main feed of each channel named in <paramref name="configured"/> (parsed like <c>IptvEventChannels</c>): of the
+    /// feeds whose <see cref="ChannelKey"/> is the name's, the first by these, in order -- not failing its checks, the
+    /// portal's before the IPTV account's, one without a feed number ("#2") before one with, the plain one before another
+    /// country's ("· AR"), full HD before HD before the rest, then by name. A name no feed matches plainly
+    /// gets none. Channels on air only during matches are left out. One feed per name, a feed once.
+    /// </summary>
+    public static IReadOnlyList<LiveChannelFile> MainFeeds(IReadOnlyList<LiveChannelFile> channels, string? configured, IReadOnlyDictionary<string, LiveCheckEntry> checks)
+    {
+        var mains = new List<LiveChannelFile>();
+        foreach (var name in RecentLibraries.ParseIptvEventChannels(configured))
+        {
+            var key = ChannelKey(name);
+            var main = channels
+                .Where(c => !c.EventsOnly && ChannelKey(c.Name) == key && mains.All(m => m.Code != c.Code))
+                .OrderBy(c => checks.TryGetValue(c.Code, out var e) && (e.Hidden || e.Failures > 0))
+                .ThenBy(c => c.Iptv)
+                .ThenBy(c => Numbered().IsMatch(c.Name))
+                .ThenBy(c => Foreign(c.Name))
+                .ThenBy(c => Quality(c.Name))
+                .ThenBy(c => c.Name, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (main is not null)
+            {
+                mains.Add(main);
+            }
+        }
+
+        return mains;
+    }
+
+    /// <summary>The programme on at <paramref name="now"/> in <paramref name="guide"/>; null when none.</summary>
+    public static string? OnNow(IEnumerable<(string Title, DateTimeOffset Start, DateTimeOffset End)> guide, DateTimeOffset now)
+        => guide.FirstOrDefault(p => p.Start <= now && now < p.End && p.Title.Length > 0).Title;
+
+    /// <summary>
+    /// Draws <paramref name="channel"/>'s card from <paramref name="segment"/> (the start of its newest segment) and puts it
+    /// in place of its logo cards. Returns whether it did; never throws but on cancellation.
+    /// </summary>
+    public async Task<bool> DrawAsync(LiveChannelFile channel, byte[] segment, string liveRoot, string dataPath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (square, wide, strm) = Files(liveRoot, channel);
+            if (!File.Exists(strm) || await FrameAsync(segment, cancellationToken).ConfigureAwait(false) is not { } frame)
+            {
+                return false;
+            }
+
+            // The logo: the one kept aside, else the channel's own card (no live picture yet).
+            var (keptSquare, keptWide) = Kept(dataPath, channel.Code);
+            var logoFile = File.Exists(keptSquare) ? keptSquare : square;
+            var logo = File.Exists(logoFile) ? await File.ReadAllBytesAsync(logoFile, cancellationToken).ConfigureAwait(false) : null;
+            var programme = await ProgrammeAsync(channel, dataPath, cancellationToken).ConfigureAwait(false);
+            var squareCard = Collage.CollageRenderer.RenderLiveNow(frame, logo, programme, Collage.CollageRenderer.SquareSize, Collage.CollageRenderer.SquareSize);
+            var wideCard = Collage.CollageRenderer.RenderLiveNow(frame, logo, programme, Collage.CollageRenderer.CardWidth, Collage.CollageRenderer.CardHeight);
+            if (squareCard is null || wideCard is null)
+            {
+                return false;
+            }
+
+            // Drawn: the logo cards are kept aside now, once (the sync writes a channel's cards only when they're missing).
+            Directory.CreateDirectory(Path.GetDirectoryName(keptSquare)!);
+            if (!File.Exists(keptSquare) && File.Exists(square))
+            {
+                File.Copy(square, keptSquare);
+            }
+
+            if (!File.Exists(keptWide) && File.Exists(wide))
+            {
+                File.Copy(wide, keptWide);
+            }
+
+            await File.WriteAllBytesAsync(square, squareCard, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllBytesAsync(wide, wideCard, cancellationToken).ConfigureAwait(false);
+            await RefreshAsync(strm, square, wide).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Live pictures: {Channel}'s card couldn't be drawn", channel.Name);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Puts the logo cards back for every channel that has a live card and isn't in <paramref name="mains"/> any more, or
+    /// whose card is older than <see cref="Stale"/>. Returns the names put back. Never throws.
+    /// </summary>
+    /// <param name="keep">Channels whose card stays however old (someone is watching: the check that draws it was skipped).</param>
+    public async Task<IReadOnlyList<string>> RestoreAsync(IReadOnlyList<LiveChannelFile> listed, IReadOnlyList<LiveChannelFile> mains, string liveRoot, string dataPath, DateTimeOffset now, IReadOnlySet<string>? keep = null)
+    {
+        var restored = new List<string>();
+        var folder = Path.Combine(dataPath, "portalito", "live-thumbs");
+        if (!Directory.Exists(folder))
+        {
+            return restored;
+        }
+
+        foreach (var kept in Directory.EnumerateFiles(folder, "*.logo.jpg").ToList())
+        {
+            var code = Path.GetFileName(kept)[..^".logo.jpg".Length];
+            try
+            {
+                var channel = listed.FirstOrDefault(c => c.Code == code);
+                var (keptSquare, keptWide) = Kept(dataPath, code);
+                if (channel is null)
+                {
+                    // Not listed this time (a file being rewritten, a channel gone): kept, and dropped only weeks later.
+                    if (now - File.GetLastWriteTimeUtc(keptSquare) > TimeSpan.FromDays(14))
+                    {
+                        File.Delete(keptSquare);
+                        File.Delete(keptWide);
+                    }
+
+                    continue;
+                }
+
+                var (square, wide, strm) = Files(liveRoot, channel);
+                var fresh = File.Exists(square) && now - File.GetLastWriteTimeUtc(square) < Stale;
+                if (mains.Any(m => m.Code == code) && (fresh || keep?.Contains(code) == true))
+                {
+                    continue;
+                }
+
+                File.Copy(keptSquare, square, overwrite: true);
+                if (File.Exists(keptWide))
+                {
+                    File.Copy(keptWide, wide, overwrite: true);
+                }
+
+                File.Delete(keptSquare);
+                File.Delete(keptWide);
+                await RefreshAsync(strm, square, wide).ConfigureAwait(false);
+                restored.Add(channel.Name);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Live pictures: the logo card of {Code} couldn't be put back", code);
+            }
+        }
+
+        return restored;
+    }
+
+    // Another country's feed ("ESPN 2 · AR HD", "FOX SPORTS 1 USA") after the plain one.
+    private static readonly HashSet<string> Countries = new(StringComparer.Ordinal) { "AR", "US", "USA", "MX", "ES", "PE", "EC", "UY", "CL", "BR", "VE", "PY", "BO" };
+
+    private static bool Foreign(string name) => RecentLibraries.MatchKey(name).Split(' ', StringSplitOptions.RemoveEmptyEntries).Any(Countries.Contains);
+
+    // Full HD first, then HD, then the rest.
+    private static int Quality(string name)
+    {
+        var key = RecentLibraries.MatchKey(name);
+        return key.Contains(" FHD ", StringComparison.Ordinal) ? 0 : key.Contains(" HD ", StringComparison.Ordinal) ? 1 : 2;
+    }
+
+    private static (string Square, string Wide, string Strm) Files(string liveRoot, LiveChannelFile channel)
+    {
+        var stem = Path.Combine(liveRoot, channel.Folder, FollowFiles.ShowFolder(channel.Name, channel.Code));
+        return (stem + ".jpg", stem + LiveFiles.ThumbSuffix + ".jpg", stem + ".strm");
+    }
+
+    /// <summary>Where a channel's logo cards are kept aside while its card shows a live picture.</summary>
+    public static (string Square, string Wide) Kept(string dataPath, string code)
+    {
+        var folder = Path.Combine(dataPath, "portalito", "live-thumbs");
+        return (Path.Combine(folder, code + ".logo.jpg"), Path.Combine(folder, code + ".logo-thumb.jpg"));
+    }
+
+    // The item's own primary and thumb, read again: same files, new content.
+    private async Task RefreshAsync(string strm, string square, string wide)
+    {
+        if (_library.FindByPath(strm, false) is not BaseItem item)
+        {
+            return;
+        }
+
+        var changed = false;
+        foreach (var (type, file) in new[] { (ImageType.Primary, square), (ImageType.Thumb, wide) })
+        {
+            var images = item.GetImages(type).ToList();
+            var index = images.FindIndex(i => string.Equals(i.Path, file, StringComparison.Ordinal));
+            if (index >= 0 && File.Exists(file))
+            {
+                item.SetImagePath(type, index, new MediaBrowser.Model.IO.FileSystemMetadata { FullName = file, LastWriteTimeUtc = File.GetLastWriteTimeUtc(file), Exists = true });
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            await item.UpdateToRepositoryAsync(ItemUpdateType.ImageUpdate, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    // The programme on now, from the guide kept for GuideKept: the IPTV account's short guide, or the portal's.
+    // Then the public guide another process keeps (PublicGuideFile), when the portal and the account have none.
+    private async Task<string?> ProgrammeAsync(LiveChannelFile channel, string dataPath, CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (!_guides.TryGetValue(channel.Code, out var kept) || now - kept.At > GuideKept || OnNow(kept.Guide, now) is null)
+        {
+            kept = (now, await GuideAsync(channel, now, cancellationToken).ConfigureAwait(false));
+            _guides[channel.Code] = kept;
+        }
+
+        return OnNow(kept.Guide, now) ?? OnNow(PublicGuide(Path.Combine(dataPath, "portalito", PublicGuideFile), channel.Name), now);
+    }
+
+    /// <summary>
+    /// The file (under <c>portalito</c> in Jellyfin's data folder) a process outside the plugin may write with a public TV
+    /// guide: <c>{"caracol": [["2026-12-17T15:00:00+00:00", "2026-12-17T16:00:00+00:00", "Día a Día"], ...], ...}</c>,
+    /// keyed by channel name in lowercase without accents, quality or country marks (as <see cref="ChannelKey"/> reads it).
+    /// </summary>
+    public const string PublicGuideFile = "public-guide.json";
+
+    /// <summary>The programmes the public guide file at <paramref name="path"/> lists for the channel called <paramref name="name"/>; empty without one.</summary>
+    public static IReadOnlyList<(string Title, DateTimeOffset Start, DateTimeOffset End)> PublicGuide(string path, string name)
+    {
+        try
+        {
+            if (!File.Exists(path)
+                || System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, List<List<string>>>>(File.ReadAllText(path)) is not { } guide
+                || !guide.TryGetValue(ChannelKey(name).Trim().ToLowerInvariant(), out var programmes))
+            {
+                return Array.Empty<(string, DateTimeOffset, DateTimeOffset)>();
+            }
+
+            return programmes
+                .Where(p => p is { Count: >= 3 } && p[2] is not null && DateTimeOffset.TryParse(p[0], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _) && DateTimeOffset.TryParse(p[1], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _))
+                .Select(p => (p[2], DateTimeOffset.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture)))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return Array.Empty<(string, DateTimeOffset, DateTimeOffset)>();
+        }
+    }
+
+    private async Task<IReadOnlyList<(string Title, DateTimeOffset Start, DateTimeOffset End)>> GuideAsync(LiveChannelFile channel, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var services = _services.Get();
+            if (channel.Iptv)
+            {
+                return services.Xtream is { } xtream && int.TryParse(IptvLive.StreamId(channel.Code), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id)
+                    ? await xtream.Client.GetShortEpgAsync(id, 4, cancellationToken).ConfigureAwait(false)
+                    : Array.Empty<(string, DateTimeOffset, DateTimeOffset)>();
+            }
+
+            var response = await services.Portal.EpgAsync(channel.Code, cancellationToken: cancellationToken).ConfigureAwait(false);
+            return response.IsSuccess
+                ? EpgMapper.Map(response.Data!, channel.Code, services.EpgTimeZone ?? TimeZoneInfo.Local, now.UtcDateTime.AddHours(-6), now.UtcDateTime.AddHours(12))
+                    .Select(p => (p.Name ?? string.Empty, new DateTimeOffset(p.StartDate, TimeSpan.Zero), new DateTimeOffset(p.EndDate, TimeSpan.Zero)))
+                    .ToList()
+                : Array.Empty<(string, DateTimeOffset, DateTimeOffset)>();
+        }
+        catch (Exception ex) when (ex is Portal.PortalException or Xtream.XtreamException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            // A card without the programme, not no card.
+            _logger.LogDebug(ex, "Live pictures: no guide for {Channel}", channel.Name);
+            return Array.Empty<(string, DateTimeOffset, DateTimeOffset)>();
+        }
+    }
+
+    // One frame of the segment, as JPEG, by the server's own ffmpeg (no hardware: a decode of one frame).
+    private async Task<byte[]?> FrameAsync(byte[] segment, CancellationToken cancellationToken)
+    {
+        if (_ffmpeg() is not { Length: > 0 } ffmpeg)
+        {
+            return null;
+        }
+
+        var start = new ProcessStartInfo(ffmpeg) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var argument in new[] { "-hide_banner", "-loglevel", "error", "-f", "mpegts", "-i", "pipe:0", "-frames:v", "1", "-vf", "scale=1280:-2", "-q:v", "3", "-f", "image2", "-c:v", "mjpeg", "pipe:1" })
+        {
+            start.ArgumentList.Add(argument);
+        }
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(FrameTimeout);
+        using var process = Process.Start(start);
+        if (process is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var feed = Task.Run(
+                async () =>
+                {
+                    try
+                    {
+                        await process.StandardInput.BaseStream.WriteAsync(segment, deadline.Token).ConfigureAwait(false);
+                    }
+                    catch (IOException)
+                    {
+                        // ffmpeg had its frame and stopped reading.
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            process.StandardInput.Close();
+                        }
+                        catch (IOException)
+                        {
+                            // Same: the pipe is closed already.
+                        }
+                    }
+                },
+                deadline.Token);
+            using var output = new MemoryStream();
+            var read = process.StandardOutput.BaseStream.CopyToAsync(output, deadline.Token);
+            var errors = process.StandardError.ReadToEndAsync(deadline.Token);
+            await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
+            await read.ConfigureAwait(false);
+            await feed.ConfigureAwait(false);
+            await errors.ConfigureAwait(false);
+            return process.ExitCode == 0 && output.Length > 1000 ? output.ToArray() : null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null; // took too long
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+    }
+
+    [GeneratedRegex(@"#\s*\d+|\([^)]*\)")]
+    private static partial Regex FeedNumber();
+
+    [GeneratedRegex(@"#\s*\d+")]
+    private static partial Regex Numbered();
+}
