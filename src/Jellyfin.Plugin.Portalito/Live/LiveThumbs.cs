@@ -103,8 +103,19 @@ public sealed partial class LiveThumbs
                 return false;
             }
 
-            // The logo cards, kept aside once (the sync writes a channel's cards only when they're missing).
+            // The logo: the one kept aside, else the channel's own card (no live picture yet).
             var (keptSquare, keptWide) = Kept(dataPath, channel.Code);
+            var logoFile = File.Exists(keptSquare) ? keptSquare : square;
+            var logo = File.Exists(logoFile) ? await File.ReadAllBytesAsync(logoFile, cancellationToken).ConfigureAwait(false) : null;
+            var programme = await ProgrammeAsync(channel, dataPath, cancellationToken).ConfigureAwait(false);
+            var squareCard = Collage.CollageRenderer.RenderLiveNow(frame, logo, programme, Collage.CollageRenderer.SquareSize, Collage.CollageRenderer.SquareSize);
+            var wideCard = Collage.CollageRenderer.RenderLiveNow(frame, logo, programme, Collage.CollageRenderer.CardWidth, Collage.CollageRenderer.CardHeight);
+            if (squareCard is null || wideCard is null)
+            {
+                return false;
+            }
+
+            // Drawn: the logo cards are kept aside now, once (the sync writes a channel's cards only when they're missing).
             Directory.CreateDirectory(Path.GetDirectoryName(keptSquare)!);
             if (!File.Exists(keptSquare) && File.Exists(square))
             {
@@ -114,15 +125,6 @@ public sealed partial class LiveThumbs
             if (!File.Exists(keptWide) && File.Exists(wide))
             {
                 File.Copy(wide, keptWide);
-            }
-
-            var logo = File.Exists(keptSquare) ? await File.ReadAllBytesAsync(keptSquare, cancellationToken).ConfigureAwait(false) : null;
-            var programme = await ProgrammeAsync(channel, dataPath, cancellationToken).ConfigureAwait(false);
-            var squareCard = Collage.CollageRenderer.RenderLiveNow(frame, logo, programme, Collage.CollageRenderer.SquareSize, Collage.CollageRenderer.SquareSize);
-            var wideCard = Collage.CollageRenderer.RenderLiveNow(frame, logo, programme, Collage.CollageRenderer.CardWidth, Collage.CollageRenderer.CardHeight);
-            if (squareCard is null || wideCard is null)
-            {
-                return false;
             }
 
             await File.WriteAllBytesAsync(square, squareCard, cancellationToken).ConfigureAwait(false);
@@ -141,7 +143,8 @@ public sealed partial class LiveThumbs
     /// Puts the logo cards back for every channel that has a live card and isn't in <paramref name="mains"/> any more, or
     /// whose card is older than <see cref="Stale"/>. Returns the names put back. Never throws.
     /// </summary>
-    public async Task<IReadOnlyList<string>> RestoreAsync(IReadOnlyList<LiveChannelFile> listed, IReadOnlyList<LiveChannelFile> mains, string liveRoot, string dataPath, DateTimeOffset now)
+    /// <param name="keep">Channels whose card stays however old (someone is watching: the check that draws it was skipped).</param>
+    public async Task<IReadOnlyList<string>> RestoreAsync(IReadOnlyList<LiveChannelFile> listed, IReadOnlyList<LiveChannelFile> mains, string liveRoot, string dataPath, DateTimeOffset now, IReadOnlySet<string>? keep = null)
     {
         var restored = new List<string>();
         var folder = Path.Combine(dataPath, "portalito", "live-thumbs");
@@ -159,15 +162,19 @@ public sealed partial class LiveThumbs
                 var (keptSquare, keptWide) = Kept(dataPath, code);
                 if (channel is null)
                 {
-                    // Gone from the libraries: nothing to put back.
-                    File.Delete(keptSquare);
-                    File.Delete(keptWide);
+                    // Not listed this time (a file being rewritten, a channel gone): kept, and dropped only weeks later.
+                    if (now - File.GetLastWriteTimeUtc(keptSquare) > TimeSpan.FromDays(14))
+                    {
+                        File.Delete(keptSquare);
+                        File.Delete(keptWide);
+                    }
+
                     continue;
                 }
 
                 var (square, wide, strm) = Files(liveRoot, channel);
                 var fresh = File.Exists(square) && now - File.GetLastWriteTimeUtc(square) < Stale;
-                if (mains.Any(m => m.Code == code) && fresh)
+                if (mains.Any(m => m.Code == code) && (fresh || keep?.Contains(code) == true))
                 {
                     continue;
                 }
@@ -210,7 +217,8 @@ public sealed partial class LiveThumbs
         return (stem + ".jpg", stem + LiveFiles.ThumbSuffix + ".jpg", stem + ".strm");
     }
 
-    private static (string Square, string Wide) Kept(string dataPath, string code)
+    /// <summary>Where a channel's logo cards are kept aside while its card shows a live picture.</summary>
+    public static (string Square, string Wide) Kept(string dataPath, string code)
     {
         var folder = Path.Combine(dataPath, "portalito", "live-thumbs");
         return (Path.Combine(folder, code + ".logo.jpg"), Path.Combine(folder, code + ".logo-thumb.jpg"));
@@ -276,7 +284,7 @@ public sealed partial class LiveThumbs
             }
 
             return programmes
-                .Where(p => p.Count >= 3 && DateTimeOffset.TryParse(p[0], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _) && DateTimeOffset.TryParse(p[1], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _))
+                .Where(p => p is { Count: >= 3 } && p[2] is not null && DateTimeOffset.TryParse(p[0], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _) && DateTimeOffset.TryParse(p[1], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _))
                 .Select(p => (p[2], DateTimeOffset.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture), DateTimeOffset.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture)))
                 .ToList();
         }
@@ -305,8 +313,9 @@ public sealed partial class LiveThumbs
                     .ToList()
                 : Array.Empty<(string, DateTimeOffset, DateTimeOffset)>();
         }
-        catch (Exception ex) when (ex is Portal.PortalException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is Portal.PortalException or Xtream.XtreamException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or InvalidOperationException)
         {
+            // A card without the programme, not no card.
             _logger.LogDebug(ex, "Live pictures: no guide for {Channel}", channel.Name);
             return Array.Empty<(string, DateTimeOffset, DateTimeOffset)>();
         }

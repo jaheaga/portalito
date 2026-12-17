@@ -34,6 +34,9 @@ public sealed class TodayRow
     // yet) is done on the next one.
     private bool _dirty;
 
+    // Jellyfin's data folder, from the last look (for the logo cards kept aside under it).
+    private string? _dataPath;
+
     // Pictures that didn't decode, by their source line: not read again every look.
     private readonly HashSet<string> _undecodable = new(StringComparer.Ordinal);
 
@@ -92,6 +95,7 @@ public sealed class TodayRow
     public async Task SyncAsync(DateTimeOffset now, string dataPath, CancellationToken cancellationToken)
     {
         // The library's lock, as the sync and the cleaner take it: a library being switched off isn't written into.
+        _dataPath = dataPath;
         var gate = LibraryCleaner.Lock(RecentLibraries.Today.MarkerFile);
         if (!await gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
         {
@@ -218,15 +222,20 @@ public sealed class TodayRow
         {
             // The channel's own cards, next to its file (redrawn when the channel's card is: a logo found later).
             var channelStem = Path.Combine(Path.GetDirectoryName(channelPath)!, Path.GetFileNameWithoutExtension(channelPath));
-            var channelCard = channelStem + ".jpg";
+
+            // Its logo cards, not a live picture (Live.LiveThumbs keeps the logo ones aside meanwhile).
+            var code = FollowFiles.ShowIdOfFolder(Path.GetFileNameWithoutExtension(channelPath));
+            var (keptSquare, keptWide) = code is null || _dataPath is null ? (string.Empty, string.Empty) : Live.LiveThumbs.Kept(_dataPath, code);
+            var channelCard = File.Exists(keptSquare) ? keptSquare : channelStem + ".jpg";
+            var channelWide = File.Exists(keptWide) ? keptWide : channelStem + LiveFiles.ThumbSuffix + ".jpg";
             source = "channel|" + channelPath + "|" + (File.Exists(channelCard) ? File.GetLastWriteTimeUtc(channelCard).Ticks.ToString(CultureInfo.InvariantCulture) : "-");
             if (Current(sourceFile, source, square, wide))
             {
                 return false;
             }
 
-            squareBytes = File.Exists(channelStem + ".jpg") ? await File.ReadAllBytesAsync(channelStem + ".jpg", cancellationToken).ConfigureAwait(false) : null;
-            wideBytes = File.Exists(channelStem + LiveFiles.ThumbSuffix + ".jpg") ? await File.ReadAllBytesAsync(channelStem + LiveFiles.ThumbSuffix + ".jpg", cancellationToken).ConfigureAwait(false) : null;
+            squareBytes = File.Exists(channelCard) ? await File.ReadAllBytesAsync(channelCard, cancellationToken).ConfigureAwait(false) : null;
+            wideBytes = File.Exists(channelWide) ? await File.ReadAllBytesAsync(channelWide, cancellationToken).ConfigureAwait(false) : null;
             if (squareBytes is null || wideBytes is null)
             {
                 return false;

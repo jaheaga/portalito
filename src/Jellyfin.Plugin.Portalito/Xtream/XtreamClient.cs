@@ -86,7 +86,7 @@ public sealed class XtreamClient
     {
         var node = await GetJsonAsync(Api("get_short_epg", ("stream_id", streamId.ToString(CultureInfo.InvariantCulture)), ("limit", limit.ToString(CultureInfo.InvariantCulture))), cancellationToken).ConfigureAwait(false);
         var list = new List<(string, DateTimeOffset, DateTimeOffset)>();
-        if (node?["epg_listings"] is not JsonArray listings)
+        if (node is not JsonObject answer || answer["epg_listings"] is not JsonArray listings)
         {
             return list;
         }

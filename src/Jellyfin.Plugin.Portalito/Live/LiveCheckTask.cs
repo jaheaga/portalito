@@ -241,7 +241,8 @@ public sealed class LiveCheckTask : IScheduledTask
                 }
             }
 
-            _store.Apply(applied, now);
+            // A short round only counts: hiding is for full rounds, whose safety net sees enough channels to tell an outage.
+            _store.Apply(applied, now, mayHide: full);
 
             // 5: a round that learned nothing (no free identity all along) is tried again on the next run.
             if (full)
@@ -264,7 +265,11 @@ public sealed class LiveCheckTask : IScheduledTask
                 _store.Keep(listed.Select(c => c.Code).ToHashSet(StringComparer.Ordinal), now);
             }
 
-            var restored = await RestorePicturesAsync(config, listed, mains, now).ConfigureAwait(false);
+            // A main feed someone is watching (or any IPTV one while IPTV is watched) wasn't drawn: its card stays.
+            var watchedNow = WatchedCodes();
+            var iptvWatched = watchedNow.Any(IsIptvCode);
+            var keep = mains.Where(m => watchedNow.Contains(m.Code) || (m.Iptv && iptvWatched)).Select(m => m.Code).ToHashSet(StringComparer.Ordinal);
+            var restored = await RestorePicturesAsync(config, listed, mains, now, keep).ConfigureAwait(false);
             if (mains.Count > 0)
             {
                 _logger.LogInformation("Live pictures: {Drawn} of {Mains} main feeds drawn{Restored}", drawn, mains.Count, restored.Count == 0 ? string.Empty : "; logo cards back for " + string.Join(", ", restored));
@@ -289,7 +294,10 @@ public sealed class LiveCheckTask : IScheduledTask
                 LiveActivity.Add(LiveActivityKind.Check, channel.Code, "falló la revisión: " + result.Problem);
             }
 
-            LiveActivity.Add(LiveActivityKind.Check, string.Empty, $"revisión: {results.Count} canales, {results.Count(r => r.Result.Outcome == LiveCheckOutcome.Works)} funcionan; ocultos ahora: {(hidden.Count == 0 ? "ninguno" : string.Join(", ", hidden))}; vuelven: {(back.Count == 0 ? "ninguno" : string.Join(", ", back))}");
+            if (full || hidden.Count > 0 || back.Count > 0)
+            {
+                LiveActivity.Add(LiveActivityKind.Check, string.Empty, $"revisión: {results.Count} canales, {results.Count(r => r.Result.Outcome == LiveCheckOutcome.Works)} funcionan; ocultos ahora: {(hidden.Count == 0 ? "ninguno" : string.Join(", ", hidden))}; vuelven: {(back.Count == 0 ? "ninguno" : string.Join(", ", back))}");
+            }
 
             if ((hidden.Count > 0 || back.Count > 0)
                 && _tasks.ScheduledTasks.FirstOrDefault(t => t.ScheduledTask.Key == "PortalitoLiveSync") is { State: TaskState.Idle } sync)
@@ -347,8 +355,8 @@ public sealed class LiveCheckTask : IScheduledTask
     }
 
     // Logo cards back for the channels whose picture went stale or that stopped being a main feed.
-    private Task<IReadOnlyList<string>> RestorePicturesAsync(Configuration.PluginConfiguration config, IReadOnlyList<LiveChannelFile> listed, IReadOnlyList<LiveChannelFile> mains, DateTimeOffset now)
-        => _thumbs.RestoreAsync(listed, mains, RecentLibraries.LiveRoot(config, _paths.DataPath), _paths.DataPath, now);
+    private Task<IReadOnlyList<string>> RestorePicturesAsync(Configuration.PluginConfiguration config, IReadOnlyList<LiveChannelFile> listed, IReadOnlyList<LiveChannelFile> mains, DateTimeOffset now, IReadOnlySet<string>? keep = null)
+        => _thumbs.RestoreAsync(listed, mains, RecentLibraries.LiveRoot(config, _paths.DataPath), _paths.DataPath, now, keep);
 
     private async Task<LiveCheckResult> CheckAsync(LiveChannelFile channel, CancellationToken cancellationToken, int segmentBytes = LiveChecker.SegmentBytes)
     {
