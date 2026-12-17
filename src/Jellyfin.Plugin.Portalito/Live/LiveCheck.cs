@@ -11,7 +11,7 @@ public enum LiveCheckOutcome
     /// <summary>It answered, but not with a picture: no segment, a finished list, no video, a server error.</summary>
     Fails,
 
-    /// <summary>It's gone for sure (404/410, an empty or finished list): hidden right away.</summary>
+    /// <summary>Its own playlist is missing (404/410). Counted like a failure: two in a row hide it.</summary>
     Gone,
 
     /// <summary>
@@ -47,6 +47,14 @@ public sealed class LiveChecker
 
     private static readonly TimeSpan SegmentTimeout = TimeSpan.FromSeconds(20);
 
+    /// <summary>How many times an empty or ended list is asked for again.</summary>
+    public const int Retries = 2;
+
+    /// <summary>Gets or sets the wait before asking again (shorter in tests).</summary>
+    public static TimeSpan RetryWait { get; set; } = TimeSpan.FromSeconds(3);
+
+    private static bool Ended(string playlist) => playlist.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal);
+
     private readonly HttpClient _http;
 
     public LiveChecker(HttpClient http) => _http = http;
@@ -74,15 +82,30 @@ public sealed class LiveChecker
                 media = list.Value;
             }
 
+            // An IPTV panel starting a channel answers first with a one-segment list marked as ended, then with the live
+            // one (measured on production 2026-12-17): such a list, or an empty one, is asked for again before it counts.
             var segments = Segments(media.Text, media.Url);
-            if (segments.Count == 0)
+            for (var again = 0; again < Retries && (segments.Count == 0 || Ended(media.Text)); again++)
             {
-                return new LiveCheckResult(LiveCheckOutcome.Gone, "la lista no tiene segmentos");
+                await Task.Delay(RetryWait, cancellationToken).ConfigureAwait(false);
+                var (list, failure) = await GetTextAsync(media.Url, cancellationToken).ConfigureAwait(false);
+                if (list is null)
+                {
+                    return failure!;
+                }
+
+                media = list.Value;
+                segments = Segments(media.Text, media.Url);
             }
 
-            if (media.Text.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal))
+            if (segments.Count == 0)
             {
-                return new LiveCheckResult(LiveCheckOutcome.Gone, "la lista terminó (no es en vivo)");
+                return new LiveCheckResult(LiveCheckOutcome.Fails, "la lista no tiene segmentos");
+            }
+
+            if (Ended(media.Text))
+            {
+                return new LiveCheckResult(LiveCheckOutcome.Fails, "la lista terminó (no es en vivo)");
             }
 
             var (bytes, segmentFailure) = await GetStartAsync(segments[^1], cancellationToken).ConfigureAwait(false);

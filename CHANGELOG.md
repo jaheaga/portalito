@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.18.1 — 2026-12-17
+
+### Fixed
+
+- **The live checks no longer hide a working channel on one check.** An IPTV panel starting a channel answers first
+  with a one-segment list marked as ended, then with the live one; the first round on production took that for a
+  channel that was gone and hid six ESPN feeds. An ended or empty list is now asked for again (twice, 3 s apart)
+  before it counts, and every failure -- a missing playlist too -- hides only the second time in a row. Channels
+  1.3.18.0 hid on a single check show again.
+
 ## 1.3.18.0 — 2026-12-17
 
 ### Added
