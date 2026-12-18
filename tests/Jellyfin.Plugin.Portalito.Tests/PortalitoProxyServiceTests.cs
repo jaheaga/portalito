@@ -357,6 +357,37 @@ public class PortalitoProxyServiceTests
     }
 
     [Fact]
+    public async Task Xtream_live_channel_that_stalls_goes_over_to_a_backup_feed_and_marks_the_join()
+    {
+        // Channel 9 lists the same two segments for good; its backup, channel 10, is moving.
+        var why = new List<string>();
+        var went = new List<int>();
+        _upstream.Respond = req =>
+        {
+            var tenth = req.Uri.AbsolutePath.Contains("/10", StringComparison.Ordinal);
+            var list = Text(tenth
+                ? "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:500\n#EXTINF:10,\n/hls/z/10_500.ts\n#EXTINF:10,\n/hls/z/10_501.ts\n"
+                : "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:10,\n/hls/a/9_7.ts\n#EXTINF:10,\n/hls/b/9_8.ts\n");
+            list.RequestMessage = new HttpRequestMessage(HttpMethod.Get, new Uri(tenth ? "http://panel.test/s10" : "http://panel.test/s9"));
+            return list;
+        };
+        var backup = new[] { (IReadOnlyList<Uri>)new[] { new Uri("http://panel.test/live/u/p/10.m3u8") } };
+        Task<PlaylistResult> Ask() => _service.GetXtreamLivePlaylistAsync(
+            "9", new[] { new Uri("http://panel.test/live/u/p/9.m3u8") }, url => url, default, why.Add, backups: backup, switched: went.Add);
+
+        await Ask();
+        _clock.Now += TimeSpan.FromSeconds(20);
+        var switched = await Ask();
+
+        Assert.Equal(new[] { "nothing new for 20 s" }, why);
+        Assert.Equal(new[] { 1 }, went);
+        Assert.Contains("http://panel.test/hls/z/10_500.ts", switched.Body);
+        var lines = switched.Body!.Split('\n');
+        Assert.Equal("#EXT-X-DISCONTINUITY", lines[Array.FindIndex(lines, l => l.StartsWith("#EXTINF", StringComparison.Ordinal)) - 1]);
+        Assert.Single(lines, l => l == "#EXT-X-DISCONTINUITY");
+    }
+
+    [Fact]
     public async Task Xtream_live_channel_that_stays_stalled_is_not_given_a_new_session_every_time()
     {
         // Off the air: every session lists the same segments for good.

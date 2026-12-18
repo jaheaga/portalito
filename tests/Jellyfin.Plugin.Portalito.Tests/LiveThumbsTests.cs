@@ -77,6 +77,36 @@ public sealed class LiveThumbsTests
     }
 
     [Fact]
+    public void A_stalled_iptv_channel_backs_up_to_its_broadcasts_other_iptv_feeds()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "envivo-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            void Write(string folder, string stem)
+            {
+                Directory.CreateDirectory(Path.Combine(root, folder));
+                File.WriteAllText(Path.Combine(root, folder, stem + ".strm"), "http://x\n");
+            }
+
+            Write("iptv_zona-ds", "DSPORTS · HD [portalito-x281960]");
+            Write("iptv_zona-ds", "DSPORTS · SD [portalito-x281961]");
+            Write("iptv_zona-ds", "DSPORTS · FHD #2 [portalito-x281970]");
+            Write("iptv_zona-ds", "DSPORTS · AR HD [portalito-x281962]");
+            Write("iptv_zona-ds", "DSPORTS+ · HD [portalito-x281964]");
+            Write("deportes", "DSPORTS HD [portalito-cyx_1]");
+
+            var backups = LiveThumbs.BackupStreams(root, "281960", new HashSet<string> { "x281999" });
+            Assert.Equal(new[] { 281961, 281970 }, backups); // plain before "#2"; not Argentina's, not DSPORTS+, not the portal's
+
+            Assert.Equal(new[] { 281970 }, LiveThumbs.BackupStreams(root + "/../" + Path.GetFileName(root), "281960", new HashSet<string> { "x281961" }));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Nothing_named_means_no_pictures()
     {
         Assert.Empty(LiveThumbs.MainFeeds(new[] { Feed("c", "CARACOL HD") }, string.Empty, new Dictionary<string, LiveCheckEntry>()));

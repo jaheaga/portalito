@@ -290,6 +290,14 @@ public sealed partial class PortalitoProxyService
 
         public DateTimeOffset MayReplaceAt { get; set; }
 
+        // Which source the session reads: 0 the channel's own, then its backup feeds in the order given.
+        public int Source { get; set; }
+
+        // The first segments from each source gone over to, as served (Discontinuities), and whether the next list starts one.
+        public List<long> Marks { get; } = new();
+
+        public bool MarkNext { get; set; }
+
         // The last failure to open a session, kept a moment for the requests queued behind it.
         public PlaylistResult? Failure { get; set; }
 
@@ -310,6 +318,9 @@ public sealed partial class PortalitoProxyService
 
     /// <summary>How long a failure to open an IPTV channel answers the requests that were waiting behind it, instead of each asking the panel again.</summary>
     public static readonly TimeSpan XtreamFailureHold = TimeSpan.FromSeconds(5);
+
+    /// <summary>How many backup feeds a stalled IPTV channel tries before its own again (each may take ~20 s to start).</summary>
+    public const int MaxBackupsPerStall = 2;
 
     /// <summary>How long a failed first start of an IPTV channel may have taken and still be tried once more.</summary>
     public static readonly TimeSpan XtreamColdRetryWithin = TimeSpan.FromSeconds(25);
@@ -335,7 +346,11 @@ public sealed partial class PortalitoProxyService
     /// is kept per channel (<paramref name="channel"/>) and asked again, by every viewer of it; one that stops answering
     /// is replaced once, within the same request (<paramref name="sessionLost"/> is told why), and so is one whose playlist stopped moving (<see cref="XtreamStallAfter"/>).
     /// </summary>
-    public async Task<PlaylistResult> GetXtreamLivePlaylistAsync(string channel, IReadOnlyList<Uri> candidates, Func<string, string> mapSegment, CancellationToken cancellationToken, Action<string>? sessionLost = null, Func<string, string>? asAsked = null)
+    /// <param name="backups">Other feeds of the same broadcast (each its own addresses, like <paramref name="candidates"/>): a
+    /// channel whose session stalls goes over to one that answers (at most <see cref="MaxBackupsPerStall"/> tried, then its
+    /// own), and the list marks the join (<see cref="Discontinuities"/>).</param>
+    /// <param name="switched">Told the source gone over to: 0 the channel's own, else the backup's place plus one.</param>
+    public async Task<PlaylistResult> GetXtreamLivePlaylistAsync(string channel, IReadOnlyList<Uri> candidates, Func<string, string> mapSegment, CancellationToken cancellationToken, Action<string>? sessionLost = null, Func<string, string>? asAsked = null, IReadOnlyList<IReadOnlyList<Uri>>? backups = null, Action<int>? switched = null)
     {
         var now = _clock.GetUtcNow();
         foreach (var (key, idle) in _xtreamLive)
@@ -388,6 +403,14 @@ public sealed partial class PortalitoProxyService
 
             async Task<PlaylistResult> OnceAsync()
             {
+                var stalled = false;
+                var sources = new List<IReadOnlyList<Uri>> { candidates };
+                sources.AddRange(backups ?? Array.Empty<IReadOnlyList<Uri>>());
+                if (session.Source >= sources.Count)
+                {
+                    session.Source = 0; // the backups changed meanwhile
+                }
+
                 // The panel is asked whether or not this viewer is still there: a session it has opened counts against the
                 // account, so it is kept for the next request rather than lost with a viewer who gave up waiting (a
                 // channel nobody was watching takes 15-20 s to start).
@@ -407,11 +430,12 @@ public sealed partial class PortalitoProxyService
                         // A stalled list is still served while a replacement that didn't help is too recent to repeat.
                         if (answered - session.AdvancedAt <= StallAfter(session.Numbers.TargetDuration) || answered < session.MayReplaceAt)
                         {
-                            session.Body = body;
+                            session.Body = Discontinuities.Apply(body, session.Marks);
                             session.BodyAt = answered;
-                            return again.Result;
+                            return again.Result with { Body = session.Body };
                         }
 
+                        stalled = true;
                         session.FruitlessReplacements++;
                         session.MayReplaceAt = answered + StallRetryAfter(session.FruitlessReplacements);
                         sessionLost?.Invoke($"nothing new for {(answered - session.AdvancedAt).TotalSeconds:0} s");
@@ -426,13 +450,39 @@ public sealed partial class PortalitoProxyService
 
                 var last = new PlaylistResult(HttpStatusCode.BadGateway, null);
                 var coldSince = _clock.GetUtcNow();
+
+                // The sources in the order to try: after a stall, the next ones first (at most MaxBackupsPerStall backups),
+                // the stalled one last; otherwise the one in use first.
+                var start = stalled ? session.Source + 1 : session.Source;
+                var order = Enumerable.Range(0, sources.Count).Select(k => (start + k) % sources.Count).ToList();
+                if (stalled && order.Count > MaxBackupsPerStall + 1)
+                {
+                    order = order.Take(MaxBackupsPerStall).Append(session.Source).Distinct().ToList();
+                }
+
                 for (var attempt = 0; ; attempt++)
                 {
-                    foreach (var candidate in candidates)
+                    foreach (var (source, candidate) in order.SelectMany(i => sources[i].Select(c => (i, c))))
                     {
                         var (result, playlist) = await FetchXtreamPlaylistAsync(candidate, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None, asAsked, channel).ConfigureAwait(false);
-                        if (result.Body is { } body)
+                        if (result.Body is { } opened)
                         {
+                            if (source != session.Source)
+                            {
+                                // Another feed: its segments carry their own clock, so the join is marked.
+                                session.Source = source;
+                                session.MarkNext = true;
+                                switched?.Invoke(source);
+                            }
+
+                            if (session.MarkNext && Discontinuities.FirstSequence(opened) is { } joinAt)
+                            {
+                                session.Marks.Add(joinAt);
+                                session.MarkNext = false;
+                            }
+
+                            var body = Discontinuities.Apply(opened, session.Marks);
+                            result = result with { Body = body };
                             session.Playlist = playlist;
                             session.Failure = null;
                             session.Body = body;
