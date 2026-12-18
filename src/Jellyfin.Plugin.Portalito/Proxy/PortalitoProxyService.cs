@@ -290,6 +290,17 @@ public sealed partial class PortalitoProxyService
 
         public DateTimeOffset MayReplaceAt { get; set; }
 
+        // Which source the session reads: null the channel's own, else the backup feed's key; and where the next stall's
+        // backups start, so each stall tries the next ones.
+        public string? SourceKey { get; set; }
+
+        public int NextBackup { get; set; }
+
+        // The first segments from each source gone over to, as served (Discontinuities), and whether the next list starts one.
+        public List<long> Marks { get; } = new();
+
+        public bool MarkNext { get; set; }
+
         // The last failure to open a session, kept a moment for the requests queued behind it.
         public PlaylistResult? Failure { get; set; }
 
@@ -310,6 +321,14 @@ public sealed partial class PortalitoProxyService
 
     /// <summary>How long a failure to open an IPTV channel answers the requests that were waiting behind it, instead of each asking the panel again.</summary>
     public static readonly TimeSpan XtreamFailureHold = TimeSpan.FromSeconds(5);
+
+    // A list players can follow: segments, and not marked as ended.
+    private static bool Followable(string playlist)
+        => !playlist.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal)
+           && playlist.Split('\n').Any(l => l.Trim() is { Length: > 0 } t && t[0] != '#');
+
+    /// <summary>How many backup feeds a stalled IPTV channel tries before its own again (each may take ~20 s to start).</summary>
+    public const int MaxBackupsPerStall = 2;
 
     /// <summary>How long a failed first start of an IPTV channel may have taken and still be tried once more.</summary>
     public static readonly TimeSpan XtreamColdRetryWithin = TimeSpan.FromSeconds(25);
@@ -335,7 +354,12 @@ public sealed partial class PortalitoProxyService
     /// is kept per channel (<paramref name="channel"/>) and asked again, by every viewer of it; one that stops answering
     /// is replaced once, within the same request (<paramref name="sessionLost"/> is told why), and so is one whose playlist stopped moving (<see cref="XtreamStallAfter"/>).
     /// </summary>
-    public async Task<PlaylistResult> GetXtreamLivePlaylistAsync(string channel, IReadOnlyList<Uri> candidates, Func<string, string> mapSegment, CancellationToken cancellationToken, Action<string>? sessionLost = null, Func<string, string>? asAsked = null)
+    /// <param name="backups">Other feeds of the same broadcast, each a key (for the log) and its playlist address, read only
+    /// when a session stalls: the channel then goes over to one that answers with a live list (at most
+    /// <see cref="MaxBackupsPerStall"/> tried, then its own), its numbers carrying on and the join marked
+    /// (<see cref="Discontinuities"/>). A first start or a session lost for any other reason stays on its feed.</param>
+    /// <param name="switched">Told the feed gone over to: null the channel's own, else the backup's key.</param>
+    public async Task<PlaylistResult> GetXtreamLivePlaylistAsync(string channel, IReadOnlyList<Uri> candidates, Func<string, string> mapSegment, CancellationToken cancellationToken, Action<string>? sessionLost = null, Func<string, string>? asAsked = null, Func<IReadOnlyList<(string Key, Uri Playlist)>>? backups = null, Action<string?>? switched = null)
     {
         var now = _clock.GetUtcNow();
         foreach (var (key, idle) in _xtreamLive)
@@ -388,6 +412,8 @@ public sealed partial class PortalitoProxyService
 
             async Task<PlaylistResult> OnceAsync()
             {
+                var stalled = false;
+
                 // The panel is asked whether or not this viewer is still there: a session it has opened counts against the
                 // account, so it is kept for the next request rather than lost with a viewer who gave up waiting (a
                 // channel nobody was watching takes 15-20 s to start).
@@ -407,11 +433,12 @@ public sealed partial class PortalitoProxyService
                         // A stalled list is still served while a replacement that didn't help is too recent to repeat.
                         if (answered - session.AdvancedAt <= StallAfter(session.Numbers.TargetDuration) || answered < session.MayReplaceAt)
                         {
-                            session.Body = body;
+                            session.Body = Discontinuities.Apply(body, session.Marks);
                             session.BodyAt = answered;
-                            return again.Result;
+                            return again.Result with { Body = session.Body };
                         }
 
+                        stalled = true;
                         session.FruitlessReplacements++;
                         session.MayReplaceAt = answered + StallRetryAfter(session.FruitlessReplacements);
                         sessionLost?.Invoke($"nothing new for {(answered - session.AdvancedAt).TotalSeconds:0} s");
@@ -426,13 +453,82 @@ public sealed partial class PortalitoProxyService
 
                 var last = new PlaylistResult(HttpStatusCode.BadGateway, null);
                 var coldSince = _clock.GetUtcNow();
+
+                // The feeds to try, in order. After a stall: the next backups (at most MaxBackupsPerStall, taking turns from
+                // one stall to the next), then the channel's own. Otherwise the feed in use, then its own.
+                var others = stalled || session.SourceKey is not null ? backups?.Invoke() ?? Array.Empty<(string Key, Uri Playlist)>() : Array.Empty<(string Key, Uri Playlist)>();
+                var order = new List<(string? Key, IReadOnlyList<Uri> Urls)>();
+                if (stalled && others.Count > 0)
+                {
+                    var free = others.Where(o => o.Key != session.SourceKey).ToList();
+                    for (var k = 0; k < Math.Min(MaxBackupsPerStall, free.Count); k++)
+                    {
+                        var pick = free[(session.NextBackup + k) % free.Count];
+                        order.Add((pick.Key, new[] { pick.Playlist }));
+                    }
+
+                    session.NextBackup += order.Count;
+                }
+                else if (session.SourceKey is { } current && others.FirstOrDefault(o => o.Key == current) is { Key: not null } inUse)
+                {
+                    order.Add((inUse.Key, new[] { inUse.Playlist }));
+                }
+
+                order.Add((null, candidates));
+
                 for (var attempt = 0; ; attempt++)
                 {
-                    foreach (var candidate in candidates)
+                    // A second pass (a quick first failure) is for the channel's own feed only: no more panel sessions on backups.
+                    foreach (var (source, candidate) in order.Where(o => attempt == 0 || o.Key is null).SelectMany(o => o.Urls.Select(u => (o.Key, u))))
                     {
-                        var (result, playlist) = await FetchXtreamPlaylistAsync(candidate, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None, asAsked, channel).ConfigureAwait(false);
-                        if (result.Body is { } body)
+                        var isNew = source != session.SourceKey;
+
+                        // A new feed's list may be turned down (ended, empty): the numbering it would have moved is put back.
+                        var saved = isNew ? session.Numbers.Save() : null;
+                        if (isNew)
                         {
+                            session.Numbers.NewSource();
+                        }
+
+                        var (result, playlist) = await FetchXtreamPlaylistAsync(candidate, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None, asAsked, channel).ConfigureAwait(false);
+
+                        // A panel starting a feed answers first with a one-segment list marked as ended (measured 2026-12-17):
+                        // never handed to viewers mid-stream, it's asked again until the feed is live.
+                        for (var again = 0; isNew && result.Body is { } early && !Followable(early) && again < 3; again++)
+                        {
+                            await Delay(XtreamColdRetryAfter, CancellationToken.None).ConfigureAwait(false);
+                            session.Numbers.Restore(saved!);
+                            session.Numbers.NewSource();
+                            (result, playlist) = await FetchXtreamPlaylistAsync(playlist, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None, asAsked, channel).ConfigureAwait(false);
+                        }
+
+                        if (isNew && result.Body is { } notLive && !Followable(notLive))
+                        {
+                            result = new PlaylistResult(HttpStatusCode.BadGateway, null, Why: "the feed answered an ended or empty list");
+                        }
+
+                        if (result.Body is { } opened)
+                        {
+                            if (isNew)
+                            {
+                                // Another feed: its segments carry their own clock, so the join is marked.
+                                session.SourceKey = source;
+                                session.MarkNext = true;
+                                switched?.Invoke(source);
+                            }
+
+                            if (session.MarkNext)
+                            {
+                                if (Discontinuities.FirstSequence(opened) is { } joinAt)
+                                {
+                                    session.Marks.Add(joinAt);
+                                }
+
+                                session.MarkNext = false;
+                            }
+
+                            var body = Discontinuities.Apply(opened, session.Marks);
+                            result = result with { Body = body };
                             session.Playlist = playlist;
                             session.Failure = null;
                             session.Body = body;
@@ -447,6 +543,12 @@ public sealed partial class PortalitoProxyService
                             var grace = session.BodyAt + StallAfter(session.Numbers.TargetDuration);
                             session.MayReplaceAt = grace > session.MayReplaceAt ? grace : session.MayReplaceAt;
                             return result;
+                        }
+
+                        if (isNew)
+                        {
+                            session.Numbers.Restore(saved!);
+                            session.Numbers.CancelNewSource();
                         }
 
                         last = result;
@@ -783,9 +885,13 @@ public sealed partial class PortalitoProxyService
                     var numbered = numbers?.Renumber(text) ?? text;
                     if (numbers is { Restarted: true })
                     {
-                        // The stream id only: the panel's address carries the account.
-                        Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(_logger, "xlive/{Id}: the IPTV panel restarted the channel; its segment numbers carry on", StreamIdOf(channel ?? uri.AbsoluteUri));
-                        Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, "x" + StreamIdOf(channel ?? uri.AbsoluteUri), "el panel IPTV reinició el canal; la numeración sigue");
+                        // The stream id only: the panel's address carries the account. A feed change is said by the caller.
+                        if (!numbers.Forced)
+                        {
+                            Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(_logger, "xlive/{Id}: the IPTV panel restarted the channel; its segment numbers carry on", StreamIdOf(channel ?? uri.AbsoluteUri));
+                            Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, "x" + StreamIdOf(channel ?? uri.AbsoluteUri), "el panel IPTV reinició el canal; la numeración sigue");
+                        }
+
 
                         // A restarted channel reuses its segment names, in this list and the next ones: what is kept
                         // from its host is dropped (another channel's segments there are simply fetched once more).

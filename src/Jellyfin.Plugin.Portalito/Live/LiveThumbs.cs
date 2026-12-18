@@ -148,6 +148,41 @@ public sealed partial class LiveThumbs
             .ToList();
     }
 
+    private static (DateTime At, string Root, IReadOnlyList<LiveCardFile> Files) _backupFiles = (DateTime.MinValue, string.Empty, Array.Empty<LiveCardFile>());
+
+    /// <summary>
+    /// The IPTV stream ids of the other feeds of the IPTV channel <paramref name="streamId"/>'s broadcast
+    /// (<see cref="SameBroadcast"/>) in the "En vivo" folders under <paramref name="liveRoot"/>: what its playlist goes over
+    /// to when the panel stalls. Not the hidden ones (<paramref name="hidden"/>), nor the portal's (another source
+    /// altogether); plain names and HD first. The folders are listed at most once a minute.
+    /// </summary>
+    public static IReadOnlyList<int> BackupStreams(string liveRoot, string streamId, IReadOnlySet<string> hidden)
+    {
+        var cached = _backupFiles;
+        if (cached.Root != liveRoot || DateTime.UtcNow - cached.At > TimeSpan.FromMinutes(1))
+        {
+            cached = (DateTime.UtcNow, liveRoot, AllFiles(liveRoot));
+            _backupFiles = cached;
+        }
+
+        var code = "x" + streamId;
+        if (cached.Files.FirstOrDefault(f => f.Code == code) is not { } own)
+        {
+            return Array.Empty<int>();
+        }
+
+        return SameBroadcast(cached.Files, new LiveChannelFile(own.Code, own.Name, own.Folder, string.Empty))
+            .Where(f => f.Code != code && !hidden.Contains(f.Code) && f.Folder.StartsWith(IptvLive.FolderPrefix, StringComparison.Ordinal))
+            .GroupBy(f => f.Code, StringComparer.Ordinal)
+            .Select(g => g.First())
+            .OrderBy(f => Numbered().IsMatch(f.Name))
+            .ThenBy(f => Quality(f.Name))
+            .ThenBy(f => f.Name, StringComparer.Ordinal)
+            .Select(f => int.TryParse(IptvLive.StreamId(f.Code), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ? id : -1)
+            .Where(id => id > 0)
+            .ToList();
+    }
+
     /// <summary>
     /// Draws <paramref name="channel"/>'s card from <paramref name="segment"/> (the start of its newest segment) and puts it
     /// in place of the logo cards of every file of the same broadcast (<see cref="SameBroadcast"/>), each file's logo cards

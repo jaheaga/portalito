@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.20.0 — 2026-12-17
+
+### Added
+
+- **A stalled IPTV channel goes over to a backup feed.** When an IPTV channel's playlist stops moving (the panel's
+  feed went quiet: DSPORTS · HD, twice in two minutes on production), the proxy already opened a new session on the same
+  feed. It now tries the other feeds of the same broadcast first -- the IPTV account's feeds in the "En vivo" folders with
+  the same channel name for the same country ("DSPORTS · SD", "… #2"), not hidden by the live checks, at most two per
+  stall -- then its own, and stays on whichever answers until it stalls in turn. The join is marked in the list
+  (`#EXT-X-DISCONTINUITY`, counted in `#EXT-X-DISCONTINUITY-SEQUENCE` once it's gone, added to the panel's own), since the
+  new feed's segments carry their own clock; players that play the list directly (Wholphin) start the new feed's picture
+  instead of stalling. Each switch is in the log and the "En vivo ahora" activity.
+
 ## 1.3.19.2 — 2026-12-17
 
 ### Changed

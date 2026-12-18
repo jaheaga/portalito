@@ -35,8 +35,11 @@ public class PortalitoProxyController : ControllerBase
     // Who is reading a portal title's file in this request, for the count of what is read from the CDN; null otherwise.
     private string? _cdnReader;
 
-    public PortalitoProxyController(IPortalitoServicesProvider provider, ILogger<PortalitoProxyController> logger, Following.KeyframeIndexes? keyframes = null, Cache.VodCacheStore? vodCache = null)
+    private readonly MediaBrowser.Common.Configuration.IApplicationPaths? _paths;
+
+    public PortalitoProxyController(IPortalitoServicesProvider provider, ILogger<PortalitoProxyController> logger, Following.KeyframeIndexes? keyframes = null, Cache.VodCacheStore? vodCache = null, MediaBrowser.Common.Configuration.IApplicationPaths? paths = null)
     {
+        _paths = paths;
         _vodCache = vodCache;
         _keyframes = keyframes;
         _provider = provider;
@@ -173,7 +176,9 @@ public class PortalitoProxyController : ControllerBase
             cancellationToken,
             why => _logger.LogInformation("xlive/{Id}: the IPTV server's session for this channel gave out ({Why}); starting a new one", id, why),
             // What xseg.ts asks for when a player follows the signed address: the fetch ahead is kept under the same.
-            url => xtream.Client.RestoreCredentials(xtream.Client.MaskCredentials(url))).ConfigureAwait(false);
+            url => xtream.Client.RestoreCredentials(xtream.Client.MaskCredentials(url)),
+            () => Backups(streamId, xtream.Client),
+            source => Switched(id, source ?? id)).ConfigureAwait(false);
         if (playlist.Body is not null)
         {
             Response.Headers.CacheControl = "no-store";
@@ -190,6 +195,37 @@ public class PortalitoProxyController : ControllerBase
         _logger.LogWarning("xlive/{Id}: IPTV live playlist unavailable ({Why}), answering {Status}", id, playlist.Why ?? "no reason given", (int)lastStatus);
         Live.LiveActivity.Add(Live.LiveActivityKind.Problem, "x" + id, $"el panel IPTV no dio la lista ({(int)lastStatus}: {playlist.Why ?? "sin motivo"})");
         return StatusCode((int)lastStatus);
+    }
+
+    // The other feeds of the channel's broadcast in the "En vivo" folders, as panel addresses (Live.LiveThumbs.BackupStreams).
+    // Read only when the channel's session stalls.
+    private IReadOnlyList<(string Key, Uri Playlist)> Backups(int streamId, XtreamClient client)
+    {
+        if (_paths is null || Plugin.Instance?.Configuration is not { } config)
+        {
+            return Array.Empty<(string, Uri)>();
+        }
+
+        try
+        {
+            return Live.LiveThumbs.BackupStreams(
+                    Recent.RecentLibraries.LiveRoot(config, _paths.DataPath),
+                    streamId.ToString(CultureInfo.InvariantCulture),
+                    Live.LiveCheckStore.HiddenIn(_paths.DataPath))
+                .Select(b => (b.ToString(CultureInfo.InvariantCulture), client.LiveUrl(b, "m3u8")))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Array.Empty<(string, Uri)>();
+        }
+    }
+
+    // Said in the log and the live activity: which feed a stalled channel went over to (the stream ids only).
+    private void Switched(string id, string to)
+    {
+        _logger.LogInformation("xlive/{Id}: the channel stalled; now playing from {Source}", id, to == id ? "its own feed again" : "its backup feed " + to);
+        Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, "x" + id, to == id ? "se trabó; vuelve a su propia señal" : "se trabó; pasa a la señal de respaldo x" + to);
     }
 
     // ".ts" in the PATH for the same ffmpeg segment-extension reason as seg.ts. The real segment URL is in `u`, signed.
