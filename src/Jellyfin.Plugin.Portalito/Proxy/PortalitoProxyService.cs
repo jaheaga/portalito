@@ -322,7 +322,10 @@ public sealed partial class PortalitoProxyService
     /// <summary>How long a failure to open an IPTV channel answers the requests that were waiting behind it, instead of each asking the panel again.</summary>
     public static readonly TimeSpan XtreamFailureHold = TimeSpan.FromSeconds(5);
 
-    private static bool Ended(string playlist) => playlist.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal);
+    // A list players can follow: segments, and not marked as ended.
+    private static bool Followable(string playlist)
+        => !playlist.Contains("#EXT-X-ENDLIST", StringComparison.Ordinal)
+           && playlist.Split('\n').Any(l => l.Trim() is { Length: > 0 } t && t[0] != '#');
 
     /// <summary>How many backup feeds a stalled IPTV channel tries before its own again (each may take ~20 s to start).</summary>
     public const int MaxBackupsPerStall = 2;
@@ -475,9 +478,13 @@ public sealed partial class PortalitoProxyService
 
                 for (var attempt = 0; ; attempt++)
                 {
-                    foreach (var (source, candidate) in order.SelectMany(o => o.Urls.Select(u => (o.Key, u))))
+                    // A second pass (a quick first failure) is for the channel's own feed only: no more panel sessions on backups.
+                    foreach (var (source, candidate) in order.Where(o => attempt == 0 || o.Key is null).SelectMany(o => o.Urls.Select(u => (o.Key, u))))
                     {
                         var isNew = source != session.SourceKey;
+
+                        // A new feed's list may be turned down (ended, empty): the numbering it would have moved is put back.
+                        var saved = isNew ? session.Numbers.Save() : null;
                         if (isNew)
                         {
                             session.Numbers.NewSource();
@@ -487,15 +494,17 @@ public sealed partial class PortalitoProxyService
 
                         // A panel starting a feed answers first with a one-segment list marked as ended (measured 2026-12-17):
                         // never handed to viewers mid-stream, it's asked again until the feed is live.
-                        for (var again = 0; isNew && result.Body is { } early && Ended(early) && again < 3; again++)
+                        for (var again = 0; isNew && result.Body is { } early && !Followable(early) && again < 3; again++)
                         {
                             await Delay(XtreamColdRetryAfter, CancellationToken.None).ConfigureAwait(false);
+                            session.Numbers.Restore(saved!);
+                            session.Numbers.NewSource();
                             (result, playlist) = await FetchXtreamPlaylistAsync(playlist, mapSegment, XtreamColdPlaylistTimeout, session.Numbers, CancellationToken.None, asAsked, channel).ConfigureAwait(false);
                         }
 
-                        if (isNew && result.Body is { } stillEnded && Ended(stillEnded))
+                        if (isNew && result.Body is { } notLive && !Followable(notLive))
                         {
-                            result = new PlaylistResult(HttpStatusCode.BadGateway, null, Why: "the feed answered an ended list");
+                            result = new PlaylistResult(HttpStatusCode.BadGateway, null, Why: "the feed answered an ended or empty list");
                         }
 
                         if (result.Body is { } opened)
@@ -538,6 +547,7 @@ public sealed partial class PortalitoProxyService
 
                         if (isNew)
                         {
+                            session.Numbers.Restore(saved!);
                             session.Numbers.CancelNewSource();
                         }
 

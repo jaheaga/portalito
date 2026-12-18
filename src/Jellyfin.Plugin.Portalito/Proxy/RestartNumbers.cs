@@ -54,6 +54,20 @@ public sealed class RestartNumbers
     /// <summary>The source change didn't happen (it didn't answer).</summary>
     public void CancelNewSource() => _newSource = false;
 
+    /// <summary>The numbering as it is now, to put back with <see cref="Restore"/> when a list it read is turned down.</summary>
+    public object Save() => (_offset, _lastSource, _lastEnd, _nextNumber, new Dictionary<string, long>(_lastSegments, StringComparer.Ordinal), TargetDuration, Advanced, Restarted, Forced, _newSource);
+
+    /// <summary>Puts back the numbering <see cref="Save"/> gave.</summary>
+    public void Restore(object saved)
+    {
+        (_offset, _lastSource, _lastEnd, _nextNumber, _lastSegments, var target, var advanced, var restarted, var forced, _newSource)
+            = ((long, long, long, long, Dictionary<string, long>, TimeSpan?, bool, bool, bool, bool))saved;
+        TargetDuration = target;
+        Advanced = advanced;
+        Restarted = restarted;
+        Forced = forced;
+    }
+
     /// <summary>
     /// <paramref name="playlist"/> (as the panel sent it) with its <c>#EXT-X-MEDIA-SEQUENCE</c> moved so numbers never
     /// start over. A playlist without that tag, or without segments, comes back unchanged.

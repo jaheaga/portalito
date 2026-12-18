@@ -366,7 +366,8 @@ public class PortalitoProxyServiceTests
         var tenthAsked = 0;
         _upstream.Respond = req =>
         {
-            var tenth = req.Uri.AbsolutePath.Contains("/10", StringComparison.Ordinal);
+            // Channel 10's account address (/live/u/p/10.m3u8) or its session (/s10).
+            var tenth = req.Uri.AbsolutePath.Contains("10", StringComparison.Ordinal);
             if (!tenth && ownFails)
             {
                 return new HttpResponseMessage(HttpStatusCode.BadGateway);
@@ -385,7 +386,11 @@ public class PortalitoProxyServiceTests
             return list;
         };
         IReadOnlyList<(string Key, Uri Playlist)> Backups() => new[] { ("10", new Uri("http://panel.test/live/u/p/10.m3u8")) };
-        _service.Delay = (_, _) => Task.CompletedTask;
+        _service.Delay = (wait, _) =>
+        {
+            _clock.Now += wait; // waits pass on the test's clock
+            return Task.CompletedTask;
+        };
         return (why, went, () => _service.GetXtreamLivePlaylistAsync(
             "9", new[] { new Uri("http://panel.test/live/u/p/9.m3u8") }, url => url, default, why.Add, backups: Backups, switched: went.Add));
     }
@@ -422,6 +427,21 @@ public class PortalitoProxyServiceTests
         Assert.Equal(new string?[] { "10" }, went);
         Assert.DoesNotContain("#EXT-X-ENDLIST", switched.Body);
         Assert.DoesNotContain("10_start", switched.Body);
+        Assert.Contains("#EXT-X-MEDIA-SEQUENCE:9\n", switched.Body); // the turned-down lists moved no numbers
+    }
+
+    [Fact]
+    public async Task A_backup_that_stays_ended_is_turned_down_and_the_own_feed_keeps_its_numbers()
+    {
+        var (_, went, ask) = StallingChannelWithBackup(tenthEnded: 9);
+
+        await ask();
+        _clock.Now += TimeSpan.FromSeconds(20);
+        var back = await ask();
+
+        Assert.Empty(went);
+        Assert.Contains("#EXT-X-MEDIA-SEQUENCE:7\n", back.Body); // its own feed, as numbered before
+        Assert.DoesNotContain("10_", back.Body);
     }
 
     [Fact]
