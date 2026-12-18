@@ -177,8 +177,8 @@ public class PortalitoProxyController : ControllerBase
             why => _logger.LogInformation("xlive/{Id}: the IPTV server's session for this channel gave out ({Why}); starting a new one", id, why),
             // What xseg.ts asks for when a player follows the signed address: the fetch ahead is kept under the same.
             url => xtream.Client.RestoreCredentials(xtream.Client.MaskCredentials(url)),
-            Backups(streamId, xtream.Client, out var backupIds),
-            source => Switched(id, source == 0 ? id : backupIds[source - 1].ToString(CultureInfo.InvariantCulture))).ConfigureAwait(false);
+            () => Backups(streamId, xtream.Client),
+            source => Switched(id, source ?? id)).ConfigureAwait(false);
         if (playlist.Body is not null)
         {
             Response.Headers.CacheControl = "no-store";
@@ -198,27 +198,27 @@ public class PortalitoProxyController : ControllerBase
     }
 
     // The other feeds of the channel's broadcast in the "En vivo" folders, as panel addresses (Live.LiveThumbs.BackupStreams).
-    private IReadOnlyList<IReadOnlyList<Uri>> Backups(int streamId, XtreamClient client, out IReadOnlyList<int> ids)
+    // Read only when the channel's session stalls.
+    private IReadOnlyList<(string Key, Uri Playlist)> Backups(int streamId, XtreamClient client)
     {
-        ids = Array.Empty<int>();
         if (_paths is null || Plugin.Instance?.Configuration is not { } config)
         {
-            return Array.Empty<IReadOnlyList<Uri>>();
+            return Array.Empty<(string, Uri)>();
         }
 
         try
         {
-            ids = Live.LiveThumbs.BackupStreams(
-                Recent.RecentLibraries.LiveRoot(config, _paths.DataPath),
-                streamId.ToString(CultureInfo.InvariantCulture),
-                Live.LiveCheckStore.HiddenIn(_paths.DataPath));
+            return Live.LiveThumbs.BackupStreams(
+                    Recent.RecentLibraries.LiveRoot(config, _paths.DataPath),
+                    streamId.ToString(CultureInfo.InvariantCulture),
+                    Live.LiveCheckStore.HiddenIn(_paths.DataPath))
+                .Select(b => (b.ToString(CultureInfo.InvariantCulture), client.LiveUrl(b, "m3u8")))
+                .ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return Array.Empty<IReadOnlyList<Uri>>();
+            return Array.Empty<(string, Uri)>();
         }
-
-        return ids.Select(b => (IReadOnlyList<Uri>)new[] { client.LiveUrl(b, "m3u8"), client.LiveUrl(b, "ts") }).ToList();
     }
 
     // Said in the log and the live activity: which feed a stalled channel went over to (the stream ids only).

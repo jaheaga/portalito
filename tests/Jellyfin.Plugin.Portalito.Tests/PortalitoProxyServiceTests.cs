@@ -356,35 +356,85 @@ public class PortalitoProxyServiceTests
         Assert.Contains("http://panel.test/hls/n/9_0.ts", restarted.Body);
     }
 
-    [Fact]
-    public async Task Xtream_live_channel_that_stalls_goes_over_to_a_backup_feed_and_marks_the_join()
+    // Channel 9 lists the same two segments for good (from 7); its backup, channel 10, is moving (from 500). The backup
+    // starts with a one-segment ended list when tenthEnded is above 0, that many times.
+    private (List<string> Why, List<string?> Went, Func<Task<PlaylistResult>> Ask) StallingChannelWithBackup(int tenthEnded = 0, bool ownFails = false)
     {
-        // Channel 9 lists the same two segments for good; its backup, channel 10, is moving.
         var why = new List<string>();
-        var went = new List<int>();
+        var went = new List<string?>();
+        var ended = tenthEnded;
+        var tenthAsked = 0;
         _upstream.Respond = req =>
         {
             var tenth = req.Uri.AbsolutePath.Contains("/10", StringComparison.Ordinal);
+            if (!tenth && ownFails)
+            {
+                return new HttpResponseMessage(HttpStatusCode.BadGateway);
+            }
+
+            if (tenth)
+            {
+                tenthAsked++;
+            }
+
             var list = Text(tenth
-                ? "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:500\n#EXTINF:10,\n/hls/z/10_500.ts\n#EXTINF:10,\n/hls/z/10_501.ts\n"
+                ? ended-- > 0 ? "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:10,\n/hls/z/10_start.ts\n#EXT-X-ENDLIST\n"
+                    : $"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:{500 + tenthAsked}\n#EXTINF:10,\n/hls/z/10_{500 + tenthAsked}.ts\n#EXTINF:10,\n/hls/z/10_{501 + tenthAsked}.ts\n"
                 : "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:10,\n/hls/a/9_7.ts\n#EXTINF:10,\n/hls/b/9_8.ts\n");
             list.RequestMessage = new HttpRequestMessage(HttpMethod.Get, new Uri(tenth ? "http://panel.test/s10" : "http://panel.test/s9"));
             return list;
         };
-        var backup = new[] { (IReadOnlyList<Uri>)new[] { new Uri("http://panel.test/live/u/p/10.m3u8") } };
-        Task<PlaylistResult> Ask() => _service.GetXtreamLivePlaylistAsync(
-            "9", new[] { new Uri("http://panel.test/live/u/p/9.m3u8") }, url => url, default, why.Add, backups: backup, switched: went.Add);
+        IReadOnlyList<(string Key, Uri Playlist)> Backups() => new[] { ("10", new Uri("http://panel.test/live/u/p/10.m3u8")) };
+        _service.Delay = (_, _) => Task.CompletedTask;
+        return (why, went, () => _service.GetXtreamLivePlaylistAsync(
+            "9", new[] { new Uri("http://panel.test/live/u/p/9.m3u8") }, url => url, default, why.Add, backups: Backups, switched: went.Add));
+    }
 
-        await Ask();
+    [Fact]
+    public async Task Xtream_live_channel_that_stalls_goes_over_to_a_backup_feed_numbers_carrying_on_and_the_join_marked()
+    {
+        var (why, went, ask) = StallingChannelWithBackup();
+
+        await ask();
         _clock.Now += TimeSpan.FromSeconds(20);
-        var switched = await Ask();
+        var switched = await ask();
 
         Assert.Equal(new[] { "nothing new for 20 s" }, why);
-        Assert.Equal(new[] { 1 }, went);
-        Assert.Contains("http://panel.test/hls/z/10_500.ts", switched.Body);
+        Assert.Equal(new string?[] { "10" }, went);
+        Assert.Contains("http://panel.test/hls/z/10_501.ts", switched.Body);
+
+        // Right after 7 and 8, not the backup's own 501: players following the numbers neither jump nor go back.
+        Assert.Contains("#EXT-X-MEDIA-SEQUENCE:9\n", switched.Body);
         var lines = switched.Body!.Split('\n');
         Assert.Equal("#EXT-X-DISCONTINUITY", lines[Array.FindIndex(lines, l => l.StartsWith("#EXTINF", StringComparison.Ordinal)) - 1]);
         Assert.Single(lines, l => l == "#EXT-X-DISCONTINUITY");
+    }
+
+    [Fact]
+    public async Task A_backup_feed_starting_with_an_ended_list_is_asked_again_before_viewers_get_it()
+    {
+        var (_, went, ask) = StallingChannelWithBackup(tenthEnded: 2);
+
+        await ask();
+        _clock.Now += TimeSpan.FromSeconds(20);
+        var switched = await ask();
+
+        Assert.Equal(new string?[] { "10" }, went);
+        Assert.DoesNotContain("#EXT-X-ENDLIST", switched.Body);
+        Assert.DoesNotContain("10_start", switched.Body);
+    }
+
+    [Fact]
+    public async Task A_channel_that_fails_to_open_stays_on_its_own_feed()
+    {
+        // Not a stall: the channel's own answer is what the viewer (and the live checks) must see.
+        var (_, went, ask) = StallingChannelWithBackup(ownFails: true);
+
+        var result = await ask();
+
+        Assert.Null(result.Body);
+        Assert.Empty(went);
+        Assert.DoesNotContain(_upstream.Requests, r => r.Uri.AbsolutePath.Contains("/10", StringComparison.Ordinal));
     }
 
     [Fact]

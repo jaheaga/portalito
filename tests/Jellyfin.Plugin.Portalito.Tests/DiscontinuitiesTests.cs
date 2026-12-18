@@ -32,7 +32,7 @@ public sealed class DiscontinuitiesTests
         var marked = Discontinuities.Apply(panel, new long[] { 2, 11 });
 
         Assert.Contains("#EXT-X-DISCONTINUITY-SEQUENCE:4\n", marked);
-        Assert.Single(marked.Split('\n'), l => l == "#EXT-X-DISCONTINUITY"); // the mark at b is the panel's and ours: once
+        Assert.Equal(2, marked.Split('\n').Count(l => l == "#EXT-X-DISCONTINUITY")); // the panel's and ours, each counted
     }
 
     [Fact]

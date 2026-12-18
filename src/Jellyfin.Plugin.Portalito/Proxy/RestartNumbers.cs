@@ -39,6 +39,21 @@ public sealed class RestartNumbers
     /// <summary>Gets a value indicating whether the last playlist was taken for the channel starting over.</summary>
     public bool Restarted { get; private set; }
 
+    /// <summary>Gets a value indicating whether the last restart was a source change (<see cref="NewSource"/>), not the panel's.</summary>
+    public bool Forced { get; private set; }
+
+    private bool _newSource;
+
+    /// <summary>
+    /// The next list comes from another source (a backup feed): its numbers carry on right after the last ones given out,
+    /// whatever its own are, as after a restart -- higher ones would make players jump ahead, overlapping ones reuse
+    /// numbers they've passed.
+    /// </summary>
+    public void NewSource() => _newSource = true;
+
+    /// <summary>The source change didn't happen (it didn't answer).</summary>
+    public void CancelNewSource() => _newSource = false;
+
     /// <summary>
     /// <paramref name="playlist"/> (as the panel sent it) with its <c>#EXT-X-MEDIA-SEQUENCE</c> moved so numbers never
     /// start over. A playlist without that tag, or without segments, comes back unchanged.
@@ -99,7 +114,9 @@ public sealed class RestartNumbers
         var listEnd = source + listed.Count;
         // Gone back: it starts, or ends, before the last list did (a run that restarts young starts at 0 both times).
         var back = _lastSource >= 0 && (source < _lastSource || listEnd < _lastEnd);
-        Restarted = back && (!segments.Any(Known) || _lastEnd - listEnd > MaxStepBack);
+        Restarted = _newSource || (back && (!segments.Any(Known) || _lastEnd - listEnd > MaxStepBack));
+        Forced = _newSource;
+        _newSource = false;
         Advanced = Restarted || !segments.All(Known);
         if (Restarted)
         {

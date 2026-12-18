@@ -63,7 +63,7 @@ public static class Discontinuities
                 continue; // written again below, with ours added
             }
 
-            if (trimmed.StartsWith("#EXTINF:", StringComparison.Ordinal) && marks.Contains(first + index) && (output.Count == 0 || output[^1].Trim() != Mark))
+            if (trimmed.StartsWith("#EXTINF:", StringComparison.Ordinal) && marks.Contains(first + index))
             {
                 output.Add(Mark);
             }
