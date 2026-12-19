@@ -48,6 +48,23 @@ public sealed class LiveThumbsTests
     }
 
     [Fact]
+    public void The_event_channel_picker_offers_iptv_channels_as_parts_that_still_match()
+    {
+        var files = new[]
+        {
+            Feed("p", "Caracol HD"), Feed("x1", "DAZN ES 1 FHD", "iptv_x"), Feed("x2", "DAZN ES 1 HD #2", "iptv_x"),
+            Feed("x3", "LA LIGA TV · FHD", "iptv_y"),
+        };
+
+        var parts = LiveThumbs.IptvPartNames(files);
+
+        Assert.Equal(new[] { "DAZN ES 1", "LA LIGA TV" }, parts);
+        // Each part still gathers the feed it came from.
+        Assert.True(Recent.RecentLibraries.IsEventChannel("DAZN ES 1 FHD", new[] { Recent.RecentLibraries.MatchKey(parts[0]) }));
+        Assert.True(Recent.RecentLibraries.IsEventChannel("LA LIGA TV · FHD", new[] { Recent.RecentLibraries.MatchKey(parts[1]) }));
+    }
+
+    [Fact]
     public void Each_named_channel_gets_one_main_feed_the_portals_full_hd_one_that_works()
     {
         // As on the server: six Caracol feeds in the Colombia folder, two ESPN 2 feeds of the IPTV account.

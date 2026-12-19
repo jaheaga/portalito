@@ -796,12 +796,12 @@
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="LiveThumbChannels">Main channels: live pictures, first in their row</label>
                                 <input id="LiveThumbChannels" type="text" is="emby-input" data-pick="channels" aria-describedby="LiveThumbChannels-desc" />
-                                <div class="fieldDescription" id="LiveThumbChannels-desc">Their &ldquo;En vivo&rdquo; card shows a frame of what&rsquo;s on, its logo and the programme on now, refreshed every 30 minutes, and they lead their row in this order. <span class="ptl-extra">Only each channel&rsquo;s main feed gets the picture; its other feeds and copies share it. Typed, names are separated by <code>;</code>, for example <code>Caracol; RCN; ESPN 2</code>. Empty: logo cards only.</span></div>
+                                <div class="fieldDescription" id="LiveThumbChannels-desc">Their &ldquo;En vivo&rdquo; card shows a frame of what&rsquo;s on, its logo and the programme on now, refreshed every 30 minutes, and they lead their row, in the order they were ticked. <span class="ptl-extra">Only each channel&rsquo;s main feed gets the picture; its other feeds and copies share it. Typed, names are separated by <code>;</code>, for example <code>Caracol; RCN; ESPN 2</code>. Empty: logo cards only.</span></div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="IptvEventChannels">Event channels gathered into &ldquo;En vivo &middot; Eventos&rdquo;</label>
                                 <input id="IptvEventChannels" type="text" is="emby-input" data-pick="channels" data-parts="true" aria-describedby="IptvEventChannels-desc" />
-                                <div class="fieldDescription" id="IptvEventChannels-desc">Channels of the IPTV account, from any of its categories, whose name holds one of these. <span class="ptl-extra">A part of a name takes every channel that has it: <code>DAZN</code> takes DAZN 1, DAZN 2 and so on, so type parts with &ldquo;Type names instead&rdquo;, separated by <code>;</code>. Adult categories are never searched. Needs the IPTV account on the Connection tab. Empty: no such library.</span></div>
+                                <div class="fieldDescription" id="IptvEventChannels-desc">Channels of the IPTV account, from any of its categories, whose name holds one of these. <span class="ptl-extra">A part of a name takes every channel that has it: <code>DAZN</code> takes DAZN 1, DAZN 2 and so on (their chips stay unticked); type such parts with &ldquo;Type names instead&rdquo;, separated by <code>;</code>. The chips are the IPTV account&rsquo;s channels in the &ldquo;En vivo&rdquo; libraries. Adult categories are never searched. Needs the IPTV account on the Connection tab. Empty: no such library.</span></div>
                             </div>
                         </div>
                     </section>
@@ -1155,13 +1155,19 @@
                 return String(value == null ? '' : value).split(/[,;]/).map(function (n) { return n.trim(); }).filter(function (n) { return n.length; });
             }
 
-            // That list with one name ticked or unticked: names compare in any case (as the server compares them), the
+            // A channel setting's names: separated by ';' or new lines only, as the server splits them (a ',' is part of a
+            // name there).
+            function channelNames(value) {
+                return String(value == null ? '' : value).split(/;|\r?\n/).map(function (n) { return n.trim(); }).filter(function (n) { return n.length; });
+            }
+
+            // That list with one name ticked or unticked: names compare in any case and without accents, the
             // others keep their order, a ticked one goes last. "Everyone" is the name '*': ticking or unticking it
             // leaves the people picked one by one in the list, so they are back when it is unticked. Written with ', '
             // unless told otherwise: the channel settings are read by ';' only.
-            function toggleName(value, name, on, separator) {
-                var wanted = String(name).trim(), key = wanted.toLowerCase();
-                var kept = names(value).filter(function (n) { return n.toLowerCase() !== key; });
+            function toggleName(value, name, on, separator, split) {
+                var wanted = String(name).trim(), key = plain(wanted);
+                var kept = (split || names)(value).filter(function (n) { return plain(n) !== key; });
                 if (on && wanted) { kept.push(wanted); }
                 return kept.join(separator || ', ');
             }
@@ -1178,7 +1184,7 @@
             }
 
             return {
-                names: names, toggleName: toggleName, plain: plain, matches: matches,
+                names: names, channelNames: channelNames, toggleName: toggleName, plain: plain, matches: matches,
                 folderKey: folderKey,
                 normalizeKey: normalizeKey, envKey: envKey, splitList: splitList, envValue: envValue, parseEnv: parseEnv,
                 parseBool: parseBool, parseCatalogs: parseCatalogs, findCatalog: findCatalog, disabledKeys: disabledKeys,
@@ -1332,7 +1338,8 @@
                 var now = collect(), was = JSON.parse(snapshot);
                 // A list of names is the same list however it is separated ("Ana; Luis" and "Ana, Luis").
                 function same(f, a, b) {
-                    return el(f.id).hasAttribute('data-pick') ? P.names(a).join('\u001f') === P.names(b).join('\u001f') : JSON.stringify(a) === JSON.stringify(b);
+                    var kind = el(f.id).getAttribute('data-pick');
+                    return kind ? pickedNames(kind, a).join('\u001f') === pickedNames(kind, b).join('\u001f') : JSON.stringify(a) === JSON.stringify(b);
                 }
                 var count = fields.filter(function (f) { return !same(f, now[f.id], was[f.id]); }).length;
                 // The Save button stays enabled (Jellyfin's theme hides a disabled one); the text says whether it's needed.
@@ -1437,16 +1444,21 @@
             // ---- Pickers: a setting that lists people or libraries (input[data-pick]) shows the server's own list as
             // buttons to tick, and keeps the names in its text box, which is what gets saved. The box comes back with
             // "Type names instead", and stays the only control when the server's list can't be read. ----
-            var pickSources = { users: null, libraries: null, channels: null }, serverFolders = null, lastStatus = null;
+            var pickSources = { users: null, libraries: null, channels: null, iptvParts: null }, serverFolders = null, lastStatus = null;
             var pickWords = {
                 users: { none: 'Nobody selected', one: ' person selected', many: ' people selected', empty: 'This server has no users yet' },
                 libraries: { none: 'No library selected', one: ' library selected', many: ' libraries selected', empty: 'This server has no libraries of its own' },
                 channels: { none: 'No channel selected', one: ' channel selected', many: ' channels selected', empty: 'No live channels yet: tick live folders on the Libraries tab and sync' }
             };
             // The channel settings are read by ';' only; the people and library ones by ',' or ';'.
-            var pickSeparators = { channels: '; ' };
+            // Libraries: AdminOnlyLibraries was read by ';' only before 1.3.22, so ';' keeps an older server reading it right.
+            var pickSeparators = { channels: '; ', libraries: '; ' };
+            var pickSplit = { channels: P.channelNames };
+            function pickedNames(kind, value) { return (pickSplit[kind] || P.names)(value); }
             function renderPicker(input) {
-                var kind = input.getAttribute('data-pick'), source = pickSources[kind], words = pickWords[kind];
+                var kind = input.getAttribute('data-pick'), words = pickWords[kind];
+                // A setting read as parts of names against the IPTV account (data-parts) is offered the account's channels.
+                var source = input.hasAttribute('data-parts') ? pickSources.iptvParts : pickSources[kind];
                 var box = input.parentNode, chips = box.querySelector('.ptl-pick'), foot = box.querySelector('.ptl-pick-foot');
                 if (!chips) {
                     chips = document.createElement('div'); chips.className = 'ptl-pick';
@@ -1467,6 +1479,13 @@
                     find.type = 'search'; find.className = 'ptl-pick-find emby-input'; find.hidden = true;
                     find.setAttribute('aria-label', 'Find in ' + labelOf(input));
                     find.addEventListener('input', function (e) { e.stopPropagation(); renderPicker(input); });
+                    // Enter would submit the form (and save everything); it ticks the one match instead, if there is one.
+                    find.addEventListener('keydown', function (e) {
+                        if (e.key !== 'Enter') { return; }
+                        e.preventDefault();
+                        var shown = Array.prototype.filter.call(chips.querySelectorAll('button:not([hidden])'), function (b) { return b.getAttribute('aria-pressed') === 'false' && !b.disabled; });
+                        if (shown.length === 1) { shown[0].click(); find.value = ''; renderPicker(input); find.focus(); }
+                    });
                     box.insertBefore(find, chips);
                     input.addEventListener('input', function () { renderPicker(input); });
                     input.setAttribute('data-pick-shown', 'false');
@@ -1477,9 +1496,9 @@
                 chips.hidden = false; foot.hidden = false;
                 // A name with a separator in it can't be written in the setting, so it isn't offered.
                 source = source.filter(function (n) { return n && n.trim() && n !== '*' && !/[,;]/.test(n); });
-                var chosen = P.names(input.value), chosenKeys = chosen.map(lower), known = source.map(lower);
+                var chosen = pickedNames(kind, input.value), chosenKeys = chosen.map(P.plain), known = source.map(P.plain);
                 var canAll = input.hasAttribute('data-everyone'), all = canAll && chosen.indexOf('*') >= 0;
-                var unknown = chosen.filter(function (n) { return n !== '*' && known.indexOf(lower(n)) < 0; });
+                var unknown = chosen.filter(function (n) { return n !== '*' && known.indexOf(P.plain(n)) < 0; });
                 // A setting read as parts of names (data-parts) takes a typed part as it is: it isn't missing.
                 var missingText = input.hasAttribute('data-parts') ? ' (part of a name)' : ' (not on this server)';
                 var focused = chips.contains(document.activeElement) ? document.activeElement.getAttribute('data-name') : null;
@@ -1494,9 +1513,9 @@
                     b.disabled = !!off;
                     if (missing) { b.setAttribute('data-unknown', 'true'); }
                     // In a long list, one not ticked shows only when the find box matches it.
-                    if (long && !on && !(query && P.matches(text, query))) { b.hidden = true; }
+                    if (long && !on && name !== '*' && !(query && P.matches(text, query))) { b.hidden = true; }
                     b.addEventListener('click', function () {
-                        input.value = P.toggleName(input.value, name, !on, pickSeparators[kind]);
+                        input.value = P.toggleName(input.value, name, !on, pickSeparators[kind], pickSplit[kind]);
                         renderPicker(input); updateUi();
                     });
                     chips.appendChild(b);
@@ -1504,7 +1523,7 @@
                 }
                 if (canAll) { chip('*', 'Everyone', all, false, false); }
                 // With "Everyone" on, the people are all ticked and can't be changed one by one until it is off.
-                source.forEach(function (name) { chip(name, name, all || chosenKeys.indexOf(lower(name)) >= 0, all, false); });
+                source.forEach(function (name) { chip(name, name, all || chosenKeys.indexOf(P.plain(name)) >= 0, all, false); });
                 unknown.forEach(function (name) { chip(name, name + missingText, true, all, !input.hasAttribute('data-parts')); });
                 var n = chosen.filter(function (c) { return c !== '*'; }).length;
                 foot.firstChild.textContent = all ? 'Everyone' : n ? n + (n === 1 ? words.one : words.many) : (source.length ? words.none : words.empty);
@@ -1533,8 +1552,12 @@
             }
             function loadChannels() {
                 return quiet(function () { return ApiClient.getJSON(ApiClient.getUrl('Portalito/Live/Channels')); }, function (r) {
-                    return r.Channels.map(String);
-                }).then(function (list) { pickSources.channels = list; renderPickers(); });
+                    return { all: r.Channels.map(String), iptv: (r.Iptv || []).map(String) };
+                }).then(function (lists) {
+                    pickSources.channels = lists ? lists.all : null;
+                    pickSources.iptvParts = lists ? lists.iptv : null;
+                    renderPickers();
+                });
             }
             function loadFolders() {
                 return quiet(function () { return ApiClient.getVirtualFolders(); }, function (list) {
@@ -2140,7 +2163,7 @@
                     }
                     chips.push({ text: text, tone: sync.LastResult === 'Failed' ? 'error' : '', tab: null });
                 }
-                // The saved dashboard address, only as a link and only http(s).
+                // The dashboard address as typed on the page, only as a link and only http(s).
                 var dashboard = el('MonitoringUrl').value.trim();
                 if (/^https?:\/\/[^\s]+$/i.test(dashboard)) { chips.push({ text: 'Monitoring \u2197', tone: '', href: dashboard }); }
                 renderChips(chips);

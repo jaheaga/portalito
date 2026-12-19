@@ -67,6 +67,36 @@ public sealed partial class LiveThumbs
     }
 
     /// <summary>
+    /// A feed's name as a part of a name that still matches it (<c>IptvEventChannels</c> matches parts): without feed
+    /// numbers and brackets, and without quality or country words at its end only -- "DAZN ES 1 FHD" is "DAZN ES 1", whose
+    /// <see cref="RecentLibraries.MatchKey"/> is inside the feed's.
+    /// </summary>
+    public static string PartName(string name)
+    {
+        var words = FeedNumber().Replace(name, " ").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        while (words.Count > 0 && RecentLibraries.MatchKey(words[^1]).Trim() is var key && (key.Length == 0 || FeedWords.Contains(key)))
+        {
+            words.RemoveAt(words.Count - 1);
+        }
+
+        return string.Join(' ', words);
+    }
+
+    /// <summary>
+    /// The IPTV account's channels of <paramref name="files"/> as parts of names (<see cref="PartName"/>), once each, A-Z:
+    /// what the settings page offers for <c>IptvEventChannels</c>, which is matched against the IPTV account only.
+    /// </summary>
+    public static IReadOnlyList<string> IptvPartNames(IEnumerable<LiveChannelFile> files)
+        => files
+            .Where(f => f.Iptv)
+            .Select(f => PartName(f.Name))
+            .Where(n => n.Length > 0 && n.IndexOfAny(new[] { ';', ',' }) < 0 && RecentLibraries.MatchKey(n).Length > 0)
+            .GroupBy(RecentLibraries.MatchKey, StringComparer.Ordinal)
+            .Select(g => g.OrderBy(n => n, StringComparer.Ordinal).First())
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>
     /// The channels of <paramref name="files"/> by name, one per <see cref="ChannelKey"/>: the <see cref="DisplayName"/>
     /// most of its feeds share (the shortest on a tie), A-Z. What the settings page offers for the settings that name
     /// channels (<c>LiveThumbChannels</c>, <c>IptvEventChannels</c>). Names with a list separator in them are left out:

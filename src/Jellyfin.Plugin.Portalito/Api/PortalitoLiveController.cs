@@ -57,15 +57,16 @@ public class PortalitoLiveController : ControllerBase
         });
 
     /// <summary>
-    /// The live channels of the "En vivo" libraries by name (<see cref="LiveThumbs.ChannelNames"/>): what the settings
-    /// page's channel pickers offer.
+    /// The live channels of the "En vivo" libraries by name (<see cref="LiveThumbs.ChannelNames"/>), and the IPTV
+    /// account's as parts of names (<see cref="LiveThumbs.IptvPartNames"/>): what the settings page's channel pickers
+    /// offer.
     /// </summary>
     [HttpGet("Channels")]
     public ActionResult<object> Channels()
     {
         var config = Plugin.Instance?.Configuration;
         var files = config is null ? Array.Empty<LiveChannelFile>() : CachedChannels(Recent.RecentLibraries.LiveRoot(config, _paths.DataPath));
-        return Ok(new { Channels = LiveThumbs.ChannelNames(files) });
+        return Ok(new { Channels = LiveThumbs.ChannelNames(files), Iptv = LiveThumbs.IptvPartNames(files) });
     }
 
     private static (DateTime At, string Root, IReadOnlyList<LiveChannelFile> Files) _channels = (DateTime.MinValue, string.Empty, Array.Empty<LiveChannelFile>());

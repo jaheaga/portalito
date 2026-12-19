@@ -338,7 +338,10 @@ public class ConfigPageTests
         Assert.Equal("Ana, Luis", engine.Evaluate("PortalitoConfig.toggleName('Ana, *, Luis', '*', false)").AsString());
         Assert.Equal(string.Empty, engine.Evaluate("PortalitoConfig.toggleName('Ana', 'Ana', false)").AsString());
         // Channel settings are read by ';' only.
-        Assert.Equal("Caracol; RCN; ESPN 2", engine.Evaluate("PortalitoConfig.toggleName('Caracol; RCN', 'ESPN 2', true, '; ')").AsString());
+        Assert.Equal("Caracol; RCN; ESPN 2", engine.Evaluate("PortalitoConfig.toggleName('Caracol; RCN', 'ESPN 2', true, '; ', PortalitoConfig.channelNames)").AsString());
+        // A ',' is part of a channel's name there, and names compare without accents.
+        Assert.Equal("Fox, Sports|RCN", engine.Evaluate("PortalitoConfig.channelNames('Fox, Sports;\\nRCN').join('|')").AsString());
+        Assert.Equal("Fox, Sports", engine.Evaluate("PortalitoConfig.toggleName('Fox, Sports; Telepacifico', 'Telepacífico', false, '; ', PortalitoConfig.channelNames)").AsString());
     }
 
     [Fact]
@@ -385,7 +388,8 @@ public class ConfigPageTests
         Assert.Equal(
             new[] { nameof(PluginConfiguration.IptvEventChannels), nameof(PluginConfiguration.LiveThumbChannels) },
             pickers.Where(p => p.Kind == "channels").Select(p => p.Id).Order());
-        Assert.Contains("var pickSeparators = { channels: '; ' };", Html.Value);
+        // AdminOnlyLibraries was read by ';' only before 1.3.22: the libraries picker writes ';' too.
+        Assert.Contains("var pickSeparators = { channels: '; ', libraries: '; ' };", Html.Value);
         Assert.Equal(
             new[] { nameof(PluginConfiguration.AdminOnlyLibraries), nameof(PluginConfiguration.LocalDuplicateLibraries), nameof(PluginConfiguration.LocalFillLibraries) },
             pickers.Where(p => p.Kind == "libraries").Select(p => p.Id).Order());
