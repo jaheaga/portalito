@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Libraries only administrators see** (`AdminOnlyLibraries`, empty by default). Jellyfin has no working "block this
+  library": a user with "all libraries" sees every one. With names set, every other user gets an explicit list of every
+  library but those, and a user who already has a list only loses them. Applied at start-up, at once when a user is
+  created (measured: 0.5 s, so a new user never sees them), within seconds when a user is edited (an administrator
+  ticking "all libraries" is undone in 2 s), and every hour. A library added to the server later is added to every such
+  list; the plugin's own libraries keep their own rules. Replaces an external script that ran every 5 minutes.
+- **`GET /Portalito/Metrics`**: the plugin's state in Prometheus' text format, for an administrator's API key. Live
+  channels by check state (each with its folder and whether it's a main feed), the portal round, live identities in use,
+  live activity by kind, IPTV stalls by where they went, playback starts with each stage's time and the slow ones, and
+  the portal meter's counts as running totals (the hourly "Portal use:" line still starts over). Nothing is asked of
+  the portal.
+
+### Changed
+
+- **A playback start waits at most 3 s for subtitle files**, not the download's 8 s. What isn't on disk by then is left
+  out of this start and keeps downloading in the background, so the next start has it (a start took 8.4 s on a slow
+  subtitle server).
+
 ## 1.3.20.0 — 2026-12-17
 
 ### Added

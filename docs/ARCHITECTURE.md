@@ -592,6 +592,10 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   match lands on the other one, a movie someone is watching in a library stays as that copy (matched by the TMDB id
   in its `movie.nfo`), rather than being kept beside the new copy -- only when it would keep its folder (same title
   and year, so Jellyfin keeps the item) and the new copy isn't being watched itself.
+- **Metrics** (`GET Portalito/Metrics`, admin key; `Metrics/PortalitoMetrics`): Prometheus text. Gauges are read at
+  scrape time from what's already kept (`LiveCheckStore`, the identity pool; main feeds as `LiveThumbs.MainFeeds`
+  picks them); counters are fed where things are already counted or logged -- `PortalMeter.Add` (also as running totals),
+  `LiveActivity.Add`, the IPTV stall switch, the "Playback start" timing. Never reset; a restart starts them at zero.
 - **Users** (`Users/UserSetup`, an `IHostedService`; `NewUserConsumer` for Jellyfin's `UserCreatedEventArgs`): each
   step once per user, remembered in `portalito/users.json` so later admin changes stay.
   - **New user** (`NewUserSetup`): 20 s after creation (the dashboard saves its access choices right after creating),
@@ -601,6 +605,11 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   - **Web home sections**: a user without saved home sections gets resume, next up, latest, … and the library tiles
     last. They're the web client's "usersettings" display preferences (client `emby`), whose id Jellyfin derives as the
     MD5 of the UTF-16 name (`UserSetup.WebSettingsId`).
+  - **Admin-only libraries** (`AdminOnlyLibraries`, `UserSetup.KeepOut`): not once but every time -- at start-up, at
+    once when a user is created, 2 s after a burst of edits (`UpdatedUserConsumer` for `UserUpdatedEventArgs`; a save
+    that changes nothing ends the loop), and hourly. "All libraries" becomes the list of every other library; a list
+    loses them. Libraries new to the server since the last look (remembered in `users.json`; the first look only
+    records) are added to every list, except the plugin's own (a `portalito-*.txt` marker), which have their own rules.
 - **Matches**: a TMDB title's portal match is cached a week, a miss a day (`DiscoveryBrowser`), so a daily run doesn't
   search the portal again for titles it already placed.
 - **When**: `RecentSyncTask` ("Sincronizar Portalito · Novedades") daily at 4:00 (not at startup: a full run is thousands

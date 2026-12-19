@@ -54,6 +54,9 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
             : container is "mp4" or "m4v" or "mov" ? ProbedAnalyzeDurationMs
             : JellyfinVodTrackProbe.ProbeAnalyzeDurationMs;
 
+    /// <summary>The longest a playback start waits for the title's subtitle files; the rest finish in the background.</summary>
+    internal static readonly TimeSpan SubtitleWait = TimeSpan.FromSeconds(3);
+
     // Playback starts this slow are logged with each stage's time, to tell a slow portal from a slow CDN.
     private static readonly TimeSpan SlowStart = TimeSpan.FromSeconds(5);
 
@@ -483,7 +486,7 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         // Starting before the probe is done is only safe with a runtime from an earlier play: Jellyfin can't cut an HLS
         // playlist for a source with none ("Invalid segment length or runtime ticks (0)", measured locally 2026-12-07).
         var probing = ProbeCachedAsync(contentId, source, _runtimes.TryGet(contentId, out _), cancellationToken);
-        var subtitles = await _subtitles.LocalCopiesAsync(kept?.Subtitles ?? stream?.Subtitles ?? Array.Empty<SubtitleFile>(), cancellationToken).ConfigureAwait(false);
+        var subtitles = await _subtitles.LocalCopiesWithinAsync(kept?.Subtitles ?? stream?.Subtitles ?? Array.Empty<SubtitleFile>(), SubtitleWait, cancellationToken).ConfigureAwait(false);
         var subtitlesTook = System.Diagnostics.Stopwatch.GetElapsedTime(probeStarted);
         var tracks = await probing.ConfigureAwait(false);
         var probeTook = System.Diagnostics.Stopwatch.GetElapsedTime(probeStarted);
@@ -516,6 +519,17 @@ public sealed class PortalitoVodChannel : IChannel, IRequiresMediaInfoCallback, 
         }
 
         var total = System.Diagnostics.Stopwatch.GetElapsedTime(started);
+        var from = kept is null ? "portal" : "disk";
+        Metrics.PortalitoMetrics.Count("portalito_playback_starts_total", ("from", from));
+        Metrics.PortalitoMetrics.Add("portalito_playback_start_seconds_total", total.TotalSeconds, ("from", from));
+        Metrics.PortalitoMetrics.Add("portalito_playback_start_portal_seconds_total", resolved.TotalSeconds, ("from", from));
+        Metrics.PortalitoMetrics.Add("portalito_playback_start_tracks_seconds_total", probeTook.TotalSeconds, ("from", from));
+        Metrics.PortalitoMetrics.Add("portalito_playback_start_subtitles_seconds_total", subtitlesTook.TotalSeconds, ("from", from));
+        if (total >= SlowStart)
+        {
+            Metrics.PortalitoMetrics.Count("portalito_playback_starts_slow_total", ("from", from));
+        }
+
         _logger.Log(
             total >= SlowStart ? LogLevel.Information : LogLevel.Debug,
             "Playback start: {Item} took {Total:0.0} s (" + (kept is null ? "portal" : "on disk, portal") + " {Portal:0.0} s, tracks {Tracks:0.0} s{Cached}, subtitles {Subtitles:0.0} s)",
