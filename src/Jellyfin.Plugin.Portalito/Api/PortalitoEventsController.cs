@@ -44,6 +44,9 @@ public sealed record EventRequest
     public EventArt? Art { get; init; }
 }
 
+/// <summary>A channel an event can go on: its item, name, library, and whether it's a Live TV channel (owner-only on most servers).</summary>
+public sealed record EventChannel(Guid Id, string Name, string Library, bool LiveTv);
+
 /// <summary>
 /// The featured events (<see cref="FeaturedEvents"/>), for administrators: list, add or change (the picture is made and
 /// the channel checked right then), remove, send the notice now, and see the picture. Nothing here runs a library sync;
@@ -183,6 +186,31 @@ public class PortalitoEventsController : ControllerBase
         => _events.Get(id) is { } featured && (soon ? _events.ImagePaths(featured).LastOrDefault() : _events.ImagePath(featured)) is { } path && System.IO.File.Exists(path)
             ? PhysicalFile(path, "image/jpeg")
             : NotFound();
+
+    /// <summary>
+    /// The channels an event can go on, for the "Sports" page: every channel of an "En vivo" library (everyone sees
+    /// those), with its library, then Live TV's channels (only people with Live TV access see those), by name.
+    /// </summary>
+    [HttpGet("Channels")]
+    public ActionResult<IEnumerable<EventChannel>> Channels()
+    {
+        var libraries = _library.GetVirtualFolders()
+            .SelectMany(f => (f.Locations ?? Array.Empty<string>()).Select(l => (Path: l.TrimEnd(Path.DirectorySeparatorChar), f.Name)))
+            .Where(l => l.Path.Length > 0)
+            .ToList();
+        string Library(string? path) => path is { Length: > 0 }
+            ? libraries.Where(l => path.StartsWith(l.Path + Path.DirectorySeparatorChar, StringComparison.Ordinal)).OrderByDescending(l => l.Path.Length).Select(l => l.Name).FirstOrDefault() ?? string.Empty
+            : string.Empty;
+
+        var copies = _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.Video } })
+            .Where(IsLiveCopy)
+            .Select(i => new EventChannel(i.Id, i.Name ?? string.Empty, Library(i.Path), false))
+            .OrderBy(c => c.Library, StringComparer.CurrentCultureIgnoreCase).ThenBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase);
+        var liveTv = _library.GetItemList(new InternalItemsQuery { IncludeItemTypes = new[] { BaseItemKind.TvChannel } })
+            .Select(i => new EventChannel(i.Id, i.Name ?? string.Empty, "Live TV", true))
+            .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase);
+        return Ok(copies.Concat(liveTv).Where(c => c.Name.Length > 0).ToList());
+    }
 
     /// <summary>The item <paramref name="id"/>, when it's a live channel: Live TV's, or one in an "En vivo" library.</summary>
     private BaseItem? ById(Guid id)
