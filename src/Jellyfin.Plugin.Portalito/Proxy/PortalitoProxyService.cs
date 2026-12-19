@@ -178,7 +178,7 @@ public sealed partial class PortalitoProxyService
                         {
                             // Counted by the daily check, with the panel's restarts below.
                             Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(_logger, "live/{Channel}: the CDN shifted its segment numbers by {Shift}; kept steady", channel, -sequencer.LastShift);
-                            Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, channel, $"el CDN corrió la numeración {-sequencer.LastShift}; se mantuvo");
+                            Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, channel, $"the CDN shifted the numbering by {-sequencer.LastShift}; kept steady");
                         }
 
                         var body = HlsRewriter.Rewrite(numbered, finalUri, url => _signer.SegmentUrl(channel, url, SegmentUrlValidity));
@@ -889,7 +889,7 @@ public sealed partial class PortalitoProxyService
                         if (!numbers.Forced)
                         {
                             Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(_logger, "xlive/{Id}: the IPTV panel restarted the channel; its segment numbers carry on", StreamIdOf(channel ?? uri.AbsoluteUri));
-                            Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, "x" + StreamIdOf(channel ?? uri.AbsoluteUri), "el panel IPTV reinició el canal; la numeración sigue");
+                            Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, "x" + StreamIdOf(channel ?? uri.AbsoluteUri), "the IPTV panel restarted the channel; numbering kept");
                         }
 
 

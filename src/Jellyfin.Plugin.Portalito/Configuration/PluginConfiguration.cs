@@ -596,6 +596,20 @@ public class PluginConfiguration : BasePluginConfiguration
     public string AdminOnlyLibraries { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>, any case) who may be watching while the
+    /// server is restarted: <c>GET /Portalito/Admin/Quiet</c> says the server is quiet when nobody else is playing
+    /// anything. The plugin restarts nothing itself; the operator's restart and update scripts ask. Empty by default
+    /// (quiet means nobody is watching).
+    /// </summary>
+    public string RestartAllowedUsers { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets the address of a monitoring dashboard for this server (for example a Grafana dashboard). The settings
+    /// page's status strip links to it. Only shown, never fetched. Empty by default (no link).
+    /// </summary>
+    public string MonitoringUrl { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the built-in home-screen libraries switched off, as their keys (<see cref="Recent.LibraryPresets"/>),
     /// comma-separated. Empty (the default) keeps every one, so a library added in a later version arrives switched on.
     /// A library switched off is removed on save, with its files.

@@ -72,4 +72,12 @@ public sealed class AdminOnlyLibrariesTests
         Assert.False(UserSetup.KeepOut(user, new HashSet<Guid>(), Libraries, Array.Empty<Guid>()));
         Assert.True(user.HasPermission(PermissionKind.EnableAllFolders));
     }
+
+    [Fact]
+    public void Admin_only_names_are_read_by_semicolon_comma_or_line()
+    {
+        Assert.Equal(new[] { "Movies 4K", "TV Shows 4K", "One Pace" }, UserSetup.AdminOnlyNames("Movies 4K;TV Shows 4K, One Pace"));
+        Assert.Equal(new[] { "A", "B" }, UserSetup.AdminOnlyNames(" A \n B ;"));
+        Assert.Empty(UserSetup.AdminOnlyNames(null));
+    }
 }

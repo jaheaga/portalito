@@ -22,6 +22,48 @@ public sealed class LiveThumbsTests
         Assert.Equal(key, LiveThumbs.ChannelKey(name));
     }
 
+    [Theory]
+    [InlineData("CARACOL COL FHD", "CARACOL")]
+    [InlineData("Caracol HD2", "Caracol HD2")]
+    [InlineData("LA LIGA TV · FHD #3", "LA LIGA TV")]
+    [InlineData("ESPN 2 · AR HD (backup)", "ESPN 2")]
+    [InlineData("Win Sports+ COL HD", "Win Sports+")]
+    public void A_feeds_name_as_written_drops_quality_country_and_feed_number(string name, string shown)
+    {
+        Assert.Equal(shown, LiveThumbs.DisplayName(name));
+        Assert.Equal(LiveThumbs.ChannelKey(name), LiveThumbs.ChannelKey(shown));
+    }
+
+    [Fact]
+    public void The_channel_picker_offers_each_channel_once_by_its_most_common_name()
+    {
+        var files = new[]
+        {
+            Feed("a", "Caracol HD"), Feed("b", "Caracol COL FHD"), Feed("c", "CARACOL HD #2"),
+            Feed("d", "ESPN 2 · AR HD", "iptv_x"), Feed("e", "ESPN 2 · HD", "iptv_x"),
+            Feed("f", "Fox; Sports"), Feed("g", "· HD"),
+        };
+
+        Assert.Equal(new[] { "Caracol", "ESPN 2" }, LiveThumbs.ChannelNames(files));
+    }
+
+    [Fact]
+    public void The_event_channel_picker_offers_iptv_channels_as_parts_that_still_match()
+    {
+        var files = new[]
+        {
+            Feed("p", "Caracol HD"), Feed("x1", "DAZN ES 1 FHD", "iptv_x"), Feed("x2", "DAZN ES 1 HD #2", "iptv_x"),
+            Feed("x3", "LA LIGA TV · FHD", "iptv_y"),
+        };
+
+        var parts = LiveThumbs.IptvPartNames(files);
+
+        Assert.Equal(new[] { "DAZN ES 1", "LA LIGA TV" }, parts);
+        // Each part still gathers the feed it came from.
+        Assert.True(Recent.RecentLibraries.IsEventChannel("DAZN ES 1 FHD", new[] { Recent.RecentLibraries.MatchKey(parts[0]) }));
+        Assert.True(Recent.RecentLibraries.IsEventChannel("LA LIGA TV · FHD", new[] { Recent.RecentLibraries.MatchKey(parts[1]) }));
+    }
+
     [Fact]
     public void Each_named_channel_gets_one_main_feed_the_portals_full_hd_one_that_works()
     {

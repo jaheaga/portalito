@@ -6,6 +6,7 @@ using MediaBrowser.Common.Api;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Session;
 using MediaBrowser.Model.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -33,6 +34,7 @@ public class PortalitoAdminController : ControllerBase
 
     private readonly IPortalitoServicesProvider _services;
     private readonly IUserManager _users;
+    private readonly ISessionManager _sessions;
 
     // The channel's "TV en vivo" folders, for the live-library checkboxes: they change rarely and the page asks often.
     private static volatile LiveFolderList? _liveFolders;
@@ -50,8 +52,9 @@ public class PortalitoAdminController : ControllerBase
     private readonly Cache.VodCacheStore _vodCache;
     private readonly Channels.SubtitleFileCache _subtitles;
 
-    public PortalitoAdminController(ConnectionTester tester, ITaskManager tasks, ILibraryManager library, IApplicationPaths paths, LibraryCleaner cleaner, IPortalitoServicesProvider services, IUserManager users, Cache.VodCacheStore vodCache, Channels.SubtitleFileCache subtitles)
+    public PortalitoAdminController(ConnectionTester tester, ITaskManager tasks, ILibraryManager library, IApplicationPaths paths, LibraryCleaner cleaner, IPortalitoServicesProvider services, IUserManager users, Cache.VodCacheStore vodCache, Channels.SubtitleFileCache subtitles, ISessionManager sessions)
     {
+        _sessions = sessions;
         _subtitles = subtitles;
         _vodCache = vodCache;
         _users = users;
@@ -121,6 +124,34 @@ public class PortalitoAdminController : ControllerBase
                 worker.LastExecutionResult?.Status.ToString(),
                 NextDaily(worker.Triggers, DateTime.Now));
         return Ok(new PortalitoStatus(_lastTest, libraries, sync, await LiveFolderNamesAsync(cancellationToken).ConfigureAwait(false), WithoutAccess().Select(u => u.Username).ToList(), await IptvLiveFoldersAsync(cancellationToken).ConfigureAwait(false)));
+    }
+
+    /// <summary>
+    /// Whether the server can be restarted without cutting anyone off: who is playing something (sessions active in the
+    /// last 5 minutes, as the dashboard counts them), and who of them isn't in <c>RestartAllowedUsers</c>. Quiet when
+    /// that second list is empty. For the operator's restart and update scripts; nothing here restarts anything.
+    /// </summary>
+    [HttpGet("Quiet")]
+    public ActionResult<QuietStatus> Quiet()
+    {
+        var since = DateTime.UtcNow.AddMinutes(-5);
+        var watching = _sessions.Sessions
+            .Where(s => s.NowPlayingItem is not null && s.LastActivityDate >= since && !string.IsNullOrEmpty(s.UserName))
+            .Select(s => s.UserName);
+        return Ok(QuietCheck(watching, Plugin.Instance?.Configuration.RestartAllowedUsers));
+    }
+
+    /// <summary>
+    /// The people in <paramref name="watching"/> (once each, A-Z) and those of them not named in
+    /// <paramref name="allowed"/> (<c>,</c> or <c>;</c> separated, any case).
+    /// </summary>
+    public static QuietStatus QuietCheck(IEnumerable<string> watching, string? allowed)
+    {
+        var ok = (allowed ?? string.Empty).Split(new[] { ',', ';' }, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var people = watching.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        var others = people.Where(p => !ok.Contains(p)).ToList();
+        return new QuietStatus(others.Count == 0, people, others);
     }
 
     /// <summary>
@@ -386,6 +417,9 @@ public class PortalitoAdminController : ControllerBase
 
 /// <summary>The last connection test: when (UTC) and its worst outcome (<c>ok</c>, <c>warning</c>, <c>error</c>).</summary>
 public sealed record TestSummary(DateTime At, string Status);
+
+/// <summary>Whether a restart cuts nobody off (<see cref="PortalitoAdminController.Quiet"/>): who is watching, and who of them may not be.</summary>
+public sealed record QuietStatus(bool Quiet, IReadOnlyList<string> Watching, IReadOnlyList<string> Others);
 
 /// <summary>One home-screen library for the config page (see <see cref="PlannedLibrary"/>), with its title count when it exists.</summary>
 public sealed record LibraryStatus(string Key, string Name, string Group, bool Enabled, bool Active, string? Problem, bool Exists, int? Items);

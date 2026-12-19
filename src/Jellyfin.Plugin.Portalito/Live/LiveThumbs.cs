@@ -55,6 +55,67 @@ public sealed partial class LiveThumbs
     }
 
     /// <summary>
+    /// A feed's name as people would write the channel's: without feed numbers ("#2"), brackets, and quality or country
+    /// words, case and accents kept -- "Caracol COL FHD" is "Caracol". Its <see cref="ChannelKey"/> is the feed's.
+    /// </summary>
+    public static string DisplayName(string name)
+    {
+        var words = FeedNumber().Replace(name, " ")
+            .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(w => RecentLibraries.MatchKey(w).Trim() is { Length: > 0 } key && !FeedWords.Contains(key));
+        return string.Join(' ', words);
+    }
+
+    /// <summary>
+    /// A feed's name as a part of a name that still matches it (<c>IptvEventChannels</c> matches parts): without feed
+    /// numbers and brackets, and without quality or country words at its end only -- "DAZN ES 1 FHD" is "DAZN ES 1", whose
+    /// <see cref="RecentLibraries.MatchKey"/> is inside the feed's.
+    /// </summary>
+    public static string PartName(string name)
+    {
+        var words = FeedNumber().Replace(name, " ").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        while (words.Count > 0 && RecentLibraries.MatchKey(words[^1]).Trim() is var key && (key.Length == 0 || FeedWords.Contains(key)))
+        {
+            words.RemoveAt(words.Count - 1);
+        }
+
+        return string.Join(' ', words);
+    }
+
+    /// <summary>
+    /// The IPTV account's channels of <paramref name="files"/> as parts of names (<see cref="PartName"/>), once each, A-Z:
+    /// what the settings page offers for <c>IptvEventChannels</c>, which is matched against the IPTV account only.
+    /// </summary>
+    public static IReadOnlyList<string> IptvPartNames(IEnumerable<LiveChannelFile> files)
+        => files
+            .Where(f => f.Iptv)
+            .Select(f => PartName(f.Name))
+            .Where(n => n.Length > 0 && n.IndexOfAny(new[] { ';', ',' }) < 0 && RecentLibraries.MatchKey(n).Length > 0)
+            .GroupBy(RecentLibraries.MatchKey, StringComparer.Ordinal)
+            .Select(g => g.OrderBy(n => n, StringComparer.Ordinal).First())
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>
+    /// The channels of <paramref name="files"/> by name, one per <see cref="ChannelKey"/>: the <see cref="DisplayName"/>
+    /// most of its feeds share (the shortest on a tie), A-Z. What the settings page offers for the settings that name
+    /// channels (<c>LiveThumbChannels</c>, <c>IptvEventChannels</c>). Names with a list separator in them are left out:
+    /// they can't be written in those settings.
+    /// </summary>
+    public static IReadOnlyList<string> ChannelNames(IEnumerable<LiveChannelFile> files)
+        => files
+            .Select(f => DisplayName(f.Name))
+            .Where(n => n.Length > 0 && n.IndexOfAny(new[] { ';', ',' }) < 0 && ChannelKey(n).Trim().Length > 0)
+            .GroupBy(ChannelKey, StringComparer.Ordinal)
+            .Select(g => g.GroupBy(n => n, StringComparer.Ordinal)
+                .OrderByDescending(v => v.Count())
+                .ThenBy(v => v.Key.Length)
+                .ThenBy(v => v.Key, StringComparer.Ordinal)
+                .First().Key)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    /// <summary>
     /// The main feed of each channel named in <paramref name="configured"/> (parsed like <c>IptvEventChannels</c>): of the
     /// feeds whose <see cref="ChannelKey"/> is the name's, the first by these, in order -- not failing its checks, the
     /// portal's before the IPTV account's, one without a feed number ("#2") before one with, the plain one before another

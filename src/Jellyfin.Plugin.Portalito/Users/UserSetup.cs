@@ -354,9 +354,16 @@ public sealed class UserSetup : IHostedService
     /// the plugin's own: they carry a <c>portalito-*.txt</c> marker and decide by themselves who gets them); null when
     /// <c>AdminOnlyLibraries</c> is empty. The first look only remembers what's there: nothing is added to anyone's list.
     /// </summary>
+    /// <summary>
+    /// The names in <c>AdminOnlyLibraries</c>: separated by <c>;</c>, <c>,</c> or new lines, as the settings page's library
+    /// picker and the other library settings write them.
+    /// </summary>
+    public static string[] AdminOnlyNames(string? configured)
+        => (configured ?? string.Empty).Split(new[] { ';', ',', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     private (HashSet<Guid> Private, IReadOnlyList<Guid> Libraries, IReadOnlyList<Guid> Added)? AdminOnly(PluginConfiguration config, Store store)
     {
-        var names = config.AdminOnlyLibraries.Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var names = AdminOnlyNames(config.AdminOnlyLibraries);
         if (names.Length == 0 && !store.KeptOut)
         {
             return null;

@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.3.22.0 — 2026-12-19
+
+### Changed
+
+- **The settings page is reorganised, with no stored value changed.** A new **Live** tab replaces the Channel and IPTV
+  tabs: how the IPTV account is used, the important channels, live playback (direct live TV in Wholphin, the bitrate
+  cap), the channel image and TV guide, and a link to "Live now". The IPTV account's credentials moved to Connection,
+  next to the other accounts; the Destacado rows moved to Libraries, next to the custom libraries that use the same
+  lines. Playback's "By app" and "Subtitles" cards are one, "By app and person". The "Destacados" banner and the
+  Destacado rows say which is which. About 20 fields that had no help text have it.
+- **Channel pickers.** "Main channels" (`LiveThumbChannels`) and the event channels (`IptvEventChannels`) offer the
+  server's live channels as chips to tick, one per channel whatever its feeds (`GET /Portalito/Live/Channels`), and
+  keep writing `;`-separated names. The event channels offer the IPTV account's channels, as parts of names that still
+  match them; a typed part stays, marked as such. Long lists show what is ticked and a box to find the rest.
+- **"Live now" is in English** (it was "En vivo ahora"), like the rest of the administration pages, and so are the live
+  activity and check messages it shows. The family's rows keep their Spanish names.
+
+### Added
+
+- **May be watching during a restart** (`RestartAllowedUsers`, empty by default) and **`GET /Portalito/Admin/Quiet`**:
+  who is playing something and who of them isn't in that list; quiet when nobody else is. For the operator's own
+  restart and update scripts; the plugin restarts nothing.
+- **Monitoring dashboard** (`MonitoringUrl`, empty by default): the status strip links to it.
+
+### Fixed
+
+- **`AdminOnlyLibraries` is also read by `,`.** The page's library picker wrote names separated by `, `, which the server
+  read as one library name that matched nothing, so no library was kept from anyone. The server now splits on `,` too,
+  and the picker writes `;`.
+
 ## 1.3.21.0 — 2026-12-18
 
 ### Added

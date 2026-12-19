@@ -104,12 +104,12 @@ public sealed class LiveChecker
 
             if (segments.Count == 0)
             {
-                return new LiveCheckResult(LiveCheckOutcome.Fails, "la lista no tiene segmentos");
+                return new LiveCheckResult(LiveCheckOutcome.Fails, "the playlist has no segments");
             }
 
             if (Ended(media.Text))
             {
-                return new LiveCheckResult(LiveCheckOutcome.Fails, "la lista terminó (no es en vivo)");
+                return new LiveCheckResult(LiveCheckOutcome.Fails, "the playlist ended (not live)");
             }
 
             var (bytes, segmentFailure) = await GetStartAsync(segments[^1], segmentBytes, cancellationToken).ConfigureAwait(false);
@@ -119,13 +119,13 @@ public sealed class LiveChecker
             }
 
             var content = Inspect(bytes);
-            return !content.HasTables ? new LiveCheckResult(LiveCheckOutcome.Fails, "el segmento no es MPEG-TS")
-                : !content.HasVideo ? new LiveCheckResult(LiveCheckOutcome.Fails, "el segmento no trae video")
+            return !content.HasTables ? new LiveCheckResult(LiveCheckOutcome.Fails, "the segment is not MPEG-TS")
+                : !content.HasVideo ? new LiveCheckResult(LiveCheckOutcome.Fails, "the segment has no video")
                 : LiveCheckResult.Working(TsAvSkew.Measure(bytes)) with { Segment = bytes };
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return new LiveCheckResult(LiveCheckOutcome.Unknown, ex is TaskCanceledException ? "no contestó a tiempo" : "error de red: " + ex.Message);
+            return new LiveCheckResult(LiveCheckOutcome.Unknown, ex is TaskCanceledException ? "no answer in time" : "network error: " + ex.Message);
         }
     }
 
@@ -136,11 +136,11 @@ public sealed class LiveChecker
     public static LiveCheckResult FromStatus(HttpStatusCode status, bool definite = false)
         => status switch
         {
-            HttpStatusCode.NotFound or HttpStatusCode.Gone => new LiveCheckResult(definite ? LiveCheckOutcome.Gone : LiveCheckOutcome.Fails, "no existe (" + (int)status + ")"),
+            HttpStatusCode.NotFound or HttpStatusCode.Gone => new LiveCheckResult(definite ? LiveCheckOutcome.Gone : LiveCheckOutcome.Fails, "not found (" + (int)status + ")"),
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable
-                => new LiveCheckResult(LiveCheckOutcome.Unknown, "rechazado u ocupado (" + (int)status + ")"),
-            HttpStatusCode.Conflict => new LiveCheckResult(LiveCheckOutcome.Unknown, "licencia en uso en otro lado (409)"),
-            _ => new LiveCheckResult(LiveCheckOutcome.Fails, "respondió " + (int)status),
+                => new LiveCheckResult(LiveCheckOutcome.Unknown, "refused or busy (" + (int)status + ")"),
+            HttpStatusCode.Conflict => new LiveCheckResult(LiveCheckOutcome.Unknown, "license in use elsewhere (409)"),
+            _ => new LiveCheckResult(LiveCheckOutcome.Fails, "answered " + (int)status),
         };
 
     /// <summary>The variant playlists a master playlist lists, in its order; empty for a media playlist.</summary>
@@ -259,6 +259,6 @@ public sealed class LiveChecker
             read += got;
         }
 
-        return read == 0 ? (null, new LiveCheckResult(LiveCheckOutcome.Fails, "el segmento llegó vacío")) : (buffer[..read], null);
+        return read == 0 ? (null, new LiveCheckResult(LiveCheckOutcome.Fails, "the segment came empty")) : (buffer[..read], null);
     }
 }
