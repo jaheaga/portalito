@@ -47,6 +47,10 @@
         #PortalitoConfigPage .ptl-chip { display: inline-flex; align-items: center; gap: .45rem; padding: .35rem .75rem; border-radius: 999px;
             border: 1px solid var(--ptl-line); background: var(--ptl-fill); font-family: inherit; font-size: .9em; line-height: 1.3; color: inherit; }
         #PortalitoConfigPage button.ptl-chip { cursor: pointer; }
+        #PortalitoConfigPage .ptl-pick-find { width: 100%; max-width: 22rem; margin: .25rem 0 .5rem; }
+        #PortalitoConfigPage a.ptl-chip { color: inherit; text-decoration: none; cursor: pointer; }
+        #PortalitoConfigPage a.ptl-chip:hover { background: var(--ptl-fill-strong); }
+        #PortalitoConfigPage .ptl-pagelink { display: inline-flex; align-items: center; gap: .45rem; text-decoration: none; }
         #PortalitoConfigPage button.ptl-chip:hover { background: var(--ptl-fill-strong); }
         #PortalitoConfigPage [data-tone="ok"] { --ptl-tone: var(--ptl-ok); }
         #PortalitoConfigPage [data-tone="warning"] { --ptl-tone: var(--ptl-warn); }
@@ -204,9 +208,8 @@
                 <button type="button" class="ptl-tab" role="tab" id="ptl-tab-connection" aria-controls="ptl-panel-connection" data-tab="connection"><span class="material-icons link" aria-hidden="true"></span><span>Connection</span></button>
                 <button type="button" class="ptl-tab" role="tab" id="ptl-tab-home" aria-controls="ptl-panel-home" data-tab="home"><span class="material-icons home" aria-hidden="true"></span><span>Home screen</span></button>
                 <button type="button" class="ptl-tab" role="tab" id="ptl-tab-libraries" aria-controls="ptl-panel-libraries" data-tab="libraries"><span class="material-icons video_library" aria-hidden="true"></span><span>Libraries</span></button>
+                <button type="button" class="ptl-tab" role="tab" id="ptl-tab-live" aria-controls="ptl-panel-live" data-tab="live"><span class="material-icons live_tv" aria-hidden="true"></span><span>Live</span></button>
                 <button type="button" class="ptl-tab" role="tab" id="ptl-tab-playback" aria-controls="ptl-panel-playback" data-tab="playback"><span class="material-icons play_circle_outline" aria-hidden="true"></span><span>Playback</span></button>
-                <button type="button" class="ptl-tab" role="tab" id="ptl-tab-channel" aria-controls="ptl-panel-channel" data-tab="channel"><span class="material-icons live_tv" aria-hidden="true"></span><span>Channel</span></button>
-                <button type="button" class="ptl-tab" role="tab" id="ptl-tab-iptv" aria-controls="ptl-panel-iptv" data-tab="iptv"><span class="material-icons router" aria-hidden="true"></span><span>IPTV</span></button>
                 <button type="button" class="ptl-tab" role="tab" id="ptl-tab-server" aria-controls="ptl-panel-server" data-tab="server"><span class="material-icons settings" aria-hidden="true"></span><span>Users &amp; server</span></button>
             </div>
 
@@ -236,11 +239,13 @@
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused ptl-required" for="AppId">App id</label>
-                                <input id="AppId" type="text" is="emby-input" autocomplete="off" aria-required="true" />
+                                <input id="AppId" type="text" is="emby-input" autocomplete="off" aria-required="true" aria-describedby="AppId-desc" />
+                                <div class="fieldDescription" id="AppId-desc">The app id the portal&rsquo;s own app sends; it also goes to the CDN.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused ptl-required" for="ApkVersion">APK version</label>
-                                <input id="ApkVersion" type="text" is="emby-input" autocomplete="off" aria-required="true" />
+                                <input id="ApkVersion" type="text" is="emby-input" autocomplete="off" aria-required="true" aria-describedby="ApkVersion-desc" />
+                                <div class="fieldDescription" id="ApkVersion-desc">The version of the portal&rsquo;s app to present as. A newer one may be needed after the portal updates its app.</div>
                             </div>
                         </div>
                     </section>
@@ -258,7 +263,8 @@
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="AccountPassword">Account password</label>
-                                <input id="AccountPassword" type="password" is="emby-input" autocomplete="new-password" />
+                                <input id="AccountPassword" type="password" is="emby-input" autocomplete="new-password" aria-describedby="AccountPassword-desc" />
+                                <div class="fieldDescription" id="AccountPassword-desc">The password of the account above. Kept on this server only.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="DeviceSn">Device serial</label>
@@ -297,6 +303,31 @@
                         </div>
                     </section>
 
+                    <section class="ptl-card">
+                        <header class="ptl-card-head">
+                            <span class="material-icons router" aria-hidden="true"></span>
+                            <div><h3>IPTV account</h3><p>Optional second source (Xtream Codes). Leave empty if you don&rsquo;t have one; how it is used is on the Live tab.</p></div>
+                        </header>
+                        <div class="ptl-card-body">
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="XtreamBaseUrl">IPTV server URL</label>
+                                <input id="XtreamBaseUrl" type="url" is="emby-input" placeholder="e.g. http://host:8080" autocomplete="off" aria-describedby="XtreamBaseUrl-desc XtreamBaseUrl-error" />
+                                <div class="fieldDescription" id="XtreamBaseUrl-desc">The Xtream panel address, scheme and port included.</div>
+                                <div class="ptl-error" id="XtreamBaseUrl-error"></div>
+                            </div>
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="XtreamUsername">IPTV username</label>
+                                <input id="XtreamUsername" type="text" is="emby-input" autocomplete="off" aria-describedby="XtreamUsername-desc" />
+                                <div class="fieldDescription" id="XtreamUsername-desc">The account&rsquo;s user name on that server.</div>
+                            </div>
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="XtreamPassword">IPTV password</label>
+                                <input id="XtreamPassword" type="password" is="emby-input" autocomplete="new-password" aria-describedby="XtreamPassword-desc" />
+                                <div class="fieldDescription" id="XtreamPassword-desc">Kept on this server only: streams go through Portalito, so apps never see it.</div>
+                            </div>
+                        </div>
+                    </section>
+
                     <h3 class="ptl-subhead">Advanced</h3>
 
                     <details class="ptl-more">
@@ -304,15 +335,18 @@
                         <div class="ptl-more-body">
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="DeviceDrmId">Device DRM id</label>
-                                <input id="DeviceDrmId" type="text" is="emby-input" autocomplete="off" />
+                                <input id="DeviceDrmId" type="text" is="emby-input" autocomplete="off" aria-describedby="DeviceDrmId-desc" />
+                                <div class="fieldDescription" id="DeviceDrmId-desc">Optional; the portal accepts it empty.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="DeviceToken">Device token</label>
-                                <input id="DeviceToken" type="password" is="emby-input" autocomplete="new-password" />
+                                <input id="DeviceToken" type="password" is="emby-input" autocomplete="new-password" aria-describedby="DeviceToken-desc" />
+                                <div class="fieldDescription" id="DeviceToken-desc">Optional; the portal accepts it empty.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="DeviceReserve1">Device reserve1</label>
-                                <input id="DeviceReserve1" type="text" is="emby-input" autocomplete="off" />
+                                <input id="DeviceReserve1" type="text" is="emby-input" autocomplete="off" aria-describedby="DeviceReserve1-desc" />
+                                <div class="fieldDescription" id="DeviceReserve1-desc">Optional; the portal accepts it empty.</div>
                             </div>
                         </div>
                     </details>
@@ -328,19 +362,23 @@
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="PortalCode">Portal code</label>
-                                <input id="PortalCode" type="text" is="emby-input" autocomplete="off" />
+                                <input id="PortalCode" type="text" is="emby-input" autocomplete="off" aria-describedby="PortalCode-desc" />
+                                <div class="fieldDescription" id="PortalCode-desc">The portal code the requests carry.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="ApiBasePath">API base path</label>
-                                <input id="ApiBasePath" type="text" is="emby-input" placeholder="e.g. /api/core/" autocomplete="off" />
+                                <input id="ApiBasePath" type="text" is="emby-input" placeholder="e.g. /api/core/" autocomplete="off" aria-describedby="ApiBasePath-desc" />
+                                <div class="fieldDescription" id="ApiBasePath-desc">The path in front of every API call on each host.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="PortalApkVer">apkVer header</label>
-                                <input id="PortalApkVer" type="text" is="emby-input" autocomplete="off" />
+                                <input id="PortalApkVer" type="text" is="emby-input" autocomplete="off" aria-describedby="PortalApkVer-desc" />
+                                <div class="fieldDescription" id="PortalApkVer-desc">The apkVer header, which can differ from the APK version above.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="PortalSpkgVer">spkgVer / sysVersion</label>
-                                <input id="PortalSpkgVer" type="text" is="emby-input" autocomplete="off" />
+                                <input id="PortalSpkgVer" type="text" is="emby-input" autocomplete="off" aria-describedby="PortalSpkgVer-desc" />
+                                <div class="fieldDescription" id="PortalSpkgVer-desc">The spkgVer header, also sent as the system version.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="RequestSignSecret">Request signature secret</label>
@@ -349,7 +387,8 @@
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="LoginPasswordSalt">Login password salt</label>
-                                <input id="LoginPasswordSalt" type="password" is="emby-input" autocomplete="new-password" />
+                                <input id="LoginPasswordSalt" type="password" is="emby-input" autocomplete="new-password" aria-describedby="LoginPasswordSalt-desc" />
+                                <div class="fieldDescription" id="LoginPasswordSalt-desc">Added to the password before it is hashed at sign-in. Needed only with an account.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="SnTokenSalt">snToken salt</label>
@@ -358,19 +397,23 @@
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="PortalUserAgent">Portal API User-Agent</label>
-                                <input id="PortalUserAgent" type="text" is="emby-input" autocomplete="off" />
+                                <input id="PortalUserAgent" type="text" is="emby-input" autocomplete="off" aria-describedby="PortalUserAgent-desc" />
+                                <div class="fieldDescription" id="PortalUserAgent-desc">The User-Agent of calls to the portal&rsquo;s API. Empty uses a generic one.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="CdnUserAgent">CDN User-Agent</label>
-                                <input id="CdnUserAgent" type="text" is="emby-input" autocomplete="off" />
+                                <input id="CdnUserAgent" type="text" is="emby-input" autocomplete="off" aria-describedby="CdnUserAgent-desc" />
+                                <div class="fieldDescription" id="CdnUserAgent-desc">The User-Agent of stream requests to the CDN. Empty uses a generic one.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="LiveColumnCode">Live column code</label>
-                                <input id="LiveColumnCode" type="text" is="emby-input" autocomplete="off" />
+                                <input id="LiveColumnCode" type="text" is="emby-input" autocomplete="off" aria-describedby="LiveColumnCode-desc" />
+                                <div class="fieldDescription" id="LiveColumnCode-desc">The column whose children are the live TV categories.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="AllChannelsColumnId">All-channels column id</label>
-                                <input id="AllChannelsColumnId" type="text" is="emby-input" autocomplete="off" />
+                                <input id="AllChannelsColumnId" type="text" is="emby-input" autocomplete="off" aria-describedby="AllChannelsColumnId-desc" />
+                                <div class="fieldDescription" id="AllChannelsColumnId-desc">Optional: a live column that lists every channel.</div>
                             </div>
                         </div>
                     </details>
@@ -414,19 +457,23 @@
                             <div class="fieldDescription ptl-lead">How live streams are signed for your portal's CDN. Leave blank unless your portal requires it; a wrong value only shows up as live streams that won't play.</div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="ContentAuthMethod">Sign method name</label>
-                                <input id="ContentAuthMethod" type="text" is="emby-input" autocomplete="off" />
+                                <input id="ContentAuthMethod" type="text" is="emby-input" autocomplete="off" aria-describedby="ContentAuthMethod-desc" />
+                                <div class="fieldDescription" id="ContentAuthMethod-desc">The signing method name the CDN expects.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="ContentAuthSaltHex">Sign salt (hex)</label>
-                                <input id="ContentAuthSaltHex" type="password" is="emby-input" autocomplete="new-password" />
+                                <input id="ContentAuthSaltHex" type="password" is="emby-input" autocomplete="new-password" aria-describedby="ContentAuthSaltHex-desc" />
+                                <div class="fieldDescription" id="ContentAuthSaltHex-desc">The salt for that signature, as hexadecimal.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="ContentAuthMd5Schedule">Non-standard MD5 round-1 schedule</label>
-                                <input id="ContentAuthMd5Schedule" type="text" is="emby-input" placeholder="16 indices; empty = standard MD5" autocomplete="off" />
+                                <input id="ContentAuthMd5Schedule" type="text" is="emby-input" placeholder="16 indices; empty = standard MD5" autocomplete="off" aria-describedby="ContentAuthMd5Schedule-desc" />
+                                <div class="fieldDescription" id="ContentAuthMd5Schedule-desc">Optional: 16 comma-separated indices (a permutation of 0&ndash;15). Empty: standard MD5.</div>
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="ContentAuthMd5KOverrides">Non-standard MD5 K overrides</label>
-                                <input id="ContentAuthMd5KOverrides" type="text" is="emby-input" placeholder="index:hex pairs; empty = standard MD5" autocomplete="off" />
+                                <input id="ContentAuthMd5KOverrides" type="text" is="emby-input" placeholder="index:hex pairs; empty = standard MD5" autocomplete="off" aria-describedby="ContentAuthMd5KOverrides-desc" />
+                                <div class="fieldDescription" id="ContentAuthMd5KOverrides-desc">Optional: replaced constants as <code>index:hex</code> pairs. Empty: standard MD5.</div>
                             </div>
                         </div>
                     </details>
@@ -447,7 +494,7 @@
 
                 <!-- ============================ Home screen ============================ -->
                 <section role="tabpanel" id="ptl-panel-home" aria-labelledby="ptl-tab-home" tabindex="0" hidden>
-                    <p class="ptl-intro ptl-muted">What people see when they open Jellyfin: which rows, in what order, and how they look. Which libraries exist is on the Libraries tab.</p>
+                    <p class="ptl-intro ptl-muted">What people see when they open Jellyfin: which rows, in what order, and how they look. Which libraries exist is on the Libraries tab, and live TV on the Live tab.</p>
 
                     <section class="ptl-card">
                         <header class="ptl-card-head">
@@ -479,16 +526,6 @@
                                 <input id="LiveFirstUsers" type="text" is="emby-input" data-pick="users" aria-describedby="LiveFirstUsers-desc" />
                                 <div class="fieldDescription" id="LiveFirstUsers-desc">For these people the live TV rows (&ldquo;En vivo&rdquo;) come first, ahead of &ldquo;Para ti&rdquo;, instead of last.</div>
                             </div>
-                            <div class="inputContainer ptl-setting">
-                                <label class="inputLabel inputLabelUnfocused" for="IptvEventChannels">IPTV event channels</label>
-                                <input id="IptvEventChannels" type="text" is="emby-input" aria-describedby="IptvEventChannels-desc" />
-                                <div class="fieldDescription" id="IptvEventChannels-desc">Channels of the IPTV account gathered from every category into &ldquo;En vivo &middot; Eventos&rdquo;: parts of their names, separated by <code>;</code>. <span class="ptl-extra">For example <code>LA LIGA TV; DAZN; PARAMOUNT+</code>. Adult categories are never searched. Empty: no such library.</span></div>
-                            </div>
-                            <div class="inputContainer ptl-setting">
-                                <label class="inputLabel inputLabelUnfocused" for="LiveThumbChannels">Live pictures on channel cards</label>
-                                <input id="LiveThumbChannels" type="text" is="emby-input" aria-describedby="LiveThumbChannels-desc" />
-                                <div class="fieldDescription" id="LiveThumbChannels-desc">Channels whose &ldquo;En vivo&rdquo; card shows a frame of what&rsquo;s on, its logo and the programme on now, refreshed every 30 minutes: names separated by <code>;</code>. <span class="ptl-extra">Only each channel&rsquo;s main feed, for example <code>Caracol; RCN; ESPN 2; Win Sports+</code>. Empty: logo cards only.</span></div>
-                            </div>
                             <div class="checkboxContainer checkboxContainer-withDescription ptl-setting">
                                 <label class="emby-checkbox-label">
                                     <input id="RotateRows" type="checkbox" is="emby-checkbox" />
@@ -508,9 +545,9 @@
                             <div class="checkboxContainer checkboxContainer-withDescription ptl-setting">
                                 <label class="emby-checkbox-label">
                                     <input id="FeaturedRow" type="checkbox" is="emby-checkbox" />
-                                    <span>&ldquo;Destacados&rdquo; at the top of the home</span>
+                                    <span>&ldquo;Destacados&rdquo; banner at the top of the home</span>
                                 </label>
-                                <div class="fieldDescription checkboxFieldDescription">Each person&rsquo;s first &ldquo;Para ti&rdquo; titles in large. <span class="ptl-extra">On the web, a rotating banner with backdrop, logo and synopsis; in Wholphin, a row of extra-large cards. People may need to reload the web page once.</span></div>
+                                <div class="fieldDescription checkboxFieldDescription">Each person&rsquo;s first &ldquo;Para ti&rdquo; titles in large. <span class="ptl-extra">On the web, a rotating banner with backdrop, logo and synopsis; in Wholphin, a row of extra-large cards. People may need to reload the web page once. Not the same as the Destacado rows on the Libraries tab.</span></div>
                             </div>
                             <div class="checkboxContainer checkboxContainer-withDescription ptl-setting" data-needs-key="TmdbApiKey">
                                 <label class="emby-checkbox-label">
@@ -640,6 +677,27 @@
                         </div>
                     </section>
 
+                    <section class="ptl-card">
+                        <header class="ptl-card-head">
+                            <span class="material-icons video_library" aria-hidden="true"></span>
+                            <div><h3>Destacado rows</h3><p>The channel&rsquo;s featured folders, built from TMDB lists; custom libraries below use the same lines. Only titles your portal has are shown. Not the &ldquo;Destacados&rdquo; banner of the Home screen tab.</p></div>
+                        </header>
+                        <div class="ptl-card-body">
+                            <div class="inputContainer ptl-setting" data-needs-key="TmdbApiKey">
+                                <label class="inputLabel" for="FeaturedRows">One row per line</label>
+                                <textarea id="FeaturedRows" class="ptl-list emby-textarea" rows="10" spellcheck="false" aria-describedby="FeaturedRows-desc"></textarea>
+                                <div class="fieldDescription" id="FeaturedRows-desc">Each line is <code>Label | source | key=value ...</code>. Clear the box to use the portal&rsquo;s own rows instead. <span class="ptl-extra">Sources: trending, popular-movies, popular-tv, top-movies, top-tv, upcoming, now-playing, airing-today, on-air, discover-movies, discover-tv. Discover takes <code>country=</code>, <code>lang=</code>, <code>nolang=</code> (leave out original languages), <code>genre=</code> (16 = animation), <code>nogenre=</code>, <code>sort=</code>, <code>year=</code>, <code>minvotes=</code>, <code>network=</code> (a platform's own series: netflix, apple, disney, hbo, prime, paramount&hellip;), <code>provider=</code> + <code>region=</code> (what streams on a platform in a country); commas mean "or" (<code>country=JP,KR</code>). Trending takes <code>type=movie|tv</code> and <code>window=day|week</code>.</span></div>
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription ptl-setting">
+                                <label class="emby-checkbox-label">
+                                    <input id="SortFeaturedByRating" type="checkbox" is="emby-checkbox" />
+                                    <span>Order Destacado rows by rating</span>
+                                </label>
+                                <div class="fieldDescription checkboxFieldDescription">A Destacado row&rsquo;s titles come best-rated first. <span class="ptl-extra">Jellyfin lists channel folders A-Z unless the app asks for another order. Picking another order in the app's sort menu still works.</span></div>
+                            </div>
+                        </div>
+                    </section>
+
                     <h3 class="ptl-subhead">Advanced</h3>
 
                     <details class="ptl-more">
@@ -648,7 +706,7 @@
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel" for="CategoryLibraries">One library per line</label>
                                 <textarea id="CategoryLibraries" class="ptl-list emby-textarea" rows="5" spellcheck="false" aria-describedby="CategoryLibraries-desc" placeholder="Western | discover-movies | genre=37 minvotes=100&#10;Películas populares = Populares"></textarea>
-                                <div class="fieldDescription" id="CategoryLibraries-desc">Added after the built-in libraries, up to 150 titles each, newest release first. <span class="ptl-extra">A line is either a Destacado row by its label, optionally renamed (<code>Películas populares = Populares</code>), or a row of its own in Destacado's syntax (<code>Name | source | key=value ...</code>, see the Channel tab). A row of series becomes a TV library, a row of movies a movie library; a row mixing both (trending) can't. Removing a line removes its library.</span></div>
+                                <div class="fieldDescription" id="CategoryLibraries-desc">Added after the built-in libraries, up to 150 titles each, newest release first. <span class="ptl-extra">A line is either a Destacado row by its label, optionally renamed (<code>Películas populares = Populares</code>), or a row of its own in Destacado's syntax (<code>Name | source | key=value ...</code>, see Destacado rows above). A row of series becomes a TV library, a row of movies a movie library; a row mixing both (trending) can't. Removing a line removes its library.</span></div>
                                 <div id="PortalitoCustomStatus" class="fieldDescription ptl-results"></div>
                             </div>
                         </div>
@@ -660,7 +718,7 @@
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel" for="PersonalLibraries">One library per line</label>
                                 <textarea id="PersonalLibraries" class="ptl-list emby-textarea" rows="3" spellcheck="false" aria-describedby="PersonalLibraries-desc" placeholder="user: Viajes en el tiempo | discover-movies | keyword=4379; discover-tv | keyword=4379"></textarea>
-                                <div class="fieldDescription" id="PersonalLibraries-desc">Seen only by that user, right after "Para ti" and "Top 10" in their home. <span class="ptl-extra">A line is <code>user: Name | source | key=value ...</code>, then more rows after <code>;</code> as <code>source | key=value ...</code> (Destacado's syntax, see the Channel tab). Movie and series rows share the library, side by side. Removing a line removes its library.</span></div>
+                                <div class="fieldDescription" id="PersonalLibraries-desc">Seen only by that user, right after "Para ti" and "Top 10" in their home. <span class="ptl-extra">A line is <code>user: Name | source | key=value ...</code>, then more rows after <code>;</code> as <code>source | key=value ...</code> (Destacado's syntax, see Destacado rows above). Movie and series rows share the library, side by side. Removing a line removes its library.</span></div>
                             </div>
                         </div>
                     </details>
@@ -686,10 +744,107 @@
                             </div>
                             <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="FollowLibraryPath">Siguiendo library folder</label>
-                                <input id="FollowLibraryPath" type="text" is="emby-input" placeholder="empty = portalito/siguiendo in Jellyfin's data folder" autocomplete="off" />
+                                <input id="FollowLibraryPath" type="text" is="emby-input" placeholder="empty = portalito/siguiendo in Jellyfin's data folder" autocomplete="off" aria-describedby="FollowLibraryPath-desc" />
+                                <div class="fieldDescription" id="FollowLibraryPath-desc">Where its .strm/.nfo files and posters are written. Jellyfin must be able to write it.</div>
                             </div>
                         </div>
                     </details>
+                </section>
+
+                <!-- ================================ Live ================================ -->
+                <section role="tabpanel" id="ptl-panel-live" aria-labelledby="ptl-tab-live" tabindex="0" hidden>
+                    <p class="ptl-intro ptl-muted">Live TV: where it comes from, which channels matter most, and how it plays. Which live rows the home shows is on the Libraries tab.</p>
+
+                    <div class="ptl-actions ptl-lead">
+                        <a is="emby-linkbutton" class="raised emby-button ptl-pagelink" href="#/configurationpage?name=PortalitoEnVivo"><span class="material-icons live_tv" aria-hidden="true"></span><span>Open &ldquo;Live now&rdquo;</span></a>
+                        <span class="fieldDescription">Who is watching which channel right now, and the channels&rsquo; checks.</span>
+                    </div>
+
+                    <section class="ptl-card">
+                        <header class="ptl-card-head">
+                            <span class="material-icons tune" aria-hidden="true"></span>
+                            <div><h3>IPTV account: how it is used</h3><p id="PortalitoIptvHint"></p></div>
+                        </header>
+                        <div class="ptl-card-body">
+                            <div class="selectContainer ptl-setting">
+                                <label class="selectLabel" for="PlaybackSource">Movies and series play from</label>
+                                <select id="PlaybackSource" is="emby-select" aria-describedby="PlaybackSource-desc">
+                                    <option value="PortalOnly">Portal only (default)</option>
+                                    <option value="IptvOnly">IPTV only</option>
+                                    <option value="PortalThenIptv">Portal, fall back to IPTV</option>
+                                    <option value="IptvThenPortal">IPTV, fall back to Portal</option>
+                                    <option value="Auto">Auto (whichever source is healthy)</option>
+                                </select>
+                                <div class="fieldDescription" id="PlaybackSource-desc">Titles are matched by TMDB id for series, by title and year for movies. <span class="ptl-extra">Decided here, never at playback: Jellyfin is always handed one source. The "fall back" modes switch to the backup only if the first source can't be resolved. "Auto" lets the source-health task pick whichever source is reachable.</span></div>
+                            </div>
+                            <div class="checkboxContainer checkboxContainer-withDescription ptl-setting">
+                                <label class="emby-checkbox-label">
+                                    <input id="ShowIptvLiveTab" type="checkbox" is="emby-checkbox" />
+                                    <span>Show a "TV IPTV" live tab</span>
+                                </label>
+                                <div class="fieldDescription checkboxFieldDescription">Adds a tab to the channel with the IPTV account's own live channels, beside the portal's tabs. It always plays from the IPTV account, whatever the choice above. <span class="ptl-extra">To put its live categories on the home screen, tick them under &ldquo;TV en vivo · IPTV&rdquo; on the Libraries tab.</span></div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="ptl-card">
+                        <header class="ptl-card-head">
+                            <span class="material-icons star" aria-hidden="true"></span>
+                            <div><h3>Important channels</h3><p>Channels that get special treatment. Pick them from the server&rsquo;s live channels, or type names.</p></div>
+                        </header>
+                        <div class="ptl-card-body">
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="LiveThumbChannels">Main channels: live pictures, first in their row</label>
+                                <input id="LiveThumbChannels" type="text" is="emby-input" data-pick="channels" aria-describedby="LiveThumbChannels-desc" />
+                                <div class="fieldDescription" id="LiveThumbChannels-desc">Their &ldquo;En vivo&rdquo; card shows a frame of what&rsquo;s on, its logo and the programme on now, refreshed every 30 minutes, and they lead their row in this order. <span class="ptl-extra">Only each channel&rsquo;s main feed gets the picture; its other feeds and copies share it. Typed, names are separated by <code>;</code>, for example <code>Caracol; RCN; ESPN 2</code>. Empty: logo cards only.</span></div>
+                            </div>
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="IptvEventChannels">Event channels gathered into &ldquo;En vivo &middot; Eventos&rdquo;</label>
+                                <input id="IptvEventChannels" type="text" is="emby-input" data-pick="channels" data-parts="true" aria-describedby="IptvEventChannels-desc" />
+                                <div class="fieldDescription" id="IptvEventChannels-desc">Channels of the IPTV account, from any of its categories, whose name holds one of these. <span class="ptl-extra">A part of a name takes every channel that has it: <code>DAZN</code> takes DAZN 1, DAZN 2 and so on, so type parts with &ldquo;Type names instead&rdquo;, separated by <code>;</code>. Adult categories are never searched. Needs the IPTV account on the Connection tab. Empty: no such library.</span></div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="ptl-card">
+                        <header class="ptl-card-head">
+                            <span class="material-icons speed" aria-hidden="true"></span>
+                            <div><h3>Playing live TV</h3><p>How a live channel reaches the apps.</p></div>
+                        </header>
+                        <div class="ptl-card-body">
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="DirectLiveUsers">Direct live TV in Wholphin for</label>
+                                <input id="DirectLiveUsers" type="text" is="emby-input" data-pick="users" data-everyone="true" aria-describedby="DirectLiveUsers-desc" />
+                                <div class="fieldDescription" id="DirectLiveUsers-desc">Their Wholphin plays the channels of the IPTV &ldquo;En vivo&rdquo; libraries as the channel&rsquo;s own stream, through Portalito, with no encoding on the server. <span class="ptl-extra">The picture is the channel&rsquo;s own, at its own bitrate (the app&rsquo;s quality setting doesn&rsquo;t apply). Only channels in H.264 or HEVC that aren&rsquo;t interlaced; any other comes encoded by the server as before, and so does one the app&rsquo;s player fails on. Only in Wholphin: the same person in another app plays as before.</span></div>
+                            </div>
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="LiveMaxBitrateMbps">Live TV encoded at most at (Mbit/s)</label>
+                                <input id="LiveMaxBitrateMbps" type="number" min="0" max="200" step="1" is="emby-input" aria-describedby="LiveMaxBitrateMbps-desc" />
+                                <div class="fieldDescription" id="LiveMaxBitrateMbps-desc">The most the server encodes a live channel at, for any app. <span class="ptl-extra">A live channel tells the server no bitrate, so it was encoded at the app&rsquo;s top bitrate (90 Mbit/s for a channel of 10). Titles, local files and the app&rsquo;s own quality setting aren&rsquo;t affected. 0 leaves it to Jellyfin; empty means the default, 20.</span></div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="ptl-card">
+                        <header class="ptl-card-head">
+                            <span class="material-icons live_tv" aria-hidden="true"></span>
+                            <div><h3>Channel image and TV guide</h3><p>Both can stay empty.</p></div>
+                        </header>
+                        <div class="ptl-card-body">
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="ChannelImageUrl">Channel image URL</label>
+                                <input id="ChannelImageUrl" type="url" is="emby-input" placeholder="https://..." autocomplete="off" aria-describedby="ChannelImageUrl-desc ChannelImageUrl-error" />
+                                <div class="fieldDescription" id="ChannelImageUrl-desc">Empty uses the built-in Portalito logo. <span class="ptl-extra">Jellyfin caches channel images: after changing this, open the channel and use "Refresh metadata" with "Replace existing images".</span></div>
+                                <div class="ptl-error" id="ChannelImageUrl-error"></div>
+                            </div>
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="EpgTimeZone">TV guide time zone</label>
+                                <input id="EpgTimeZone" type="text" is="emby-input" placeholder="e.g. America/Bogota" autocomplete="off" aria-describedby="EpgTimeZone-desc EpgTimeZone-error" />
+                                <div class="fieldDescription" id="EpgTimeZone-desc">Only if the guide is shifted by some hours: the zone the portal uses, as an IANA name. Empty means the server&rsquo;s own. <span class="ptl-extra">The portal sends guide times without a time zone.</span></div>
+                                <div class="ptl-error" id="EpgTimeZone-error"></div>
+                            </div>
+                        </div>
+                    </section>
                 </section>
 
                 <!-- ============================== Playback ============================== -->
@@ -771,7 +926,7 @@
                     <section class="ptl-card">
                         <header class="ptl-card-head">
                             <span class="material-icons devices" aria-hidden="true"></span>
-                            <div><h3>By app</h3><p>Each kind of app gets the stream it plays best.</p></div>
+                            <div><h3>By app and person</h3><p>Each kind of app gets the stream it plays best; some people can get a different one.</p></div>
                         </header>
                         <div class="ptl-card-body">
                             <div class="checkboxContainer checkboxContainer-withDescription ptl-setting">
@@ -794,25 +949,6 @@
                                 <div class="fieldDescription" id="DirectHlsUsers-desc">Their Wholphin plays a title straight from Portalito, with no encoding on the server, and a jump back never repeats a scene or puts the sound out of step. <span class="ptl-extra">The title is served as Portalito&rsquo;s own playlist cut on the file&rsquo;s keyframes, without ffmpeg. A title&rsquo;s keyframes are read once, when it is first played (that play goes as before; about 7 s an episode, 30 s a movie) or while the episode before it plays. Only in Wholphin: the same person in another app plays as before.</span></div>
                             </div>
                             <div class="inputContainer ptl-setting">
-                                <label class="inputLabel inputLabelUnfocused" for="DirectLiveUsers">Direct live TV in Wholphin for</label>
-                                <input id="DirectLiveUsers" type="text" is="emby-input" data-pick="users" data-everyone="true" aria-describedby="DirectLiveUsers-desc" />
-                                <div class="fieldDescription" id="DirectLiveUsers-desc">Their Wholphin plays the channels of the IPTV &ldquo;En vivo&rdquo; libraries as the channel&rsquo;s own stream, through Portalito, with no encoding on the server. <span class="ptl-extra">The picture is the channel&rsquo;s own, at its own bitrate (the app&rsquo;s quality setting doesn&rsquo;t apply). Only channels in H.264 or HEVC that aren&rsquo;t interlaced; any other comes encoded by the server as before, and so does one the app&rsquo;s player fails on. Only in Wholphin: the same person in another app plays as before.</span></div>
-                            </div>
-                            <div class="inputContainer ptl-setting">
-                                <label class="inputLabel inputLabelUnfocused" for="LiveMaxBitrateMbps">Live TV encoded at most at (Mbit/s)</label>
-                                <input id="LiveMaxBitrateMbps" type="number" min="0" max="200" step="1" is="emby-input" aria-describedby="LiveMaxBitrateMbps-desc" />
-                                <div class="fieldDescription" id="LiveMaxBitrateMbps-desc">The most the server encodes a live channel at, for any app. <span class="ptl-extra">A live channel tells the server no bitrate, so it was encoded at the app&rsquo;s top bitrate (90 Mbit/s for a channel of 10). Titles, local files and the app&rsquo;s own quality setting aren&rsquo;t affected. 0 leaves it to Jellyfin; empty means the default, 20.</span></div>
-                            </div>
-                        </div>
-                    </section>
-
-                    <section class="ptl-card">
-                        <header class="ptl-card-head">
-                            <span class="material-icons subtitles" aria-hidden="true"></span>
-                            <div><h3>Subtitles</h3><p>For subtitles that drift after a pause or a jump.</p></div>
-                        </header>
-                        <div class="ptl-card-body">
-                            <div class="inputContainer ptl-setting">
                                 <label class="inputLabel inputLabelUnfocused" for="StreamSubtitlesUsers">Subtitles inside the stream for</label>
                                 <input id="StreamSubtitlesUsers" type="text" is="emby-input" data-pick="users" data-everyone="true" aria-describedby="StreamSubtitlesUsers-desc" />
                                 <div class="fieldDescription" id="StreamSubtitlesUsers-desc">Their apps get a title&rsquo;s subtitles as part of the stream, timed by the picture, so they stay in step. <span class="ptl-extra">The video is still copied, not encoded. Whether an app shows subtitles sent this way depends on the app: try it with one person first.</span></div>
@@ -821,110 +957,11 @@
                     </section>
                 </section>
 
-                <!-- ============================= Channel ============================= -->
-                <section role="tabpanel" id="ptl-panel-channel" aria-labelledby="ptl-tab-channel" tabindex="0" hidden>
-                    <p class="ptl-intro ptl-muted">The Portalito channel itself: the folder people browse under Channels, and the TV guide.</p>
-
-                    <section class="ptl-card">
-                        <header class="ptl-card-head">
-                            <span class="material-icons video_library" aria-hidden="true"></span>
-                            <div><h3>Destacado rows</h3><p>The channel&rsquo;s featured folders, built from TMDB lists. Only titles your portal has are shown.</p></div>
-                        </header>
-                        <div class="ptl-card-body">
-                            <div class="inputContainer ptl-setting" data-needs-key="TmdbApiKey">
-                                <label class="inputLabel" for="FeaturedRows">One row per line</label>
-                                <textarea id="FeaturedRows" class="ptl-list emby-textarea" rows="10" spellcheck="false" aria-describedby="FeaturedRows-desc"></textarea>
-                                <div class="fieldDescription" id="FeaturedRows-desc">Each line is <code>Label | source | key=value ...</code>. Clear the box to use the portal&rsquo;s own rows instead. <span class="ptl-extra">Sources: trending, popular-movies, popular-tv, top-movies, top-tv, upcoming, now-playing, airing-today, on-air, discover-movies, discover-tv. Discover takes <code>country=</code>, <code>lang=</code>, <code>nolang=</code> (leave out original languages), <code>genre=</code> (16 = animation), <code>nogenre=</code>, <code>sort=</code>, <code>year=</code>, <code>minvotes=</code>, <code>network=</code> (a platform's own series: netflix, apple, disney, hbo, prime, paramount&hellip;), <code>provider=</code> + <code>region=</code> (what streams on a platform in a country); commas mean "or" (<code>country=JP,KR</code>). Trending takes <code>type=movie|tv</code> and <code>window=day|week</code>.</span></div>
-                            </div>
-                            <div class="checkboxContainer checkboxContainer-withDescription ptl-setting">
-                                <label class="emby-checkbox-label">
-                                    <input id="SortFeaturedByRating" type="checkbox" is="emby-checkbox" />
-                                    <span>Order Destacado rows by rating</span>
-                                </label>
-                                <div class="fieldDescription checkboxFieldDescription">A Destacado row&rsquo;s titles come best-rated first. <span class="ptl-extra">Jellyfin lists channel folders A-Z unless the app asks for another order. Picking another order in the app's sort menu still works.</span></div>
-                            </div>
-                        </div>
-                    </section>
-
-                    <section class="ptl-card">
-                        <header class="ptl-card-head">
-                            <span class="material-icons live_tv" aria-hidden="true"></span>
-                            <div><h3>Channel image and TV guide</h3><p>Both can stay empty.</p></div>
-                        </header>
-                        <div class="ptl-card-body">
-                            <div class="inputContainer ptl-setting">
-                                <label class="inputLabel inputLabelUnfocused" for="ChannelImageUrl">Channel image URL</label>
-                                <input id="ChannelImageUrl" type="url" is="emby-input" placeholder="https://..." autocomplete="off" aria-describedby="ChannelImageUrl-desc ChannelImageUrl-error" />
-                                <div class="fieldDescription" id="ChannelImageUrl-desc">Empty uses the built-in Portalito logo. <span class="ptl-extra">Jellyfin caches channel images: after changing this, open the channel and use "Refresh metadata" with "Replace existing images".</span></div>
-                                <div class="ptl-error" id="ChannelImageUrl-error"></div>
-                            </div>
-                            <div class="inputContainer ptl-setting">
-                                <label class="inputLabel inputLabelUnfocused" for="EpgTimeZone">TV guide time zone</label>
-                                <input id="EpgTimeZone" type="text" is="emby-input" placeholder="e.g. America/Bogota" autocomplete="off" aria-describedby="EpgTimeZone-desc EpgTimeZone-error" />
-                                <div class="fieldDescription" id="EpgTimeZone-desc">Only if the guide is shifted by some hours: the zone the portal uses, as an IANA name. Empty means the server&rsquo;s own. <span class="ptl-extra">The portal sends guide times without a time zone.</span></div>
-                                <div class="ptl-error" id="EpgTimeZone-error"></div>
-                            </div>
-                        </div>
-                    </section>
-                </section>
-
-                <!-- =============================== IPTV ============================== -->
-                <section role="tabpanel" id="ptl-panel-iptv" aria-labelledby="ptl-tab-iptv" tabindex="0" hidden>
-                    <p class="ptl-intro ptl-muted">An optional second source (Xtream Codes). The portal's movies and series can also play from it, and its live channels can get a tab of their own. Streams always go through this plugin, so these credentials never reach an app.</p>
-
-                    <section class="ptl-card">
-                        <header class="ptl-card-head">
-                            <span class="material-icons router" aria-hidden="true"></span>
-                            <div><h3>IPTV account</h3><p>Leave empty if you don&rsquo;t have one.</p></div>
-                        </header>
-                        <div class="ptl-card-body">
-                            <div class="inputContainer ptl-setting">
-                                <label class="inputLabel inputLabelUnfocused" for="XtreamBaseUrl">IPTV server URL</label>
-                                <input id="XtreamBaseUrl" type="url" is="emby-input" placeholder="e.g. http://host:8080" autocomplete="off" aria-describedby="XtreamBaseUrl-desc XtreamBaseUrl-error" />
-                                <div class="fieldDescription" id="XtreamBaseUrl-desc">The Xtream panel address, scheme and port included.</div>
-                                <div class="ptl-error" id="XtreamBaseUrl-error"></div>
-                            </div>
-                            <div class="inputContainer ptl-setting">
-                                <label class="inputLabel inputLabelUnfocused" for="XtreamUsername">IPTV username</label>
-                                <input id="XtreamUsername" type="text" is="emby-input" autocomplete="off" />
-                            </div>
-                            <div class="inputContainer ptl-setting">
-                                <label class="inputLabel inputLabelUnfocused" for="XtreamPassword">IPTV password</label>
-                                <input id="XtreamPassword" type="password" is="emby-input" autocomplete="new-password" />
-                            </div>
-                        </div>
-                    </section>
-
-                    <section class="ptl-card">
-                        <header class="ptl-card-head">
-                            <span class="material-icons tune" aria-hidden="true"></span>
-                            <div><h3>How it is used</h3><p id="PortalitoIptvHint"></p></div>
-                        </header>
-                        <div class="ptl-card-body">
-                            <div class="selectContainer ptl-setting">
-                                <label class="selectLabel" for="PlaybackSource">Movies and series play from</label>
-                                <select id="PlaybackSource" is="emby-select" aria-describedby="PlaybackSource-desc">
-                                    <option value="PortalOnly">Portal only (default)</option>
-                                    <option value="IptvOnly">IPTV only</option>
-                                    <option value="PortalThenIptv">Portal, fall back to IPTV</option>
-                                    <option value="IptvThenPortal">IPTV, fall back to Portal</option>
-                                    <option value="Auto">Auto (whichever source is healthy)</option>
-                                </select>
-                                <div class="fieldDescription" id="PlaybackSource-desc">Titles are matched by TMDB id for series, by title and year for movies. <span class="ptl-extra">Decided here, never at playback: Jellyfin is always handed one source. The "fall back" modes switch to the backup only if the first source can't be resolved. "Auto" lets the source-health task pick whichever source is reachable.</span></div>
-                            </div>
-                            <div class="checkboxContainer checkboxContainer-withDescription ptl-setting">
-                                <label class="emby-checkbox-label">
-                                    <input id="ShowIptvLiveTab" type="checkbox" is="emby-checkbox" />
-                                    <span>Show a "TV IPTV" live tab</span>
-                                </label>
-                                <div class="fieldDescription checkboxFieldDescription">Adds a tab to the channel with the IPTV account's own live channels, beside the portal's tabs. It always plays from the IPTV account, whatever the choice above. <span class="ptl-extra">To put its live categories on the home screen, tick them under &ldquo;TV en vivo · IPTV&rdquo; on the Libraries tab.</span></div>
-                            </div>
-                        </div>
-                    </section>
-                </section>
 
                 <!-- ========================== Users & server ========================== -->
                 <section role="tabpanel" id="ptl-panel-server" aria-labelledby="ptl-tab-server" tabindex="0" hidden>
+                    <p class="ptl-intro ptl-muted">The people of this server, moving settings between servers, and the server itself.</p>
+
                     <section class="ptl-card">
                         <header class="ptl-card-head">
                             <span class="material-icons group" aria-hidden="true"></span>
@@ -951,6 +988,11 @@
                                 <input id="AdminOnlyLibraries" type="text" is="emby-input" data-pick="libraries" aria-describedby="AdminOnlyLibraries-desc" />
                                 <div class="fieldDescription" id="AdminOnlyLibraries-desc">Everyone else gets a list of every other library instead of &ldquo;all libraries&rdquo;, right when they&rsquo;re created or edited. <span class="ptl-extra">Jellyfin can&rsquo;t block a library for someone who has all of them. A library you add to the server later is added to these lists too. Empty changes nothing on a server where it was never set.</span></div>
                             </div>
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="RestartAllowedUsers">May be watching during a restart</label>
+                                <input id="RestartAllowedUsers" type="text" is="emby-input" data-pick="users" aria-describedby="RestartAllowedUsers-desc" />
+                                <div class="fieldDescription" id="RestartAllowedUsers-desc">A restart or update waits until nobody but these people is playing anything. <span class="ptl-extra">Portalito never restarts the server itself: your own restart and update scripts ask <code>/Portalito/Admin/Quiet</code>, which lists who is watching and who of them isn&rsquo;t here. Nobody selected: they wait until nobody is watching.</span></div>
+                            </div>
                         </div>
                     </section>
 
@@ -973,7 +1015,7 @@
                     <section class="ptl-card">
                         <header class="ptl-card-head">
                             <span class="material-icons dns" aria-hidden="true"></span>
-                            <div><h3>Network</h3><p>Only for servers behind an unusual setup.</p></div>
+                            <div><h3>Network and monitoring</h3><p>How this server reaches itself, and where it is watched over.</p></div>
                         </header>
                         <div class="ptl-card-body">
                             <div class="inputContainer ptl-setting">
@@ -981,6 +1023,12 @@
                                 <input id="ProxyBaseUrl" type="url" is="emby-input" placeholder="e.g. http://127.0.0.1:8096" autocomplete="off" aria-describedby="ProxyBaseUrl-desc ProxyBaseUrl-error" />
                                 <div class="fieldDescription" id="ProxyBaseUrl-desc">How Jellyfin's own ffmpeg reaches this server. Empty uses the server's own address (its port, HTTPS and base path). "Save and test connection" checks it.</div>
                                 <div class="ptl-error" id="ProxyBaseUrl-error"></div>
+                            </div>
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="MonitoringUrl">Monitoring dashboard</label>
+                                <input id="MonitoringUrl" type="url" is="emby-input" placeholder="e.g. https://grafana.example.com/d/..." autocomplete="off" aria-describedby="MonitoringUrl-desc MonitoringUrl-error" />
+                                <div class="fieldDescription" id="MonitoringUrl-desc">A dashboard for this server, such as Grafana&rsquo;s: the status strip at the top links to it. <span class="ptl-extra">Only a link: Portalito never reads it. Empty: no link.</span></div>
+                                <div class="ptl-error" id="MonitoringUrl-error"></div>
                             </div>
                         </div>
                     </section>
@@ -1109,12 +1157,13 @@
 
             // That list with one name ticked or unticked: names compare in any case (as the server compares them), the
             // others keep their order, a ticked one goes last. "Everyone" is the name '*': ticking or unticking it
-            // leaves the people picked one by one in the list, so they are back when it is unticked.
-            function toggleName(value, name, on) {
+            // leaves the people picked one by one in the list, so they are back when it is unticked. Written with ', '
+            // unless told otherwise: the channel settings are read by ';' only.
+            function toggleName(value, name, on, separator) {
                 var wanted = String(name).trim(), key = wanted.toLowerCase();
                 var kept = names(value).filter(function (n) { return n.toLowerCase() !== key; });
                 if (on && wanted) { kept.push(wanted); }
-                return kept.join(', ');
+                return kept.join(separator || ', ');
             }
 
             // Text as the settings search compares it: any case, accents optional.
@@ -1169,12 +1218,12 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['AdminOnlyLibraries', 'text'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['DirectLiveUsers', 'text'], ['LiveMaxBitrateMbps', 'number'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['HideWatchedInRows', 'bool'], ['StreamSubtitlesUsers', 'text'], ['TrackScan', 'bool'], ['TrackScanPerRun', 'number'], ['VodCache', 'bool'], ['VodCachePath', 'text'], ['VodCacheMaxGb', 'number'], ['VodCacheActiveDays', 'number'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'], ['IptvEventChannels', 'text'], ['LiveThumbChannels', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['AdminOnlyLibraries', 'text'], ['RestartAllowedUsers', 'text'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['DirectLiveUsers', 'text'], ['LiveMaxBitrateMbps', 'number'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['HideWatchedInRows', 'bool'], ['StreamSubtitlesUsers', 'text'], ['TrackScan', 'bool'], ['TrackScanPerRun', 'number'], ['VodCache', 'bool'], ['VodCachePath', 'text'], ['VodCacheMaxGb', 'number'], ['VodCacheActiveDays', 'number'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'], ['IptvEventChannels', 'text'], ['LiveThumbChannels', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['PersonalLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],
                 ['XtreamBaseUrl', 'text'], ['XtreamUsername', 'text'], ['XtreamPassword', 'text'], ['PlaybackSource', 'select'], ['ShowIptvLiveTab', 'bool'],
-                ['ProxyBaseUrl', 'text']
+                ['ProxyBaseUrl', 'text'], ['MonitoringUrl', 'text']
             ].map(function (f) { return { id: f[0], type: f[1] }; });
             // The server's defaults for settings a blank import or a missing value falls back to.
             var defaults = { PlaybackSource: 'PortalOnly', ShareWatchState: true, HideWatchedInRows: true, LiveExtraDevices: 2, LibrariesEnabled: true, CleanHomeRowTitles: true, ArrangeLibraries: true, RotateRows: true, PersonalRowOrder: true, SeasonalLibraries: 'Navidad: 12-01 - 01-06', WholphinHome: true, FeaturedRow: true, BecauseYouWatchedRows: true, LogoOnCards: true, TvSafePlayback: true, WebSafePlayback: true, TrackScanPerRun: 300, VodCacheMaxGb: 150, VodCacheActiveDays: 30, WarmUpOnOpen: true, NewUserSetup: true, HideUsersFromLogin: true, FollowLibraryEnabled: true, SortFeaturedByRating: true };
@@ -1388,11 +1437,14 @@
             // ---- Pickers: a setting that lists people or libraries (input[data-pick]) shows the server's own list as
             // buttons to tick, and keeps the names in its text box, which is what gets saved. The box comes back with
             // "Type names instead", and stays the only control when the server's list can't be read. ----
-            var pickSources = { users: null, libraries: null }, serverFolders = null, lastStatus = null;
+            var pickSources = { users: null, libraries: null, channels: null }, serverFolders = null, lastStatus = null;
             var pickWords = {
                 users: { none: 'Nobody selected', one: ' person selected', many: ' people selected', empty: 'This server has no users yet' },
-                libraries: { none: 'No library selected', one: ' library selected', many: ' libraries selected', empty: 'This server has no libraries of its own' }
+                libraries: { none: 'No library selected', one: ' library selected', many: ' libraries selected', empty: 'This server has no libraries of its own' },
+                channels: { none: 'No channel selected', one: ' channel selected', many: ' channels selected', empty: 'No live channels yet: tick live folders on the Libraries tab and sync' }
             };
+            // The channel settings are read by ';' only; the people and library ones by ',' or ';'.
+            var pickSeparators = { channels: '; ' };
             function renderPicker(input) {
                 var kind = input.getAttribute('data-pick'), source = pickSources[kind], words = pickWords[kind];
                 var box = input.parentNode, chips = box.querySelector('.ptl-pick'), foot = box.querySelector('.ptl-pick-foot');
@@ -1410,10 +1462,17 @@
                     foot.appendChild(count); foot.appendChild(raw);
                     box.insertBefore(foot, input.nextSibling);
                     box.insertBefore(chips, foot);
+                    // A long list (the server's live channels) shows what is ticked, and the rest as found by this box.
+                    var find = document.createElement('input');
+                    find.type = 'search'; find.className = 'ptl-pick-find emby-input'; find.hidden = true;
+                    find.setAttribute('aria-label', 'Find in ' + labelOf(input));
+                    find.addEventListener('input', function (e) { e.stopPropagation(); renderPicker(input); });
+                    box.insertBefore(find, chips);
                     input.addEventListener('input', function () { renderPicker(input); });
                     input.setAttribute('data-pick-shown', 'false');
                 }
-                if (!source) { chips.hidden = true; foot.hidden = true; input.hidden = false; input.setAttribute('data-pick-shown', 'false'); return; }
+                var find = box.querySelector('.ptl-pick-find');
+                if (!source) { chips.hidden = true; foot.hidden = true; find.hidden = true; input.hidden = false; input.setAttribute('data-pick-shown', 'false'); return; }
                 if (input.getAttribute('data-pick-shown') === 'false') { input.hidden = true; input.setAttribute('data-pick-shown', 'true'); }
                 chips.hidden = false; foot.hidden = false;
                 // A name with a separator in it can't be written in the setting, so it isn't offered.
@@ -1421,7 +1480,12 @@
                 var chosen = P.names(input.value), chosenKeys = chosen.map(lower), known = source.map(lower);
                 var canAll = input.hasAttribute('data-everyone'), all = canAll && chosen.indexOf('*') >= 0;
                 var unknown = chosen.filter(function (n) { return n !== '*' && known.indexOf(lower(n)) < 0; });
+                // A setting read as parts of names (data-parts) takes a typed part as it is: it isn't missing.
+                var missingText = input.hasAttribute('data-parts') ? ' (part of a name)' : ' (not on this server)';
                 var focused = chips.contains(document.activeElement) ? document.activeElement.getAttribute('data-name') : null;
+                var long = source.length > 40, query = long ? find.value.trim() : '';
+                find.hidden = !long;
+                find.placeholder = 'Find one of ' + source.length + ' to add';
                 chips.textContent = '';
                 function chip(name, text, on, off, missing) {
                     var b = document.createElement('button');
@@ -1429,8 +1493,10 @@
                     b.setAttribute('aria-pressed', on ? 'true' : 'false');
                     b.disabled = !!off;
                     if (missing) { b.setAttribute('data-unknown', 'true'); }
+                    // In a long list, one not ticked shows only when the find box matches it.
+                    if (long && !on && !(query && P.matches(text, query))) { b.hidden = true; }
                     b.addEventListener('click', function () {
-                        input.value = P.toggleName(input.value, name, !on);
+                        input.value = P.toggleName(input.value, name, !on, pickSeparators[kind]);
                         renderPicker(input); updateUi();
                     });
                     chips.appendChild(b);
@@ -1439,7 +1505,7 @@
                 if (canAll) { chip('*', 'Everyone', all, false, false); }
                 // With "Everyone" on, the people are all ticked and can't be changed one by one until it is off.
                 source.forEach(function (name) { chip(name, name, all || chosenKeys.indexOf(lower(name)) >= 0, all, false); });
-                unknown.forEach(function (name) { chip(name, name + ' (not on this server)', true, all, true); });
+                unknown.forEach(function (name) { chip(name, name + missingText, true, all, !input.hasAttribute('data-parts')); });
                 var n = chosen.filter(function (c) { return c !== '*'; }).length;
                 foot.firstChild.textContent = all ? 'Everyone' : n ? n + (n === 1 ? words.one : words.many) : (source.length ? words.none : words.empty);
             }
@@ -1464,6 +1530,11 @@
                 return quiet(function () { return ApiClient.getUsers(); }, function (list) {
                     return list.map(function (u) { return String(u.Name); }).sort(function (a, b) { return a.localeCompare(b); });
                 }).then(function (list) { pickSources.users = list; renderPickers(); });
+            }
+            function loadChannels() {
+                return quiet(function () { return ApiClient.getJSON(ApiClient.getUrl('Portalito/Live/Channels')); }, function (r) {
+                    return r.Channels.map(String);
+                }).then(function (list) { pickSources.channels = list; renderPickers(); });
             }
             function loadFolders() {
                 return quiet(function () { return ApiClient.getVirtualFolders(); }, function (list) {
@@ -1611,7 +1682,7 @@
                 page.querySelectorAll('[aria-invalid]').forEach(function (e) { e.removeAttribute('aria-invalid'); });
                 var key = el('TripleDesKeyHex').value.trim();
                 if (key && !/^([0-9a-fA-F]{32}|[0-9a-fA-F]{48})$/.test(key)) { note('TripleDesKeyHex', 'Must be 32 or 48 hexadecimal characters (now ' + key.length + ').', true); }
-                ['ChannelImageUrl', 'XtreamBaseUrl', 'ProxyBaseUrl'].forEach(function (id) {
+                ['ChannelImageUrl', 'XtreamBaseUrl', 'ProxyBaseUrl', 'MonitoringUrl'].forEach(function (id) {
                     var v = el(id).value.trim();
                     if (v && !/^https?:\/\/[^\s]+$/i.test(v)) { note(id, 'Must start with http:// or https://.', true); }
                 });
@@ -1653,7 +1724,7 @@
                 var set = !!el('XtreamBaseUrl').value.trim();
                 el('PlaybackSource').disabled = !set;
                 el('ShowIptvLiveTab').disabled = !set;
-                el('PortalitoIptvHint').textContent = set ? 'Which source plays a title, and whether the account\u2019s live channels get a tab.' : 'Set the IPTV server above first: these two do nothing without it.';
+                el('PortalitoIptvHint').textContent = set ? 'Which source plays a title, and whether the account\u2019s live channels get a tab.' : 'Set the IPTV account on the Connection tab first: these two do nothing without it.';
             }
             el('XtreamBaseUrl').addEventListener('input', updateIptv);
 
@@ -2017,14 +2088,15 @@
             function time(iso) { return new Date(iso).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }); }
             var shownChips = '';
             function renderChips(chips) {
-                var key = JSON.stringify(chips.map(function (c) { return [c.text, c.tone, c.tab, c.go]; }));
+                var key = JSON.stringify(chips.map(function (c) { return [c.text, c.tone, c.tab, c.go, c.href]; }));
                 if (key === shownChips) { return; }
                 shownChips = key;
                 var strip = el('PortalitoStatus'); strip.textContent = '';
                 chips.forEach(function (c) {
-                    var node = document.createElement(c.tab || c.go ? 'button' : 'span');
+                    var node = document.createElement(c.href ? 'a' : c.tab || c.go ? 'button' : 'span');
                     node.className = 'ptl-chip'; node.textContent = c.text;
-                    if (c.go) { node.type = 'button'; node.addEventListener('click', function () { goTo(c.go); }); }
+                    if (c.href) { node.href = c.href; node.target = '_blank'; node.rel = 'noopener noreferrer'; }
+                    else if (c.go) { node.type = 'button'; node.addEventListener('click', function () { goTo(c.go); }); }
                     else if (c.tab) { node.type = 'button'; node.addEventListener('click', function () { selectTab(c.tab, true); }); }
                     if (c.tone) { node.setAttribute('data-tone', c.tone); }
                     strip.appendChild(node);
@@ -2068,6 +2140,9 @@
                     }
                     chips.push({ text: text, tone: sync.LastResult === 'Failed' ? 'error' : '', tab: null });
                 }
+                // The saved dashboard address, only as a link and only http(s).
+                var dashboard = el('MonitoringUrl').value.trim();
+                if (/^https?:\/\/[^\s]+$/i.test(dashboard)) { chips.push({ text: 'Monitoring \u2197', tone: '', href: dashboard }); }
                 renderChips(chips);
                 if (formOnly) { return running; }
                 var syncText = el('PortalitoSyncStatus');
@@ -2138,7 +2213,7 @@
             function load() {
                 Dashboard.showLoadingMsg();
                 loaded = false;
-                loadUsers();
+                loadUsers(); loadChannels();
                 return ApiClient.getPluginConfiguration(pluginId).then(function (config) {
                     fields.forEach(function (f) { setField(f, config[f.id]); });
                     loaded = true;

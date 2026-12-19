@@ -22,7 +22,7 @@ public sealed class LiveStatusTests
         LiveActivity.Clear();
         for (var i = 0; i < LiveActivity.Capacity + 5; i++)
         {
-            LiveActivity.Add(LiveActivityKind.Identity, "c" + i, "toma la identidad 1");
+            LiveActivity.Add(LiveActivityKind.Identity, "c" + i, "takes identity 1");
         }
 
         var recent = LiveActivity.Recent();

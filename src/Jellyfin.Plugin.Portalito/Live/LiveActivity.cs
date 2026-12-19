@@ -21,7 +21,7 @@ public sealed record LiveActivityEntry(DateTimeOffset At, LiveActivityKind Kind,
 
 /// <summary>
 /// The last <see cref="Capacity"/> things that happened to live channels, in memory only (from the BBC and Pluto TV
-/// plugins' activity logs): the "En vivo ahora" page shows them, so a question like "why did that channel stop" doesn't
+/// plugins' activity logs): the "Live now" page shows them, so a question like "why did that channel stop" doesn't
 /// need the server's log. Starts empty after a restart.
 /// </summary>
 public static class LiveActivity

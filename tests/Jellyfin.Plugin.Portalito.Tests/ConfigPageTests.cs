@@ -337,6 +337,8 @@ public class ConfigPageTests
         Assert.Equal("Ana, Luis, *", engine.Evaluate("PortalitoConfig.toggleName('Ana; Luis', '*', true)").AsString());
         Assert.Equal("Ana, Luis", engine.Evaluate("PortalitoConfig.toggleName('Ana, *, Luis', '*', false)").AsString());
         Assert.Equal(string.Empty, engine.Evaluate("PortalitoConfig.toggleName('Ana', 'Ana', false)").AsString());
+        // Channel settings are read by ';' only.
+        Assert.Equal("Caracol; RCN; ESPN 2", engine.Evaluate("PortalitoConfig.toggleName('Caracol; RCN', 'ESPN 2', true, '; ')").AsString());
     }
 
     [Fact]
@@ -377,8 +379,13 @@ public class ConfigPageTests
         Assert.Equal(Tagged("data-pick").Length, pickers.Length); // each one is a text input, id and type first
         Assert.All(pickers, p => Assert.Equal("text", registry.GetValueOrDefault(p.Id)));
         Assert.Equal(
-            new[] { nameof(PluginConfiguration.DirectHlsUsers), nameof(PluginConfiguration.DirectLiveUsers), nameof(PluginConfiguration.LiveFirstUsers), nameof(PluginConfiguration.StreamSubtitlesUsers) },
+            new[] { nameof(PluginConfiguration.DirectHlsUsers), nameof(PluginConfiguration.DirectLiveUsers), nameof(PluginConfiguration.LiveFirstUsers), nameof(PluginConfiguration.RestartAllowedUsers), nameof(PluginConfiguration.StreamSubtitlesUsers) },
             pickers.Where(p => p.Kind == "users").Select(p => p.Id).Order());
+        // The channel settings, read by ';' only (RecentLibraries.ParseIptvEventChannels), which the picker writes.
+        Assert.Equal(
+            new[] { nameof(PluginConfiguration.IptvEventChannels), nameof(PluginConfiguration.LiveThumbChannels) },
+            pickers.Where(p => p.Kind == "channels").Select(p => p.Id).Order());
+        Assert.Contains("var pickSeparators = { channels: '; ' };", Html.Value);
         Assert.Equal(
             new[] { nameof(PluginConfiguration.AdminOnlyLibraries), nameof(PluginConfiguration.LocalDuplicateLibraries), nameof(PluginConfiguration.LocalFillLibraries) },
             pickers.Where(p => p.Kind == "libraries").Select(p => p.Id).Order());

@@ -296,12 +296,12 @@ public sealed class LiveCheckTask : IScheduledTask
             foreach (var (channel, result) in applied.Where(r => r.Result.Outcome is LiveCheckOutcome.Fails or LiveCheckOutcome.Gone))
             {
                 _logger.LogInformation("Live checks: {Channel} ({Folder}) failed: {Problem}", channel.Name, channel.Folder, result.Problem);
-                LiveActivity.Add(LiveActivityKind.Check, channel.Code, "falló la revisión: " + result.Problem);
+                LiveActivity.Add(LiveActivityKind.Check, channel.Code, "check failed: " + result.Problem);
             }
 
             if (full || hidden.Count > 0 || back.Count > 0)
             {
-                LiveActivity.Add(LiveActivityKind.Check, string.Empty, $"revisión: {results.Count} canales, {results.Count(r => r.Result.Outcome == LiveCheckOutcome.Works)} funcionan; ocultos ahora: {(hidden.Count == 0 ? "ninguno" : string.Join(", ", hidden))}; vuelven: {(back.Count == 0 ? "ninguno" : string.Join(", ", back))}");
+                LiveActivity.Add(LiveActivityKind.Check, string.Empty, $"check: {results.Count} channels, {results.Count(r => r.Result.Outcome == LiveCheckOutcome.Works)} work; hidden now: {(hidden.Count == 0 ? "none" : string.Join(", ", hidden))}; back: {(back.Count == 0 ? "none" : string.Join(", ", back))}");
             }
 
             if ((hidden.Count > 0 || back.Count > 0)
@@ -350,7 +350,7 @@ public sealed class LiveCheckTask : IScheduledTask
 
             // One check can't hide an event's channel right before its match: it's only counted.
             _store.Apply(new[] { (channel, result) }, DateTimeOffset.UtcNow, mayHide: false);
-            LiveActivity.Add(LiveActivityKind.Check, code, result.Outcome == LiveCheckOutcome.Works ? "revisado antes de un evento: funciona" : "revisado antes de un evento: " + result.Problem);
+            LiveActivity.Add(LiveActivityKind.Check, code, result.Outcome == LiveCheckOutcome.Works ? "checked before an event: works" : "checked before an event: " + result.Problem);
             return result;
         }
         finally
@@ -368,7 +368,7 @@ public sealed class LiveCheckTask : IScheduledTask
         }
         catch (Portal.PortalException ex)
         {
-            return new LiveCheckResult(LiveCheckOutcome.Unknown, "el plugin no está listo: " + ex.Message);
+            return new LiveCheckResult(LiveCheckOutcome.Unknown, "the plugin is not ready: " + ex.Message);
         }
 
         // The address made now from the code, as the sync writes it: a stored one may carry an old signature.
@@ -388,7 +388,7 @@ public sealed class LiveCheckTask : IScheduledTask
 
         if (!proxy.HasFreeLiveIdentity())
         {
-            return new LiveCheckResult(LiveCheckOutcome.Unknown, "no hay identidad del portal libre");
+            return new LiveCheckResult(LiveCheckOutcome.Unknown, "no free portal identity");
         }
 
         try

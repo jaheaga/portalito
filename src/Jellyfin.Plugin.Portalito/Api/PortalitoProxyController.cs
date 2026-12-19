@@ -80,12 +80,12 @@ public class PortalitoProxyController : ControllerBase
             if (playlist.Status == System.Net.HttpStatusCode.Conflict)
             {
                 _logger.LogWarning("live/{Channel}: license in use elsewhere (409); every CDN refused", channel);
-                Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, "licencia en uso en otro lado (409)");
+                Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, "license in use elsewhere (409)");
             }
             else
             {
                 _logger.LogWarning("live/{Channel}: no CDN served a playlist, answering {Status}", channel, (int)playlist.Status);
-                Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, $"ningún CDN dio la lista ({(int)playlist.Status})");
+                Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, $"no CDN gave the playlist ({(int)playlist.Status})");
             }
 
             return StatusCode((int)playlist.Status);
@@ -193,7 +193,7 @@ public class PortalitoProxyController : ControllerBase
 
         var lastStatus = playlist.Status;
         _logger.LogWarning("xlive/{Id}: IPTV live playlist unavailable ({Why}), answering {Status}", id, playlist.Why ?? "no reason given", (int)lastStatus);
-        Live.LiveActivity.Add(Live.LiveActivityKind.Problem, "x" + id, $"el panel IPTV no dio la lista ({(int)lastStatus}: {playlist.Why ?? "sin motivo"})");
+        Live.LiveActivity.Add(Live.LiveActivityKind.Problem, "x" + id, $"the IPTV panel gave no playlist ({(int)lastStatus}: {playlist.Why ?? "no reason"})");
         return StatusCode((int)lastStatus);
     }
 
@@ -226,7 +226,7 @@ public class PortalitoProxyController : ControllerBase
     {
         Metrics.PortalitoMetrics.Count("portalito_live_stalls_total", ("to", to == id ? "own" : "backup"));
         _logger.LogInformation("xlive/{Id}: the channel stalled; now playing from {Source}", id, to == id ? "its own feed again" : "its backup feed " + to);
-        Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, "x" + id, to == id ? "se trabó; vuelve a su propia señal" : "se trabó; pasa a la señal de respaldo x" + to);
+        Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, "x" + id, to == id ? "stalled; back to its own feed" : "stalled; switching to backup feed x" + to);
     }
 
     // ".ts" in the PATH for the same ffmpeg segment-extension reason as seg.ts. The real segment URL is in `u`, signed.
@@ -555,7 +555,7 @@ public class PortalitoProxyController : ControllerBase
         if (segment.Body is null && segment.Problem is not null)
         {
             _logger.LogWarning("Live {Channel}: answering {Status} for a segment: {Problem}", channel, (int)segment.Status, segment.Problem);
-            Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, $"segmento fallido ({(int)segment.Status}: {segment.Problem})");
+            Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, $"segment failed ({(int)segment.Status}: {segment.Problem})");
         }
         else if (segment.Refetches > 0)
         {

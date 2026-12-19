@@ -49,8 +49,8 @@ public sealed class PortalitoMetricsTests
     public void Every_live_activity_entry_is_counted_by_kind()
     {
         var problems = PortalitoMetrics.Get("portalito_live_activity_total", ("kind", "problem"));
-        LiveActivity.Add(LiveActivityKind.Problem, "x1", "segmento fallido");
-        LiveActivity.Add(LiveActivityKind.Problem, "x2", "segmento fallido");
+        LiveActivity.Add(LiveActivityKind.Problem, "x1", "segment failed");
+        LiveActivity.Add(LiveActivityKind.Problem, "x2", "segment failed");
         Assert.True(PortalitoMetrics.Get("portalito_live_activity_total", ("kind", "problem")) >= problems + 2);
     }
 }

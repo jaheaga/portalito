@@ -186,7 +186,7 @@ public sealed class LiveIdentityPool
 
             _byChannel.Remove(channel);
             _logger.LogInformation("Live: {Channel} released portal identity {Number} (checked)", channel, held.Index + 1);
-            Live.LiveActivity.Add(Live.LiveActivityKind.Identity, channel, $"devolvió la identidad {held.Index + 1} (revisado)");
+            Live.LiveActivity.Add(Live.LiveActivityKind.Identity, channel, $"gave back identity {held.Index + 1} (checked)");
             return true;
         }
     }
@@ -229,7 +229,7 @@ public sealed class LiveIdentityPool
             }
 
             _logger.LogWarning("Live: portal identity {Number} of {Count} failed on {Channel}; left out for {Minutes} min", lease.Index + 1, _identities.Count, lease.Channel, length.TotalMinutes);
-            Live.LiveActivity.Add(Live.LiveActivityKind.Problem, lease.Channel, $"la identidad {lease.Index + 1} falló (sesión cerrada o licencia en otro lado); fuera {length.TotalMinutes:0} min");
+            Live.LiveActivity.Add(Live.LiveActivityKind.Problem, lease.Channel, $"identity {lease.Index + 1} failed (session closed or license elsewhere); out for {length.TotalMinutes:0} min");
             return true;
         }
     }
@@ -317,7 +317,7 @@ public sealed class LiveIdentityPool
         var holder = new Holder(index, now) { InFlight = 1 };
         _byChannel[channel] = holder;
         _logger.LogInformation("Live: {Channel} {How:l} on portal identity {Number} of {Count}", channel, how, index + 1, _identities.Count);
-        Live.LiveActivity.Add(Live.LiveActivityKind.Identity, channel, $"toma la identidad {index + 1} de {_identities.Count} ({how})");
+        Live.LiveActivity.Add(Live.LiveActivityKind.Identity, channel, $"takes identity {index + 1} of {_identities.Count} ({how})");
         return new LiveLease(channel, index, _identities[index], now, holder);
     }
 
@@ -335,7 +335,7 @@ public sealed class LiveIdentityPool
             _refusalLogged.Remove(old);
         }
 
-        Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, $"sin identidad libre: las {_identities.Count} están en uso ({string.Join(", ", _byChannel.Keys)})");
+        Live.LiveActivity.Add(Live.LiveActivityKind.Problem, channel, $"no free identity: all {_identities.Count} in use ({string.Join(", ", _byChannel.Keys)})");
         _logger.LogWarning(
             "Live: no free portal identity for {Channel}; all {Count} are playing ({Channels})",
             channel,
@@ -349,7 +349,7 @@ public sealed class LiveIdentityPool
         {
             _byChannel.Remove(channel);
             _logger.LogInformation("Live: {Channel} released portal identity {Number} (idle)", channel, held.Index + 1);
-            Live.LiveActivity.Add(Live.LiveActivityKind.Identity, channel, $"devolvió la identidad {held.Index + 1} (nadie lo ve)");
+            Live.LiveActivity.Add(Live.LiveActivityKind.Identity, channel, $"gave back identity {held.Index + 1} (nobody watching)");
         }
     }
 

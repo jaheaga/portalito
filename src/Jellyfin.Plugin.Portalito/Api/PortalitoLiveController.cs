@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Jellyfin.Plugin.Portalito.Api;
 
 /// <summary>
-/// The live channels' state for administrators: what's playing now (the "En vivo ahora" page, after the Pluto TV and
+/// The live channels' state for administrators: what's playing now (the "Live now" page, after the Pluto TV and
 /// BBC plugins' status pages) and the channels' checks (<see cref="LiveCheckTask"/>).
 /// </summary>
 [ApiController]
@@ -55,6 +55,18 @@ public class PortalitoLiveController : ControllerBase
                     p.Value.Skew,
                 }),
         });
+
+    /// <summary>
+    /// The live channels of the "En vivo" libraries by name (<see cref="LiveThumbs.ChannelNames"/>): what the settings
+    /// page's channel pickers offer.
+    /// </summary>
+    [HttpGet("Channels")]
+    public ActionResult<object> Channels()
+    {
+        var config = Plugin.Instance?.Configuration;
+        var files = config is null ? Array.Empty<LiveChannelFile>() : CachedChannels(Recent.RecentLibraries.LiveRoot(config, _paths.DataPath));
+        return Ok(new { Channels = LiveThumbs.ChannelNames(files) });
+    }
 
     private static (DateTime At, string Root, IReadOnlyList<LiveChannelFile> Files) _channels = (DateTime.MinValue, string.Empty, Array.Empty<LiveChannelFile>());
 
@@ -125,8 +137,8 @@ public class PortalitoLiveController : ControllerBase
                     Address = s.RemoteEndPoint,
                     Method = s.PlayState?.PlayMethod?.ToString(),
                     Paused = s.PlayState?.IsPaused == true,
-                    Video = t is null ? null : (t.IsVideoDirect ? "copia " : "convierte ") + (t.VideoCodec ?? "?") + (t.Width is { } w && t.Height is { } h ? $" {w}x{h}" : string.Empty),
-                    Audio = t is null ? null : (t.IsAudioDirect ? "copia " : "convierte ") + (t.AudioCodec ?? "?"),
+                    Video = t is null ? null : (t.IsVideoDirect ? "copy " : "encode ") + (t.VideoCodec ?? "?") + (t.Width is { } w && t.Height is { } h ? $" {w}x{h}" : string.Empty),
+                    Audio = t is null ? null : (t.IsAudioDirect ? "copy " : "encode ") + (t.AudioCodec ?? "?"),
                     Mbps = t?.Bitrate is { } b ? Math.Round(b / 1_000_000.0, 1) : (double?)null,
                     Identity = holders.TryGetValue(code, out var index) ? index + 1 : (int?)null,
                     Cpu = cpu.TryGetValue(code, out var percent) && percent is { } p ? Math.Round(p, 1) : (double?)null,

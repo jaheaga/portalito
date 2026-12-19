@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>En vivo ahora</title>
+    <title>Live now</title>
 </head>
 <body>
 <div id="PortalitoLivePage" data-role="page" class="page type-interior pluginConfigurationPage">
@@ -33,34 +33,34 @@
     </style>
     <div data-role="content">
         <div class="content-primary lv-wrap">
-            <h2>En vivo ahora</h2>
-            <p class="lv-muted">Quién ve qué canal, cómo se reproduce, qué identidad del portal usa y lo último que pasó. Se actualiza cada 5 segundos.</p>
+            <h2>Live now</h2>
+            <p class="lv-muted">Who is watching which channel, how it plays, which portal identity it holds, and what happened lately. Refreshed every 5 seconds.</p>
 
             <div class="lv-counts">
-                <div class="lv-count"><span class="lv-muted">Viendo en vivo</span><b id="lvWatching">–</b></div>
-                <div class="lv-count"><span class="lv-muted">Identidades del portal en uso</span><b id="lvIdentities">–</b></div>
-                <div class="lv-count"><span class="lv-muted">Canales ocultos</span><b id="lvHidden">–</b></div>
-                <div class="lv-count"><span class="lv-muted">CPU del servidor</span><b id="lvCpu">–</b></div>
+                <div class="lv-count"><span class="lv-muted">Watching live</span><b id="lvWatching">–</b></div>
+                <div class="lv-count"><span class="lv-muted">Portal identities in use</span><b id="lvIdentities">–</b></div>
+                <div class="lv-count"><span class="lv-muted">Hidden channels</span><b id="lvHidden">–</b></div>
+                <div class="lv-count"><span class="lv-muted">Server CPU</span><b id="lvCpu">–</b></div>
             </div>
-            <div class="lv-bar" title="Azul: ffmpeg de los canales en vivo. Naranja: el resto del servidor."><span id="lvCpuLive"></span><span id="lvCpuRest"></span></div>
+            <div class="lv-bar" title="Blue: the live channels&rsquo; ffmpeg. Orange: the rest of the server."><span id="lvCpuLive"></span><span id="lvCpuRest"></span></div>
             <div class="lv-muted" id="lvCpuText"></div>
 
-            <h3>Viendo ahora</h3>
+            <h3>Watching now</h3>
             <div id="lvWatchingTable"></div>
 
-            <h3>Identidades del portal</h3>
+            <h3>Portal identities</h3>
             <div id="lvHolders"></div>
 
-            <h3>Revisión de canales</h3>
+            <h3>Channel checks</h3>
             <div id="lvChecks"></div>
 
-            <h3>Actividad</h3>
+            <h3>Activity</h3>
             <div class="lv-filter" id="lvFilter">
-                <button type="button" data-kind="" aria-pressed="true">Todo</button>
-                <button type="button" data-kind="Problem" aria-pressed="false">Problemas</button>
-                <button type="button" data-kind="Identity" aria-pressed="false">Identidades</button>
-                <button type="button" data-kind="Smoothed" aria-pressed="false">Corregido</button>
-                <button type="button" data-kind="Check" aria-pressed="false">Revisiones</button>
+                <button type="button" data-kind="" aria-pressed="true">All</button>
+                <button type="button" data-kind="Problem" aria-pressed="false">Problems</button>
+                <button type="button" data-kind="Identity" aria-pressed="false">Identities</button>
+                <button type="button" data-kind="Smoothed" aria-pressed="false">Smoothed</button>
+                <button type="button" data-kind="Check" aria-pressed="false">Checks</button>
             </div>
             <div id="lvActivity"></div>
         </div>
@@ -73,9 +73,9 @@
             var last = null;
             function el(id) { return page.querySelector('#' + id); }
             function esc(v) { return v == null ? '' : String(v).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-            function time(v) { return v ? new Date(v).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ''; }
+            function time(v) { return v ? new Date(v).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ''; }
             function table(head, rows) {
-                if (!rows.length) { return '<div class="lv-empty">Nada.</div>'; }
+                if (!rows.length) { return '<div class="lv-empty">Nothing.</div>'; }
                 return '<table><thead><tr>' + head.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>'
                     + rows.map(function (r) { return '<tr>' + r.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table>';
             }
@@ -84,30 +84,30 @@
                 var rows = last.Activity.filter(function (a) { return !kind || a.Kind === kind; }).map(function (a) {
                     return [esc(time(a.At)), '<span class="lv-kind k-' + esc(a.Kind) + '"></span>' + esc(a.Channel), esc(a.Text)];
                 });
-                el('lvActivity').innerHTML = table(['Hora', 'Canal', 'Qué pasó'], rows);
+                el('lvActivity').innerHTML = table(['Time', 'Channel', 'What happened'], rows);
             }
             function render(n) {
                 last = n;
                 el('lvWatching').textContent = n.Watching.length;
-                el('lvIdentities').textContent = n.Identities.Holders.length + ' de ' + n.Identities.Count;
+                el('lvIdentities').textContent = n.Identities.Holders.length + ' of ' + n.Identities.Count;
                 el('lvHidden').textContent = n.Checks.Hidden.length;
                 var machine = n.Cpu.Machine, live = n.Cpu.Live || 0;
                 el('lvCpu').textContent = machine == null ? '–' : Math.round(machine) + ' %';
                 el('lvCpuLive').style.width = Math.min(100, live) + '%';
                 el('lvCpuRest').style.width = machine == null ? '0' : Math.max(0, Math.min(100, machine) - Math.min(100, live)) + '%';
-                el('lvCpuText').textContent = machine == null ? '' : 'Canales en vivo: ' + live + ' % · resto del servidor: ' + Math.max(0, Math.round(machine - live)) + ' % (100 % = todos los núcleos)';
-                el('lvWatchingTable').innerHTML = table(['Canal', 'Persona', 'Equipo / app', 'Cómo', 'Identidad', 'CPU'], n.Watching.map(function (w) {
-                    var how = esc(w.Method || '') + (w.Paused ? ' (en pausa)' : '') + (w.Video ? '<br><span class="lv-muted">' + esc(w.Video) + ' · ' + esc(w.Audio) + (w.Mbps ? ' · ' + esc(w.Mbps) + ' Mb/s' : '') + '</span>' : '');
+                el('lvCpuText').textContent = machine == null ? '' : 'Live channels: ' + live + ' % · rest of the server: ' + Math.max(0, Math.round(machine - live)) + ' % (100 % = every core)';
+                el('lvWatchingTable').innerHTML = table(['Channel', 'Person', 'Device / app', 'How', 'Identity', 'CPU'], n.Watching.map(function (w) {
+                    var how = esc(w.Method || '') + (w.Paused ? ' (paused)' : '') + (w.Video ? '<br><span class="lv-muted">' + esc(w.Video) + ' · ' + esc(w.Audio) + (w.Mbps ? ' · ' + esc(w.Mbps) + ' Mb/s' : '') + '</span>' : '');
                     return [esc(w.Channel), esc(w.UserName), esc(w.Device) + '<br><span class="lv-muted">' + esc(w.App) + ' · ' + esc(w.Address) + '</span>', how, w.Identity ? esc(w.Identity) : '<span class="lv-muted">IPTV</span>', w.Cpu == null ? '' : esc(w.Cpu) + ' %'];
                 }));
-                el('lvHolders').innerHTML = table(['Identidad', 'Canal'], n.Identities.Holders.map(function (h) { return [esc(h.Identity), esc(h.Channel)]; }));
+                el('lvHolders').innerHTML = table(['Identity', 'Channel'], n.Identities.Holders.map(function (h) { return [esc(h.Identity), esc(h.Channel)]; }));
                 var c = n.Checks;
-                var checks = '<p>' + esc(c.Checked) + ' canales revisados de ' + esc(c.Channels) + (c.PortalRound ? ' · los del portal, por última vez el ' + esc(time(c.PortalRound)) : '') + '.</p>';
-                checks += table(['Estado', 'Canal', 'Carpeta', 'Problema', 'Revisado'],
-                    c.Hidden.map(function (h) { return ['<span style="color:var(--err)">Oculto</span>', esc(h.Name), esc(h.Folder), esc(h.Problem), esc(time(h.Checked))]; })
-                        .concat(c.Failing.map(function (h) { return ['<span style="color:var(--warn)">Falló una vez</span>', esc(h.Name), esc(h.Folder), esc(h.Problem), esc(time(h.Checked))]; })));
+                var checks = '<p>' + esc(c.Checked) + ' of ' + esc(c.Channels) + ' channels checked' + (c.PortalRound ? ' · the portal\u2019s all checked last on ' + esc(time(c.PortalRound)) : '') + '.</p>';
+                checks += table(['State', 'Channel', 'Folder', 'Problem', 'Checked'],
+                    c.Hidden.map(function (h) { return ['<span style="color:var(--err)">Hidden</span>', esc(h.Name), esc(h.Folder), esc(h.Problem), esc(time(h.Checked))]; })
+                        .concat(c.Failing.map(function (h) { return ['<span style="color:var(--warn)">Failed once</span>', esc(h.Name), esc(h.Folder), esc(h.Problem), esc(time(h.Checked))]; })));
                 if (c.Skewed.length) {
-                    checks += '<p class="lv-muted">Audio y video desfasados (no se ven directo en Wholphin): ' + c.Skewed.map(function (s) { return esc(s.Name) + ' (' + esc(s.Seconds) + ' s)'; }).join(', ') + '.</p>';
+                    checks += '<p class="lv-muted">Audio and video out of step (not played direct in Wholphin): ' + c.Skewed.map(function (s) { return esc(s.Name) + ' (' + esc(s.Seconds) + ' s)'; }).join(', ') + '.</p>';
                 }
                 el('lvChecks').innerHTML = checks;
                 activity();

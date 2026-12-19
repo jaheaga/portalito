@@ -51,7 +51,7 @@ public sealed class LiveCheckTests
         });
 
         Assert.Equal(LiveCheckOutcome.Fails, result.Outcome);
-        Assert.Equal("el segmento no trae video", result.Problem);
+        Assert.Equal("the segment has no video", result.Problem);
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed class LiveCheckTests
     public void A_check_before_an_event_counts_but_never_hides()
     {
         var gone = new LiveCheckResult(LiveCheckOutcome.Gone, "no existe (404)");
-        var fails = new LiveCheckResult(LiveCheckOutcome.Fails, "respondió 502");
+        var fails = new LiveCheckResult(LiveCheckOutcome.Fails, "answered 502");
         Assert.False(LiveCheckStore.After(null, "X", "deportes", gone, T0, mayHide: false).Hidden);
         var once = LiveCheckStore.After(null, "X", "deportes", fails, T0);
         var twice = LiveCheckStore.After(once, "X", "deportes", fails, T0.AddHours(1), mayHide: false);
@@ -153,14 +153,14 @@ public sealed class LiveCheckTests
     [Fact]
     public void Two_failures_in_a_row_hide_a_channel_one_success_brings_it_back_and_unknown_changes_nothing()
     {
-        var fails = new LiveCheckResult(LiveCheckOutcome.Fails, "respondió 502");
+        var fails = new LiveCheckResult(LiveCheckOutcome.Fails, "answered 502");
         var once = LiveCheckStore.After(null, "ESPN", "deportes", fails, T0);
         Assert.False(once.Hidden);
         var twice = LiveCheckStore.After(once, "ESPN", "deportes", fails, T0.AddHours(6));
         Assert.True(twice.Hidden);
         Assert.Equal(2, twice.Failures);
 
-        var unknown = LiveCheckStore.After(twice, "ESPN", "deportes", new LiveCheckResult(LiveCheckOutcome.Unknown, "no contestó a tiempo"), T0.AddHours(12));
+        var unknown = LiveCheckStore.After(twice, "ESPN", "deportes", new LiveCheckResult(LiveCheckOutcome.Unknown, "no answer in time"), T0.AddHours(12));
         Assert.True(unknown.Hidden);
         Assert.Equal(2, unknown.Failures);
 
