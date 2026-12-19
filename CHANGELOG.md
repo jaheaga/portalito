@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.21.0 — 2026-12-18
 
 ### Added
 
@@ -9,7 +9,9 @@
   library but those, and a user who already has a list only loses them. Applied at start-up, at once when a user is
   created (measured: 0.5 s, so a new user never sees them), within seconds when a user is edited (an administrator
   ticking "all libraries" is undone in 2 s), and every hour. A library added to the server later is added to every such
-  list; the plugin's own libraries keep their own rules. Replaces an external script that ran every 5 minutes.
+  list; the plugin's own libraries keep their own rules. Saving the setting applies it at once. While a configured name
+  matches no library (a renamed library gets a new id), no new library is handed out, and the log says so. Emptying the
+  setting later gives nobody "all libraries" back. Replaces an external script that ran every 5 minutes.
 - **`GET /Portalito/Metrics`**: the plugin's state in Prometheus' text format, for an administrator's API key. Live
   channels by check state (each with its folder and whether it's a main feed), the portal round, live identities in use,
   live activity by kind, IPTV stalls by where they went, playback starts with each stage's time and the slow ones, and

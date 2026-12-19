@@ -49,19 +49,21 @@ public sealed class SubtitleFileCache
 
         // Not the request's token: a start that gives up waiting must not stop the download it leaves behind.
         var all = LocalCopiesAsync(files, CancellationToken.None);
-        var done = await Task.WhenAny(all, Task.Delay(wait, cancellationToken)).ConfigureAwait(false);
+        _ = all.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var done = await Task.WhenAny(all, Task.Delay(wait, waiting.Token)).ConfigureAwait(false);
+        await waiting.CancelAsync().ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         if (done == all)
         {
             return await all.ConfigureAwait(false);
         }
 
-        _ = all.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-        return files.Select(f => LocalPath(f) is { } path && File.Exists(path) ? f with { Url = path } : null).OfType<SubtitleFile>().ToList();
+        return files.Select(f => (File: f, Path: LocalPath(f))).Where(p => File.Exists(p.Path)).Select(p => p.File with { Url = p.Path }).ToList();
     }
 
     /// <summary>Where a portal subtitle file is kept: named by the URL's hash, so the same file is only ever downloaded once.</summary>
-    private string? LocalPath(SubtitleFile file)
+    private string LocalPath(SubtitleFile file)
     {
         var name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.Url)))[..32].ToLowerInvariant();
         return Path.Combine(_directory, $"{name}.{file.Format}");
@@ -69,7 +71,7 @@ public sealed class SubtitleFileCache
 
     private async Task<SubtitleFile?> LocalCopyAsync(SubtitleFile file, CancellationToken cancellationToken)
     {
-        var path = LocalPath(file)!;
+        var path = LocalPath(file);
         if (File.Exists(path))
         {
             return file with { Url = path };

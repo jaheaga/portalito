@@ -606,8 +606,12 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
     last. They're the web client's "usersettings" display preferences (client `emby`), whose id Jellyfin derives as the
     MD5 of the UTF-16 name (`UserSetup.WebSettingsId`).
   - **Admin-only libraries** (`AdminOnlyLibraries`, `UserSetup.KeepOut`): not once but every time -- at start-up, at
-    once when a user is created, 2 s after a burst of edits (`UpdatedUserConsumer` for `UserUpdatedEventArgs`; a save
-    that changes nothing ends the loop), and hourly. "All libraries" becomes the list of every other library; a list
+    once when a user is created, 2 s after a burst of edits (`UpdatedUserConsumer` for `UserUpdatedEventArgs`, which
+    12.4 raises only for a policy change or a rename -- not for the plugin's own `UpdateUserAsync` -- so there's no loop),
+    when the setting is saved, and hourly. A pass that changed someone is repeated after 2 and 10 min: other tasks save
+    users from copies read earlier, which can bring "all libraries" back. While a configured name matches no library (a
+    rename gives a library a new id), nothing new is handed out. Once it ran, new libraries keep reaching the lists even
+    if the setting is emptied. "All libraries" becomes the list of every other library; a list
     loses them. Libraries new to the server since the last look (remembered in `users.json`; the first look only
     records) are added to every list, except the plugin's own (a `portalito-*.txt` marker), which have their own rules.
 - **Matches**: a TMDB title's portal match is cached a week, a miss a day (`DiscoveryBrowser`), so a daily run doesn't

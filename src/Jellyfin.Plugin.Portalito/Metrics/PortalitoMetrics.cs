@@ -12,7 +12,31 @@ namespace Jellyfin.Plugin.Portalito.Metrics;
 /// </summary>
 public static class PortalitoMetrics
 {
-    private static readonly ConcurrentDictionary<(string Name, string Labels), double> Counters = new();
+    private static readonly ConcurrentDictionary<(string Name, string Labels), double> Counters = Initial();
+
+    /// <summary>
+    /// The counters alerts read, at zero from the start: Prometheus' increase() misses the first event of a series that
+    /// appears with it, and an alert on a missing series sees "no data" instead of 0.
+    /// </summary>
+    private static ConcurrentDictionary<(string Name, string Labels), double> Initial()
+    {
+        var counters = new ConcurrentDictionary<(string Name, string Labels), double>();
+        foreach (var (name, label, values) in new[]
+                 {
+                     ("portalito_live_stalls_total", "to", new[] { "own", "backup" }),
+                     ("portalito_playback_starts_total", "from", new[] { "portal", "disk" }),
+                     ("portalito_playback_starts_slow_total", "from", new[] { "portal", "disk" }),
+                     ("portalito_live_activity_total", "kind", new[] { "identity", "problem", "smoothed", "check" }),
+                 })
+        {
+            foreach (var value in values)
+            {
+                counters[(name, Labels(new[] { (label, value) }))] = 0;
+            }
+        }
+
+        return counters;
+    }
 
     /// <summary>Adds <paramref name="amount"/> to a counter, by its labels (name and value pairs).</summary>
     public static void Add(string name, double amount, params (string Name, string Value)[] labels)
@@ -24,9 +48,6 @@ public static class PortalitoMetrics
     /// <summary>The counters as they are now (tests).</summary>
     public static double Get(string name, params (string Name, string Value)[] labels)
         => Counters.TryGetValue((name, Labels(labels)), out var n) ? n : 0;
-
-    /// <summary>Forgets every counter (tests).</summary>
-    public static void Clear() => Counters.Clear();
 
     /// <summary>Writes every counter, with a <c># TYPE … counter</c> line per name.</summary>
     public static void WriteCounters(StringBuilder text)

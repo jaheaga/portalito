@@ -80,9 +80,9 @@ public class PortalitoMetricsController : ControllerBase
                 ((double)proxy.LiveHolders().Count, new[] { ("state", "in_use") }),
             });
         }
-        catch (Portal.PortalException)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Not configured: no identities.
+            // Not configured (PortalException) or anything else: no identities, but the rest of the scrape still answers.
         }
 
         PortalitoMetrics.WriteCounters(text);
