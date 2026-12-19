@@ -76,7 +76,7 @@ public sealed class SportsStore
 
         body["Received"] = _time.GetUtcNow();
         var text = body.ToJsonString(Json);
-        if (text.Length > MaxReportBytes)
+        if (System.Text.Encoding.UTF8.GetByteCount(text) > MaxReportBytes)
         {
             return false;
         }

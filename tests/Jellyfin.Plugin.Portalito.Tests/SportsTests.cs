@@ -331,6 +331,15 @@ public class SportsPageTests
         => Assert.Equal(expected, Eval($"PortalitoSports.channelLabel('{name}')"));
 
     [Fact]
+    public void A_found_event_is_titled_for_the_family()
+    {
+        Assert.Equal("Zeta vs. Alfa", Eval("PortalitoSports.matchTitle({ Home: { Name: 'Zeta FC', Short: 'Zeta' }, Away: { Name: 'Alfa FC', Short: 'Alfa ' } }, 'Liga')"));
+        Assert.Equal("F1: Sample Grand Prix", Eval("PortalitoSports.matchTitle({ Name: 'Sample Grand Prix', Session: 'Race' }, 'F1')"));
+        Assert.Equal("F1 Clasificación: Sample Grand Prix", Eval("PortalitoSports.matchTitle({ Name: 'Sample Grand Prix', Session: 'Qual' }, 'F1')"));
+        Assert.Equal("Big Card", Eval("PortalitoSports.matchTitle({ Name: 'Big Card' }, 'UFC')"));
+    }
+
+    [Fact]
     public void Leagues_move_up_and_down_and_stay_put_at_the_ends()
     {
         Assert.Equal("b,a,c", Eval("PortalitoSports.move(['a','b','c'], 1, -1).join()"));

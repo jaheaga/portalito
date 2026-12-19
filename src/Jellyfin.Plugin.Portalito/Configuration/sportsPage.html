@@ -160,6 +160,8 @@
             var sessions = [['FP1', 'Practice 1'], ['FP2', 'Practice 2'], ['FP3', 'Practice 3'], ['SS', 'Sprint qualifying'], ['SR', 'Sprint'], ['Qual', 'Qualifying'], ['Race', 'Race']];
             // Minutes each racing session is kept on screen.
             var sessionMinutes = { FP1: 60, FP2: 60, FP3: 60, SS: 45, SR: 60, Qual: 90, Race: 150 };
+            // What the family reads in a session's title ("F1 Clasificación: …"); the race has none ("F1: …").
+            var sessionTitles = { FP1: 'Libres 1', FP2: 'Libres 2', FP3: 'Libres 3', SS: 'Clasificación sprint', SR: 'Sprint', Qual: 'Clasificación', Race: '' };
             // Generic list to add from: public codes of the results source. Names are what the family sees under a title.
             var catalog = [
                 ['soccer/fifa.world', 'Mundial'], ['soccer/fifa.worldq.conmebol', 'Eliminatorias (Sudamérica)'], ['soccer/fifa.worldq.uefa', 'Eliminatorias (Europa)'],
@@ -182,6 +184,13 @@
             function newLeague(code, name) {
                 return { Code: code, Name: name || catalogName(code), On: true, Show: isRacing(code) ? 'all' : 'mine', From: null, Teams: [], Channels: [],
                     GuideWords: [], SignalChannels: [], Notify: 'never', Sessions: isRacing(code) ? ['Qual', 'Race'] : [], NoDailyLimit: false };
+            }
+            // The title an event found in the results gets: "Home vs. Away" for a match, "F1 Clasificación: Name" for a
+            // session (series = the league's short name), the event's own name for anything else.
+            function matchTitle(m, series) {
+                if (m.Home && m.Away) { return (m.Home.Short || m.Home.Name).trim() + ' vs. ' + (m.Away.Short || m.Away.Name).trim(); }
+                if (m.Session) { var t = sessionTitles[m.Session]; return series + (t ? ' ' + t : t === '' ? '' : ' ' + m.Session) + ': ' + m.Name; }
+                return m.Name;
             }
             function emptyRules() { return { Version: 1, MaxPerDay: 3, HoursAhead: 36, Leagues: [] }; }
             // The list with item i moved by step (-1 up, +1 down); the same list when it can't move.
@@ -230,7 +239,7 @@
                 return what + (stars.length && l.Show !== 'mine' ? ' · ★ ' + stars.join(', ') : '') + notify + (l.NoDailyLimit ? ' · outside the daily limit' : '') + '.';
             }
             return { rounds: rounds, sessions: sessions, sessionMinutes: sessionMinutes, catalog: catalog, isRacing: isRacing, isCode: isCode,
-                catalogName: catalogName, newLeague: newLeague, emptyRules: emptyRules, move: move, words: words, plain: plain, channelLabel: channelLabel, whenText: whenText, summary: summary };
+                catalogName: catalogName, newLeague: newLeague, matchTitle: matchTitle, emptyRules: emptyRules, move: move, words: words, plain: plain, channelLabel: channelLabel, whenText: whenText, summary: summary };
         })();
         // </pure>
         (function () {
@@ -430,8 +439,8 @@
                 picked = { match: m, code: el('spFindLeague').value };
                 var start = new Date(m.Start);
                 var minutes = m.Session ? (P.sessionMinutes[m.Session] || 120) : 180; // a match: 3 h, extra time and penalties included
-                el('spTitle').value = m.Home ? (m.Home.Short || m.Home.Name) + ' vs. ' + ((m.Away && (m.Away.Short || m.Away.Name)) || '?')
-                    : (m.Session === 'Race' ? 'F1: ' : 'F1 ' + sessionName(m.Session) + ': ') + m.Name;
+                var code = el('spFindLeague').value;
+                el('spTitle').value = P.matchTitle(m, code === 'racing/f1' ? 'F1' : leagueNameOf(code));
                 el('spStart').value = localInput(start);
                 el('spEnd').value = localInput(new Date(start.getTime() + minutes * 60000));
                 subtitleFromChannel();
@@ -538,7 +547,7 @@
             }
 
             // ---------- leagues and teams ----------
-            function dirty() { return JSON.stringify(rules) !== saved; }
+            function dirty() { return rules !== null && JSON.stringify(rules) !== saved; }
             var barTimer = null;
             function markDirty() {
                 el('spSaveRules').disabled = !dirty();
@@ -603,8 +612,10 @@
                             + '<button type="button" data-delch="' + ci + '" aria-label="Remove ' + esc(c) + '">&times;</button></span>';
                     }).join('') + '</div><div class="sp-row" style="margin-top:.4rem"><input type="text" data-newch list="spBrandList" placeholder="Add a channel: ESPN 2, Win Sports+&hellip;" style="width:18rem"><button type="button" data-a="addch">Add</button></div>'
                         + '<div class="sp-small sp-muted">The name is enough (&ldquo;ESPN 2&rdquo;): every copy and quality of that channel counts.</div></div>';
+                    var notifyChoices = racing ? [['never', 'Never'], ['always', 'For every session']]
+                        : [['never', 'Never'], ['stars', 'For starred teams\u2019 matches'], ['finals', 'For finals'], ['always', 'For every event']];
                     body += '<label>Message</label><select data-f="Notify" style="max-width:22rem">'
-                        + [['never', 'Never'], ['stars', 'For starred teams\u2019 matches'], ['finals', 'For finals'], ['always', 'For every event']].map(function (o) {
+                        + notifyChoices.map(function (o) {
                             return '<option value="' + o[0] + '"' + (l.Notify === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
                         }).join('') + '</select>'
                         + '<span></span><label><input type="checkbox" data-f="NoDailyLimit"' + (l.NoDailyLimit ? ' checked' : '') + '> Outside the daily limit (a World Cup: every match counts)</label>'
@@ -644,6 +655,7 @@
             }
             function leagueOf(node) { var card = node.closest('.sp-league'); return card ? { i: +card.getAttribute('data-i'), l: rules.Leagues[+card.getAttribute('data-i')] } : null; }
             el('spLeagues').addEventListener('change', function (ev) {
+                if (!rules) { return; }
                 var t = ev.target, x = leagueOf(t);
                 if (!x) { return; }
                 var f = t.getAttribute('data-f');
@@ -663,6 +675,7 @@
                 renderRules();
             });
             el('spLeagues').addEventListener('click', function (ev) {
+                if (!rules) { return; }
                 var b = ev.target.closest('button');
                 if (!b) { return; }
                 var x = leagueOf(b);
@@ -701,9 +714,12 @@
                     if (b) { b.click(); }
                 }
             });
-            el('spMaxPerDay').addEventListener('change', function () { rules.MaxPerDay = Math.max(0, Math.min(20, +el('spMaxPerDay').value || 0)); markDirty(); });
-            el('spHoursAhead').addEventListener('change', function () { rules.HoursAhead = Math.max(6, Math.min(72, +el('spHoursAhead').value || 36)); markDirty(); });
+            // An emptied or unreadable box keeps the value it had.
+            function number(id, low, high, current) { var v = parseInt(el(id).value, 10); v = isNaN(v) ? current : Math.max(low, Math.min(high, v)); el(id).value = v; return v; }
+            el('spMaxPerDay').addEventListener('change', function () { if (!rules) { return; } rules.MaxPerDay = number('spMaxPerDay', 0, 20, rules.MaxPerDay); markDirty(); });
+            el('spHoursAhead').addEventListener('change', function () { if (!rules) { return; } rules.HoursAhead = number('spHoursAhead', 6, 72, rules.HoursAhead); markDirty(); });
             el('spAddLeagueGo').addEventListener('click', function () {
+                if (!rules) { return; }
                 var code = el('spAddCode').value.trim().toLowerCase() || el('spAddLeague').value;
                 if (!code) { return; }
                 if (!P.isCode(code)) { sayBar('error', 'A code reads like soccer/ita.1 or racing/f1.'); return; }
@@ -717,6 +733,7 @@
                 if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
             });
             el('spSaveRules').addEventListener('click', function () {
+                if (!dirty()) { return; }
                 el('spSaveRules').disabled = true;
                 say('spRulesSay', '', 'Saving\u2026');
                 api('POST', 'Portalito/Sports/Rules', rules).then(function (clean) {
@@ -725,13 +742,19 @@
                     sayBar('ok', 'Saved. The script follows it from its next run.');
                 }, function (err) { problem(err).then(function (t) { markDirty(); say('spRulesSay', 'error', t); }); });
             });
-            el('spUndoRules').addEventListener('click', function () { rules = JSON.parse(saved) || P.emptyRules(); say('spRulesSay', '', ''); renderRules(); });
+            el('spUndoRules').addEventListener('click', function () { if (!rules) { return; } rules = JSON.parse(saved) || P.emptyRules(); say('spRulesSay', '', ''); renderRules(); });
             function loadRules() {
                 return getJSON('Portalito/Sports/Rules').then(function (r) {
                     saved = JSON.stringify(r.Rules || null);
                     rules = r.Rules ? JSON.parse(saved) : P.emptyRules();
                     renderRules();
-                }, function () { sayBar('error', 'Couldn\u2019t read the leagues.'); });
+                }, function () {
+                    // Nothing can be changed (or saved over the real list) until they're read.
+                    rules = null;
+                    el('spLeagues').innerHTML = '';
+                    el('spRulesNote').innerHTML = '<div class="sp-box" style="color:var(--err)">Couldn\u2019t read the leagues: reload the page to change them.</div>';
+                    el('spSaveBar').hidden = true;
+                });
             }
             function loadChannels() {
                 return getJSON('Portalito/Events/Channels').then(function (list) {
