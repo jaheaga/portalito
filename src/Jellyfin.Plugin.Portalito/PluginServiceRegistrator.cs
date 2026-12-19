@@ -91,6 +91,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<Users.UserSetup>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Users.UserSetup>());
         serviceCollection.AddScoped<MediaBrowser.Controller.Events.IEventConsumer<Jellyfin.Data.Events.Users.UserCreatedEventArgs>, Users.NewUserConsumer>();
+        serviceCollection.AddScoped<MediaBrowser.Controller.Events.IEventConsumer<Jellyfin.Data.Events.Users.UserUpdatedEventArgs>, Users.UpdatedUserConsumer>();
 
         // Home rows titled by library name (CleanHomeRowTitles): rewrites one string of the web client's language files.
         serviceCollection.AddTransient<Microsoft.AspNetCore.Hosting.IStartupFilter, Web.HomeTitlesStartupFilter>();

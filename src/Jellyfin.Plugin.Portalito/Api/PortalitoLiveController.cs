@@ -59,7 +59,7 @@ public class PortalitoLiveController : ControllerBase
     private static (DateTime At, string Root, IReadOnlyList<LiveChannelFile> Files) _channels = (DateTime.MinValue, string.Empty, Array.Empty<LiveChannelFile>());
 
     // The libraries' channels, read at most every 30 s: the page asks every 5 s, and each read opens every channel's file.
-    private static IReadOnlyList<LiveChannelFile> CachedChannels(string root)
+    internal static IReadOnlyList<LiveChannelFile> CachedChannels(string root)
     {
         var cached = _channels;
         if (cached.Root == root && DateTime.UtcNow - cached.At < TimeSpan.FromSeconds(30))

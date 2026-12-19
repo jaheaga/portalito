@@ -34,11 +34,44 @@ public sealed class SubtitleFileCache
         return copies.OfType<SubtitleFile>().ToList();
     }
 
+    /// <summary>
+    /// Like <see cref="LocalCopiesAsync"/>, but waits at most <paramref name="wait"/>: a playback start can't sit on a slow
+    /// subtitle server for the whole <see cref="DownloadTimeout"/> (a start took 8.4 s that way, 2026-12-18). What isn't
+    /// on disk by then is left out of this start and keeps downloading in the background (up to
+    /// <see cref="DownloadTimeout"/>), so the next start has it.
+    /// </summary>
+    public async Task<IReadOnlyList<SubtitleFile>> LocalCopiesWithinAsync(IReadOnlyList<SubtitleFile> files, TimeSpan wait, CancellationToken cancellationToken)
+    {
+        if (files.Count == 0)
+        {
+            return Array.Empty<SubtitleFile>();
+        }
+
+        // Not the request's token: a start that gives up waiting must not stop the download it leaves behind.
+        var all = LocalCopiesAsync(files, CancellationToken.None);
+        _ = all.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var done = await Task.WhenAny(all, Task.Delay(wait, waiting.Token)).ConfigureAwait(false);
+        await waiting.CancelAsync().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (done == all)
+        {
+            return await all.ConfigureAwait(false);
+        }
+
+        return files.Select(f => (File: f, Path: LocalPath(f))).Where(p => File.Exists(p.Path)).Select(p => p.File with { Url = p.Path }).ToList();
+    }
+
+    /// <summary>Where a portal subtitle file is kept: named by the URL's hash, so the same file is only ever downloaded once.</summary>
+    private string LocalPath(SubtitleFile file)
+    {
+        var name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.Url)))[..32].ToLowerInvariant();
+        return Path.Combine(_directory, $"{name}.{file.Format}");
+    }
+
     private async Task<SubtitleFile?> LocalCopyAsync(SubtitleFile file, CancellationToken cancellationToken)
     {
-        // Named by the URL's hash: the same portal file is only ever downloaded once.
-        var name = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(file.Url)))[..32].ToLowerInvariant();
-        var path = Path.Combine(_directory, $"{name}.{file.Format}");
+        var path = LocalPath(file);
         if (File.Exists(path))
         {
             return file with { Url = path };

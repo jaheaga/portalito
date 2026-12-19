@@ -46,7 +46,13 @@ public static class PortalMeter
     }
 
     public static void Add(string kind, string? key, long amount = 1)
-        => Counts.AddOrUpdate((kind, string.IsNullOrEmpty(key) ? "other" : key), amount, (_, n) => n + amount);
+    {
+        var name = string.IsNullOrEmpty(key) ? "other" : key;
+        Counts.AddOrUpdate((kind, name), amount, (_, n) => n + amount);
+
+        // The same, never reset, for /Portalito/Metrics (the hourly log line above starts over each hour).
+        Metrics.PortalitoMetrics.Add(kind == CdnKb ? "portalito_portal_use_bytes_total" : "portalito_portal_use_total", amount, ("kind", kind == CdnKb ? "cdn" : kind), ("key", name));
+    }
 
     /// <summary>Bytes of a title's file read from the CDN by <paramref name="reader"/> (kept as bytes, written as KB).</summary>
     public static void AddCdnBytes(string? reader, long bytes)

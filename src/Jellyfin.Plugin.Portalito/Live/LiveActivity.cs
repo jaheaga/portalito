@@ -38,6 +38,7 @@ public static class LiveActivity
     /// <summary>Adds an entry.</summary>
     public static void Add(LiveActivityEntry entry)
     {
+        Metrics.PortalitoMetrics.Count("portalito_live_activity_total", ("kind", entry.Kind.ToString().ToLowerInvariant()));
         lock (Gate)
         {
             Entries.AddFirst(entry);

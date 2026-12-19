@@ -224,6 +224,7 @@ public class PortalitoProxyController : ControllerBase
     // Said in the log and the live activity: which feed a stalled channel went over to (the stream ids only).
     private void Switched(string id, string to)
     {
+        Metrics.PortalitoMetrics.Count("portalito_live_stalls_total", ("to", to == id ? "own" : "backup"));
         _logger.LogInformation("xlive/{Id}: the channel stalled; now playing from {Source}", id, to == id ? "its own feed again" : "its backup feed " + to);
         Live.LiveActivity.Add(Live.LiveActivityKind.Smoothed, "x" + id, to == id ? "se trabó; vuelve a su propia señal" : "se trabó; pasa a la señal de respaldo x" + to);
     }

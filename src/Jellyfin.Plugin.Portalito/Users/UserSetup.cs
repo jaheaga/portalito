@@ -28,6 +28,8 @@ namespace Jellyfin.Plugin.Portalito.Users;
 /// server.</item>
 /// <item>The web client's home lists the library tiles last instead of first, once per user who never chose their own
 /// home sections: with a library per row, the tiles otherwise push every row below the fold.</item>
+/// <item>The libraries only administrators see (<c>AdminOnlyLibraries</c>) are kept out of everyone else's reach,
+/// every time (not once): at start-up, as soon as a user is created or edited, and every hour (<see cref="KeepOut"/>).</item>
 /// </list>
 /// Each step is done once per user and remembered (<c>portalito/users.json</c>), so anything an admin changes afterwards
 /// stays as they set it.
@@ -55,16 +57,25 @@ public sealed class UserSetup : IHostedService
     private readonly IUserManager _users;
     private readonly IDisplayPreferencesManager _displayPreferences;
     private readonly ITaskManager _tasks;
+    private readonly ILibraryManager _library;
     private readonly ILogger<UserSetup> _logger;
     private readonly string _storePath;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private CancellationTokenSource? _stopping;
+    private Timer? _hourly;
+    private string _missingLogged = string.Empty;
+    private int _updatePending;
+    private string? _adminOnlySeen = Plugin.Instance?.Configuration.AdminOnlyLibraries ?? string.Empty;
 
-    public UserSetup(IUserManager users, IDisplayPreferencesManager displayPreferences, ITaskManager tasks, IApplicationPaths paths, ILogger<UserSetup> logger)
+    /// <summary>How often the admin-only libraries are applied again (a library added since, a user changed by other means).</summary>
+    internal static readonly TimeSpan KeepOutEvery = TimeSpan.FromHours(1);
+
+    public UserSetup(IUserManager users, IDisplayPreferencesManager displayPreferences, ITaskManager tasks, ILibraryManager library, IApplicationPaths paths, ILogger<UserSetup> logger)
     {
         _users = users;
         _displayPreferences = displayPreferences;
         _tasks = tasks;
+        _library = library;
         _logger = logger;
         _storePath = Path.Combine(paths.DataPath, "portalito", "users.json");
     }
@@ -79,6 +90,13 @@ public sealed class UserSetup : IHostedService
     {
         _stopping = new CancellationTokenSource();
         var token = _stopping.Token;
+
+        // Hourly, whatever happens to the first pass below (a failed one mustn't leave the admin-only libraries unenforced).
+        _hourly = new Timer(_ => Later(null, TimeSpan.Zero), null, TimeSpan.FromMinutes(1) + KeepOutEvery, KeepOutEvery);
+        if (Plugin.Instance is { } plugin)
+        {
+            plugin.ConfigurationChanged += OnConfigurationChanged;
+        }
 
         // The rest of the server starts first; nothing here is urgent.
         _ = Task.Run(
@@ -104,11 +122,51 @@ public sealed class UserSetup : IHostedService
     public Task StopAsync(CancellationToken cancellationToken)
     {
         _stopping?.Cancel();
+        _hourly?.Dispose();
+        if (Plugin.Instance is { } plugin)
+        {
+            plugin.ConfigurationChanged -= OnConfigurationChanged;
+        }
+
         return Task.CompletedTask;
     }
 
-    /// <summary>Called when a user is created: their setup, once the dashboard is done with them (<see cref="AfterCreation"/>).</summary>
+    // Saving the settings applies a changed AdminOnlyLibraries at once, not at the next hourly pass.
+    private void OnConfigurationChanged(object? sender, MediaBrowser.Model.Plugins.BasePluginConfiguration e)
+    {
+        var now = (e as PluginConfiguration)?.AdminOnlyLibraries ?? string.Empty;
+        if (!string.Equals(Interlocked.Exchange(ref _adminOnlySeen, now), now, StringComparison.Ordinal))
+        {
+            Later(null, TimeSpan.FromSeconds(2));
+        }
+    }
+
+    /// <summary>
+    /// Called when a user is created: the admin-only libraries taken away at once (a new user is born with "all
+    /// libraries", so even the 20 s wait would show them), then their setup, once the dashboard is done with them
+    /// (<see cref="AfterCreation"/>).
+    /// </summary>
     public void Created(Guid userId)
+    {
+        Later(null, TimeSpan.Zero);
+        Later(userId, AfterCreation);
+    }
+
+    /// <summary>
+    /// Called when a user is edited: an administrator ticking "all libraries" for someone gets the admin-only libraries
+    /// taken out again right away. Jellyfin raises it only for a policy change or a rename (12.4's UpdatePolicyAsync,
+    /// RenameUser), not for the plugin's own saves (UpdateUserAsync), so there's no loop.
+    /// </summary>
+    public void Updated()
+    {
+        // Edits come in bursts (the dashboard saves a user's policy and settings one after the other): one pass for all.
+        if (!string.IsNullOrWhiteSpace(Plugin.Instance?.Configuration.AdminOnlyLibraries) && Interlocked.Exchange(ref _updatePending, 1) == 0)
+        {
+            Later(null, TimeSpan.FromSeconds(2), () => Interlocked.Exchange(ref _updatePending, 0));
+        }
+    }
+
+    private void Later(Guid? created, TimeSpan wait, Action? beforeApply = null, bool followUp = false)
     {
         var token = _stopping?.Token ?? CancellationToken.None;
         _ = Task.Run(
@@ -116,15 +174,16 @@ public sealed class UserSetup : IHostedService
             {
                 try
                 {
-                    await Task.Delay(AfterCreation, token).ConfigureAwait(false);
-                    await ApplyAsync(userId, token).ConfigureAwait(false);
+                    await Task.Delay(wait, token).ConfigureAwait(false);
+                    beforeApply?.Invoke();
+                    await ApplyAsync(created, token, followUp).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Couldn't set up the new user {User}", userId);
+                    _logger.LogError(ex, "Couldn't set up the server's users ({User})", created?.ToString() ?? "all");
                 }
             },
             token);
@@ -134,7 +193,7 @@ public sealed class UserSetup : IHostedService
     /// The once-per-user steps the settings ask for, for every user (and the new-user setup for <paramref name="created"/>,
     /// when given). Returns how many users changed.
     /// </summary>
-    public async Task<int> ApplyAsync(Guid? created, CancellationToken cancellationToken)
+    public async Task<int> ApplyAsync(Guid? created, CancellationToken cancellationToken, bool followUp = false)
     {
         if (Plugin.Instance?.Configuration is not { } config)
         {
@@ -145,38 +204,91 @@ public sealed class UserSetup : IHostedService
         try
         {
             var store = Load();
+            var before = JsonSerializer.Serialize(store); // before AdminOnly: the libraries it records must be saved too
+            var knownBefore = store.Libraries.ToHashSet(StringComparer.Ordinal);
             var changed = 0;
             var setUp = false;
+            var failed = 0;
+            var access = AdminOnly(config, store);
+            var keptOut = 0;
             foreach (var user in FollowLibrary.AllUsers(_users))
             {
                 var id = user.Id.ToString("N", System.Globalization.CultureInfo.InvariantCulture);
                 var dirty = false;
-                if (created == user.Id && config.NewUserSetup && store.SetUp.Add(id))
+                var newSetUp = false;
+                var newHidden = false;
+                try
                 {
-                    dirty |= GiveAccess(user);
-                    setUp = true;
-                    _logger.LogInformation("New user {User}: every library and channel, no live TV", user.Username);
-                }
+                    if (created == user.Id && config.NewUserSetup && store.SetUp.Add(id))
+                    {
+                        newSetUp = true;
+                        dirty |= GiveAccess(user);
+                        setUp = true;
+                        _logger.LogInformation("New user {User}: every library and channel, no live TV", user.Username);
+                    }
 
-                if (config.HideUsersFromLogin && store.Hidden.Add(id) && !user.HasPermission(PermissionKind.IsHidden))
-                {
-                    user.SetPermission(PermissionKind.IsHidden, true);
-                    dirty = true;
-                }
+                    newHidden = config.HideUsersFromLogin && store.Hidden.Add(id);
+                    if (newHidden && !user.HasPermission(PermissionKind.IsHidden))
+                    {
+                        user.SetPermission(PermissionKind.IsHidden, true);
+                        dirty = true;
+                    }
 
-                if (dirty)
-                {
-                    await _users.UpdateUserAsync(user).ConfigureAwait(false);
-                    changed++;
-                }
+                    if (access is not null && KeepOut(user, access.Value.Private, access.Value.Libraries, access.Value.Added))
+                    {
+                        dirty = true;
+                        keptOut++;
+                        _logger.LogInformation("User {User}: libraries only administrators see kept out", user.Username);
+                    }
 
-                if (store.WebHome.Add(id))
+                    if (dirty)
+                    {
+                        await _users.UpdateUserAsync(user).ConfigureAwait(false);
+                        changed++;
+                    }
+
+                    if (store.WebHome.Add(id))
+                    {
+                        MoveLibraryTilesLast(user.Id);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    MoveLibraryTilesLast(user.Id);
+                    // One user (deleted mid-pass, say) mustn't stop the others. Their once-only steps weren't saved, so they
+                    // aren't marked done; and the libraries new in this pass stay "new" for the next one, which retries them.
+                    if (newSetUp)
+                    {
+                        store.SetUp.Remove(id);
+                    }
+
+                    if (newHidden)
+                    {
+                        store.Hidden.Remove(id);
+                    }
+
+                    failed++;
+                    _logger.LogWarning(ex, "Couldn't set up user {User}", user.Username);
                 }
             }
 
-            Save(store);
+            if (failed > 0)
+            {
+                store.Libraries = knownBefore;
+            }
+
+            if (JsonSerializer.Serialize(store) != before)
+            {
+                Save(store);
+            }
+
+            // Other tasks save users from copies read minutes earlier (the nightly row arrangement scores each user before
+            // saving), and a save writes every permission back: such a save can bring "all libraries" back. Two more passes
+            // after any pass that changed someone catch it well before the hourly one.
+            if (keptOut > 0 && !followUp)
+            {
+                Later(null, TimeSpan.FromMinutes(2), followUp: true);
+                Later(null, TimeSpan.FromMinutes(10), followUp: true);
+            }
             if (setUp && config.LibrariesEnabled)
             {
                 // Their "Para ti" now, and the other users' libraries kept out of their rows.
@@ -237,6 +349,111 @@ public sealed class UserSetup : IHostedService
         return dirty;
     }
 
+    /// <summary>
+    /// The admin-only libraries' ids, every library's, and the libraries added to the server since the last look (not
+    /// the plugin's own: they carry a <c>portalito-*.txt</c> marker and decide by themselves who gets them); null when
+    /// <c>AdminOnlyLibraries</c> is empty. The first look only remembers what's there: nothing is added to anyone's list.
+    /// </summary>
+    private (HashSet<Guid> Private, IReadOnlyList<Guid> Libraries, IReadOnlyList<Guid> Added)? AdminOnly(PluginConfiguration config, Store store)
+    {
+        var names = config.AdminOnlyLibraries.Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (names.Length == 0 && !store.KeptOut)
+        {
+            return null;
+        }
+
+        // Once users were moved to explicit lists, new libraries keep reaching them even if the setting is emptied later:
+        // otherwise a library added afterwards would be invisible to every non-administrator.
+        store.KeptOut = true;
+
+        var folders = _library.GetVirtualFolders()
+            .Select(f => (f.Name, Id: Guid.TryParse(f.ItemId, out var g) ? g : Guid.Empty, f.Locations))
+            .Where(f => f.Id != Guid.Empty)
+            .ToList();
+        var adminOnly = folders.Where(f => names.Contains(f.Name, StringComparer.OrdinalIgnoreCase)).Select(f => f.Id).ToHashSet();
+        var missing = string.Join(", ", names.Where(n => !folders.Any(f => string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase))));
+        if (missing.Length > 0 && missing != _missingLogged)
+        {
+            _logger.LogWarning("Libraries only administrators see: the server has no library called {Names}; until it does (or the setting is fixed), libraries new to the server aren't added to anyone's list", missing);
+        }
+
+        _missingLogged = missing;
+
+        var known = store.Libraries;
+        var first = known.Count == 0;
+        var added = new List<Guid>();
+        foreach (var folder in folders)
+        {
+            var key = folder.Id.ToString("N", System.Globalization.CultureInfo.InvariantCulture);
+            if (known.Contains(key))
+            {
+                continue;
+            }
+
+            known.Add(key);
+
+            // While a configured name matches no library (renamed? a rename gives the library a new id), nothing new is
+            // handed out: the "new" library may be the renamed admin-only one.
+            if (!first && missing.Length == 0 && !PluginOwned(folder.Locations))
+            {
+                added.Add(folder.Id);
+            }
+        }
+
+        return (adminOnly, folders.Select(f => f.Id).ToList(), added);
+    }
+
+    private static bool PluginOwned(IEnumerable<string> locations)
+        => locations.Any(l =>
+        {
+            try
+            {
+                return Directory.Exists(l) && Directory.EnumerateFiles(l, "portalito-*.txt").Any();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        });
+
+    /// <summary>
+    /// Keeps <paramref name="adminOnly"/> out of a user's reach; whether anything changed. A user with "all libraries" gets
+    /// the list of every library but those; a user with a list loses those from it and gets <paramref name="added"/> (new
+    /// libraries of the server). An administrator is left alone, and so is everyone when <paramref name="adminOnly"/> is
+    /// empty and nothing was added.
+    /// </summary>
+    public static bool KeepOut(User user, IReadOnlySet<Guid> adminOnly, IReadOnlyList<Guid> libraries, IReadOnlyList<Guid> added)
+    {
+        if (user.HasPermission(PermissionKind.IsAdministrator))
+        {
+            return false;
+        }
+
+        if (user.HasPermission(PermissionKind.EnableAllFolders))
+        {
+            if (adminOnly.Count == 0)
+            {
+                return false;
+            }
+
+            user.SetPermission(PermissionKind.EnableAllFolders, false);
+            user.SetPreference(PreferenceKind.EnabledFolders, libraries.Where(l => !adminOnly.Contains(l)).Distinct().ToArray());
+            return true;
+        }
+
+        var folders = user.GetPreferenceValues<Guid>(PreferenceKind.EnabledFolders);
+        var next = folders.Where(f => !adminOnly.Contains(f))
+            .Concat(added.Where(a => !adminOnly.Contains(a) && !folders.Contains(a)))
+            .ToArray();
+        if (next.SequenceEqual(folders))
+        {
+            return false;
+        }
+
+        user.SetPreference(PreferenceKind.EnabledFolders, next);
+        return true;
+    }
+
     /// <summary>The web home's sections with the library tiles last, unless the user already chose their own sections.</summary>
     private void MoveLibraryTilesLast(Guid userId)
     {
@@ -268,6 +485,12 @@ public sealed class UserSetup : IHostedService
         public HashSet<string> Hidden { get; set; } = new(StringComparer.Ordinal);
 
         public HashSet<string> WebHome { get; set; } = new(StringComparer.Ordinal);
+
+        /// <summary>The server's libraries already seen by the admin-only rule, so a new one can be told.</summary>
+        public HashSet<string> Libraries { get; set; } = new(StringComparer.Ordinal);
+
+        /// <summary>Whether the admin-only rule ever ran: from then on, new libraries keep reaching the explicit lists.</summary>
+        public bool KeptOut { get; set; }
     }
 
     private Store Load()
@@ -284,8 +507,25 @@ public sealed class UserSetup : IHostedService
 
     private void Save(Store store)
     {
+        // Written aside then moved: a cut write must not lose who was set up or hidden (they'd be done again).
         Directory.CreateDirectory(Path.GetDirectoryName(_storePath)!);
-        File.WriteAllText(_storePath, JsonSerializer.Serialize(store));
+        var temp = _storePath + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(store));
+        File.Move(temp, _storePath, overwrite: true);
+    }
+}
+
+/// <summary>Hands an edited user to <see cref="UserSetup"/> (the admin-only libraries).</summary>
+public sealed class UpdatedUserConsumer : IEventConsumer<UserUpdatedEventArgs>
+{
+    private readonly UserSetup _setup;
+
+    public UpdatedUserConsumer(UserSetup setup) => _setup = setup;
+
+    public Task OnEvent(UserUpdatedEventArgs eventArgs)
+    {
+        _setup.Updated();
+        return Task.CompletedTask;
     }
 }
 

@@ -586,6 +586,16 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool HideUsersFromLogin { get; set; } = true;
 
     /// <summary>
+    /// Gets or sets the libraries only administrators see, by name, separated by <c>;</c> or new lines. Empty (the
+    /// default) changes nothing. When set, every other user gets an explicit library list instead of "all libraries":
+    /// every library except these (Jellyfin has no working "block this library" -- a user with all libraries sees each
+    /// one). A user who already has a list only loses these from it. Applied at start-up, right after a user is created
+    /// or edited, and every hour; a library added to the server later (not one of the plugin's own, which follow their
+    /// own rules) is added to every such list. Matched by name in any case; a name the server doesn't have is logged.
+    /// </summary>
+    public string AdminOnlyLibraries { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the built-in home-screen libraries switched off, as their keys (<see cref="Recent.LibraryPresets"/>),
     /// comma-separated. Empty (the default) keeps every one, so a library added in a later version arrives switched on.
     /// A library switched off is removed on save, with its files.
