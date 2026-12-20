@@ -82,6 +82,9 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         // The live channels' check results ("Revisar canales en vivo"), shared by the task, the events' clock and the API.
         serviceCollection.AddSingleton(sp => new Live.LiveCheckStore(sp.GetRequiredService<IApplicationPaths>().DataPath));
         serviceCollection.AddSingleton<Events.EventClock>();
+        // The "Sports" page: the events script's report and skips (data folder), and the public results source.
+        serviceCollection.AddSingleton(sp => new Sports.SportsStore(sp.GetRequiredService<IApplicationPaths>().DataPath));
+        serviceCollection.AddSingleton(_ => new Sports.ResultsSource());
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<Events.EventClock>());
         serviceCollection.AddSingleton<Following.LocalTitles>();
         serviceCollection.AddSingleton<Following.TitleKeys>();

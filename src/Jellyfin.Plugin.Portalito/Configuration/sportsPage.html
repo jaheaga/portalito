@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Sports</title>
+</head>
+<body>
+<div id="PortalitoSportsPage" data-role="page" class="page type-interior pluginConfigurationPage">
+    <style>
+        #PortalitoSportsPage { --ok: #3fb26b; --warn: #e0a000; --err: #e05252; --accent: #00a4dc; --line: rgba(128,128,128,.25); --fill: rgba(128,128,128,.08); }
+        #PortalitoSportsPage .sp-wrap { max-width: 68rem; padding-bottom: 3rem; }
+        #PortalitoSportsPage h2 { margin: 0 0 .25rem; }
+        #PortalitoSportsPage h3 { margin: 2rem 0 .5rem; }
+        #PortalitoSportsPage .sp-muted { opacity: .7; }
+        #PortalitoSportsPage .sp-small { font-size: .85rem; }
+        #PortalitoSportsPage .sp-nav { display: flex; gap: .5rem; flex-wrap: wrap; margin: 1rem 0; }
+        #PortalitoSportsPage .sp-nav a { padding: .3rem .9rem; border: 1px solid var(--line); border-radius: 999px; color: inherit; text-decoration: none; background: var(--fill); }
+        #PortalitoSportsPage table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+        #PortalitoSportsPage th, #PortalitoSportsPage td { text-align: left; padding: .45rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+        #PortalitoSportsPage th { font-weight: 600; opacity: .8; }
+        #PortalitoSportsPage button, #PortalitoSportsPage .sp-btn { background: var(--fill); border: 1px solid var(--line); color: inherit; border-radius: 6px; padding: .3rem .7rem; cursor: pointer; font: inherit; font-size: .9rem; }
+        #PortalitoSportsPage button:hover { border-color: var(--accent); }
+        #PortalitoSportsPage button.sp-main { background: var(--accent); border-color: var(--accent); color: #fff; padding: .45rem 1.1rem; }
+        #PortalitoSportsPage button.sp-danger { color: var(--err); }
+        #PortalitoSportsPage button[disabled] { opacity: .5; cursor: default; }
+        #PortalitoSportsPage input[type=text], #PortalitoSportsPage input[type=url], #PortalitoSportsPage input[type=number], #PortalitoSportsPage input[type=date],
+        #PortalitoSportsPage input[type=datetime-local], #PortalitoSportsPage select {
+            background: rgba(0,0,0,.25); color: inherit; border: 1px solid var(--line); border-radius: 6px; padding: .35rem .5rem; font: inherit; font-size: .92rem; }
+        #PortalitoSportsPage select option { background: #202020; }
+        #PortalitoSportsPage label { display: inline-flex; align-items: center; gap: .35rem; }
+        #PortalitoSportsPage .sp-tag { display: inline-block; font-size: .78rem; padding: .05rem .5rem; border-radius: 999px; border: 1px solid var(--line); margin: .1rem .2rem .1rem 0; }
+        #PortalitoSportsPage .sp-auto { border-color: var(--accent); }
+        #PortalitoSportsPage .sp-live { color: var(--err); font-weight: 600; }
+        #PortalitoSportsPage .sp-box { background: var(--fill); border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin: .75rem 0; }
+        #PortalitoSportsPage .sp-grid { display: grid; grid-template-columns: 10rem 1fr; gap: .6rem 1rem; align-items: center; }
+        #PortalitoSportsPage .sp-grid > .sp-full { grid-column: 1 / -1; }
+        #PortalitoSportsPage .sp-row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+        #PortalitoSportsPage .sp-say { margin: .5rem 0; min-height: 1.2rem; white-space: pre-line; }
+        #PortalitoSportsPage .sp-say.ok { color: var(--ok); }
+        #PortalitoSportsPage .sp-say.error { color: var(--err); }
+        #PortalitoSportsPage .sp-matches { display: flex; flex-direction: column; gap: .3rem; margin: .5rem 0; max-height: 18rem; overflow: auto; }
+        #PortalitoSportsPage .sp-match { display: flex; align-items: center; gap: .6rem; padding: .35rem .5rem; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+        #PortalitoSportsPage .sp-match[aria-checked="true"] { border-color: var(--accent); background: rgba(0,164,220,.15); }
+        #PortalitoSportsPage .sp-match img, #PortalitoSportsPage .sp-chip img { width: 1.3rem; height: 1.3rem; object-fit: contain; }
+        #PortalitoSportsPage .sp-chips { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+        #PortalitoSportsPage .sp-chip { display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .3rem .2rem .55rem; border-radius: 999px; border: 1px solid var(--line); background: rgba(0,0,0,.15); font-size: .88rem; }
+        #PortalitoSportsPage .sp-chip button { border: 0; background: none; padding: 0 .3rem; font-size: 1rem; line-height: 1; }
+        #PortalitoSportsPage .sp-chip .sp-star { color: var(--warn); }
+        #PortalitoSportsPage .sp-chip .sp-nostar { opacity: .35; }
+        #PortalitoSportsPage .sp-league { border: 1px solid var(--line); border-radius: 10px; margin: .6rem 0; background: var(--fill); }
+        #PortalitoSportsPage .sp-league.off { opacity: .6; }
+        #PortalitoSportsPage .sp-league-head { display: flex; align-items: center; gap: .6rem; padding: .6rem .8rem; flex-wrap: wrap; }
+        #PortalitoSportsPage .sp-rank { font-weight: 700; min-width: 1.6rem; text-align: center; opacity: .75; }
+        #PortalitoSportsPage .sp-league-head .sp-name { font-weight: 600; min-width: 12rem; }
+        #PortalitoSportsPage .sp-league-head .sp-code { opacity: .55; font-size: .8rem; }
+        #PortalitoSportsPage .sp-league-head .sp-grow { flex: 1; }
+        #PortalitoSportsPage .sp-league-body { padding: .2rem .8rem .9rem 3rem; }
+        #PortalitoSportsPage .sp-summary { font-size: .88rem; opacity: .8; padding: 0 .8rem .6rem 3rem; }
+        #PortalitoSportsPage .sp-counts { display: flex; flex-wrap: wrap; gap: .6rem; margin: .6rem 0; }
+        #PortalitoSportsPage .sp-count { background: var(--fill); border: 1px solid var(--line); border-radius: 10px; padding: .5rem .9rem; min-width: 7rem; }
+        #PortalitoSportsPage .sp-count b { display: block; font-size: 1.4rem; }
+        /* Fixed, not sticky: Jellyfin's page wrapper hides overflow, which turns sticky off. Shown while there's something to say. */
+        #PortalitoSportsPage .sp-savebar { position: fixed; bottom: 1rem; right: 1.5rem; max-width: min(40rem, calc(100vw - 3rem)); background: rgba(24,24,24,.96); border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.5); padding: .6rem .9rem; display: flex; gap: .8rem; align-items: center; flex-wrap: wrap; z-index: 5; }
+        #PortalitoSportsPage .sp-savebar[hidden] { display: none; }
+        #PortalitoSportsPage .sp-picture { max-width: 32rem; width: 100%; border-radius: 8px; margin-top: .5rem; display: block; }
+        #PortalitoSportsPage details summary { cursor: pointer; margin-top: .4rem; }
+    </style>
+    <div data-role="content">
+        <div class="content-primary sp-wrap">
+            <h2>Sports</h2>
+            <p class="sp-muted">The matches shown first in &ldquo;Destacados&rdquo; and in &ldquo;Hoy en vivo&rdquo;: the ones coming up, what the events script found on its last run, and which leagues and teams it looks for. The script runs every 15 minutes on the server; what you change here applies on its next run.</p>
+            <nav class="sp-nav">
+                <a href="#" data-go="spEventsTitle">Coming events</a>
+                <a href="#" data-go="spReportTitle">Last run</a>
+                <a href="#" data-go="spRulesTitle">Leagues and teams</a>
+            </nav>
+
+            <h3 id="spEventsTitle">Coming events</h3>
+            <div class="sp-row">
+                <button type="button" id="spAddToggle" class="sp-main" aria-expanded="false" aria-controls="spAdd">+ Add an event</button>
+                <button type="button" id="spRefresh">Refresh</button>
+            </div>
+
+            <div id="spAdd" class="sp-box" hidden>
+                <div class="sp-row" role="radiogroup" aria-label="How to add it">
+                    <label><input type="radio" name="spMode" value="find" checked> Find a match</label>
+                    <label><input type="radio" name="spMode" value="free"> Something else</label>
+                </div>
+                <div id="spFind" class="sp-grid" style="margin-top:.8rem">
+                    <label for="spFindLeague">League</label>
+                    <select id="spFindLeague"></select>
+                    <label for="spFindDate">Day</label>
+                    <div class="sp-row"><input type="date" id="spFindDate"><button type="button" id="spFindGo">Show the matches</button></div>
+                    <div class="sp-full"><div id="spFindList" class="sp-matches" role="radiogroup" aria-label="Matches that day"></div></div>
+                </div>
+                <div class="sp-grid" style="margin-top:.8rem">
+                    <label for="spTitle">Title</label>
+                    <input type="text" id="spTitle" placeholder="Santa Fe vs. Millonarios">
+                    <label for="spSubtitle">Line under it</label>
+                    <input type="text" id="spSubtitle" placeholder="Liga colombiana · Win Sports+ (optional)">
+                    <label for="spStart">Starts</label>
+                    <input type="datetime-local" id="spStart">
+                    <label for="spEnd">Ends</label>
+                    <input type="datetime-local" id="spEnd">
+                    <label for="spChannel">Channel</label>
+                    <div><input type="text" id="spChannel" list="spChannelList" style="width:100%" placeholder="Start typing a channel&rsquo;s name"><datalist id="spChannelList"></datalist>
+                        <div class="sp-small sp-muted" id="spChannelNote"></div></div>
+                    <span>For</span>
+                    <div><div class="sp-chips" id="spUsers"></div><div class="sp-small sp-muted">Nobody ticked: everyone.</div></div>
+                    <label for="spLead">Shows from</label>
+                    <div class="sp-row"><input type="number" id="spLead" min="0" max="24" value="12" style="width:5rem"> <span>hours before it starts</span></div>
+                    <span></span>
+                    <label><input type="checkbox" id="spNotify"> When it starts, tell those it&rsquo;s for who aren&rsquo;t watching anything</label>
+                    <label for="spImage">Picture</label>
+                    <input type="url" id="spImage" placeholder="https://&hellip; a photo of the match (optional; badges are used without one)">
+                </div>
+                <div class="sp-row" style="margin-top:1rem">
+                    <button type="button" id="spSaveEvent" class="sp-main">Save the event</button>
+                    <button type="button" id="spCancelEvent">Cancel</button>
+                </div>
+                <div class="sp-say" id="spAddSay" role="status"></div>
+            </div>
+
+            <div id="spEvents"></div>
+            <div class="sp-say" id="spEventsSay" role="status"></div>
+            <div id="spPictureBox" hidden><img id="spPicture" class="sp-picture" alt=""></div>
+            <div id="spSkips"></div>
+
+            <h3 id="spReportTitle">Last run</h3>
+            <div id="spReport"></div>
+
+            <h3 id="spRulesTitle">Leagues and teams</h3>
+            <p class="sp-muted sp-small">Most important first. When the daily limit makes the script choose: starred teams (&#9733;, always shown, outside the limit), then finals, then knockout rounds and every-match leagues, then the followed teams&rsquo; other matches; within each, the higher league wins. Channels are tried in their order; the script confirms with the TV guides which one carries the match.</p>
+            <div id="spRulesNote"></div>
+            <div class="sp-box sp-grid">
+                <label for="spMaxPerDay">Daily limit</label>
+                <div class="sp-row"><input type="number" id="spMaxPerDay" min="0" max="20" style="width:5rem"> <span class="sp-muted">events a day (starred teams and leagues outside the limit apart)</span></div>
+                <label for="spHoursAhead">Looks ahead</label>
+                <div class="sp-row"><input type="number" id="spHoursAhead" min="6" max="72" style="width:5rem"> <span class="sp-muted">hours</span></div>
+            </div>
+            <div id="spLeagues"></div>
+            <div class="sp-box sp-row">
+                <label for="spAddLeague">Add a league</label>
+                <select id="spAddLeague"></select>
+                <input type="text" id="spAddCode" placeholder="or a code: soccer/ita.1" style="width:12rem" aria-label="League code">
+                <button type="button" id="spAddLeagueGo">Add</button>
+            </div>
+            <datalist id="spBrandList"></datalist>
+            <div class="sp-savebar" id="spSaveBar" hidden>
+                <button type="button" id="spSaveRules" class="sp-main">Save leagues and teams</button>
+                <button type="button" id="spUndoRules">Undo changes</button>
+                <span class="sp-say" id="spRulesSay" role="status"></span>
+            </div>
+        </div>
+    </div>
+    <script type="text/javascript">
+        // <pure>
+        var PortalitoSports = (function () {
+            var rounds = [['round-of-16', 'round of 16'], ['quarterfinals', 'quarter-finals'], ['semifinals', 'semi-finals'], ['final', 'the final']];
+            var sessions = [['FP1', 'Practice 1'], ['FP2', 'Practice 2'], ['FP3', 'Practice 3'], ['SS', 'Sprint qualifying'], ['SR', 'Sprint'], ['Qual', 'Qualifying'], ['Race', 'Race']];
+            // Minutes each racing session is kept on screen.
+            var sessionMinutes = { FP1: 60, FP2: 60, FP3: 60, SS: 45, SR: 60, Qual: 90, Race: 150 };
+            // What the family reads in a session's title ("F1 Clasificación: …"); the race has none ("F1: …").
+            var sessionTitles = { FP1: 'Libres 1', FP2: 'Libres 2', FP3: 'Libres 3', SS: 'Clasificación sprint', SR: 'Sprint', Qual: 'Clasificación', Race: '' };
+            // Generic list to add from: public codes of the results source. Names are what the family sees under a title.
+            var catalog = [
+                ['soccer/fifa.world', 'Mundial'], ['soccer/fifa.worldq.conmebol', 'Eliminatorias (Sudamérica)'], ['soccer/fifa.worldq.uefa', 'Eliminatorias (Europa)'],
+                ['soccer/conmebol.america', 'Copa América'], ['soccer/uefa.euro', 'Eurocopa'], ['soccer/fifa.friendly', 'Amistoso internacional'],
+                ['soccer/fifa.cwc', 'Mundial de Clubes'], ['soccer/uefa.champions', 'Champions League'], ['soccer/uefa.europa', 'Europa League'],
+                ['soccer/uefa.europa.conf', 'Conference League'], ['soccer/conmebol.libertadores', 'Copa Libertadores'], ['soccer/conmebol.sudamericana', 'Copa Sudamericana'],
+                ['soccer/eng.1', 'Premier League'], ['soccer/eng.fa', 'FA Cup'], ['soccer/esp.1', 'LaLiga'], ['soccer/esp.copa_del_rey', 'Copa del Rey'],
+                ['soccer/esp.super_cup', 'Supercopa de España'], ['soccer/ita.1', 'Serie A'], ['soccer/ita.coppa_italia', 'Coppa Italia'], ['soccer/ger.1', 'Bundesliga'],
+                ['soccer/fra.1', 'Ligue 1'], ['soccer/por.1', 'Liga Portugal'], ['soccer/ned.1', 'Eredivisie'], ['soccer/mex.1', 'Liga MX'], ['soccer/usa.1', 'MLS'],
+                ['soccer/arg.1', 'Liga Argentina'], ['soccer/bra.1', 'Brasileirão'], ['soccer/col.1', 'Liga colombiana'], ['racing/f1', 'Fórmula 1']
+            ];
+            function isRacing(code) { return /^racing\//.test(code || ''); }
+            function isCode(code) { return /^[a-z]+\/[a-z0-9_.]+$/.test(code || '') && code.length < 60; }
+            function catalogName(code) {
+                for (var i = 0; i < catalog.length; i++) { if (catalog[i][0] === code) { return catalog[i][1]; } }
+                return code;
+            }
+            // A new league's card: only its followed teams' matches, none yet, so nothing is published until a team is
+            // chosen or "Every match" is (a racing series: qualifying and race).
+            function newLeague(code, name) {
+                return { Code: code, Name: name || catalogName(code), On: true, Show: isRacing(code) ? 'all' : 'mine', From: null, Teams: [], Channels: [],
+                    GuideWords: [], SignalChannels: [], Notify: 'never', Sessions: isRacing(code) ? ['Qual', 'Race'] : [], NoDailyLimit: false };
+            }
+            // The title an event found in the results gets: "Home vs. Away" for a match, "F1 Clasificación: Name" for a
+            // session (series = the league's short name), the event's own name for anything else.
+            function matchTitle(m, series) {
+                if (m.Home && m.Away) { return (m.Home.Short || m.Home.Name).trim() + ' vs. ' + (m.Away.Short || m.Away.Name).trim(); }
+                if (m.Session) { var t = sessionTitles[m.Session]; return series + (t ? ' ' + t : t === '' ? '' : ' ' + m.Session) + ': ' + m.Name; }
+                return m.Name;
+            }
+            function emptyRules() { return { Version: 1, MaxPerDay: 3, HoursAhead: 36, Leagues: [] }; }
+            // The list with item i moved by step (-1 up, +1 down); the same list when it can't move.
+            function move(list, i, step) {
+                var j = i + step;
+                if (i < 0 || i >= list.length || j < 0 || j >= list.length) { return list.slice(); }
+                var out = list.slice();
+                var t = out[i]; out[i] = out[j]; out[j] = t;
+                return out;
+            }
+            // "a, b ,, c" -> ['a', 'b', 'c']
+            function words(text) {
+                return String(text || '').split(/[,;\n]/).map(function (w) { return w.trim(); }).filter(function (w) { return w; });
+            }
+            // A channel's name without its copy number and quality: "ESPN 2 · HD" -> "ESPN 2", "WIN Sports+ COL HD" -> "WIN Sports+".
+            function channelLabel(name) {
+                return String(name || '').replace(/\s*#\d+$/, '').replace(/[\s\u00b7]+(COL\s+)?(F?HD|UHD|SD|4K)$/i, '').trim();
+            }
+            function plain(v) { return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); }
+            // The day word the family reads on the picture: Hoy / Mañana / weekday, then the time ("Hoy 3:00 p. m.").
+            // dayDiff: days from today in the events' time zone; weekday 0 = Sunday.
+            function whenText(dayDiff, weekday, hours, minutes) {
+                var days = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+                var day = dayDiff === 0 ? 'Hoy' : dayDiff === 1 ? 'Mañana' : days[weekday];
+                var h = hours % 12 === 0 ? 12 : hours % 12;
+                return day + ' ' + h + ':' + (minutes < 10 ? '0' : '') + minutes + ' ' + (hours < 12 ? 'a. m.' : 'p. m.');
+            }
+            // A line saying what a league publishes, for its folded card.
+            function summary(l) {
+                if (!l.On) { return 'Off.'; }
+                var stars = (l.Teams || []).filter(function (t) { return t.Star; }).map(function (t) { return t.Name; });
+                var mine = (l.Teams || []).map(function (t) { return t.Name; });
+                var what;
+                if (isRacing(l.Code)) {
+                    what = (l.Sessions || []).map(function (s) { for (var i = 0; i < sessions.length; i++) { if (sessions[i][0] === s) { return sessions[i][1]; } } return s; }).join(', ') || 'no session';
+                } else if (l.Show === 'all') {
+                    what = 'Every match';
+                } else {
+                    what = mine.length ? 'Matches of ' + mine.join(', ') : 'No team chosen yet';
+                    if (l.Show === 'mine-and-from') {
+                        var r = rounds.filter(function (x) { return x[0] === l.From; })[0];
+                        what += r ? '; every match from the ' + r[1] + (r[0] === 'final' ? '' : ' on') : '';
+                    }
+                }
+                var notify = { never: '', stars: '; message for ★ teams', finals: '; message for finals', always: '; message for each' }[l.Notify] || '';
+                return what + (stars.length && l.Show !== 'mine' ? ' · ★ ' + stars.join(', ') : '') + notify + (l.NoDailyLimit ? ' · outside the daily limit' : '') + '.';
+            }
+            return { rounds: rounds, sessions: sessions, sessionMinutes: sessionMinutes, catalog: catalog, isRacing: isRacing, isCode: isCode,
+                catalogName: catalogName, newLeague: newLeague, matchTitle: matchTitle, emptyRules: emptyRules, move: move, words: words, plain: plain, channelLabel: channelLabel, whenText: whenText, summary: summary };
+        })();
+        // </pure>
+        (function () {
+            var P = PortalitoSports;
+            var page = document.querySelector('#PortalitoSportsPage');
+            var zone = 'America/Bogota'; // the events' time zone (FeaturedEvents.DefaultOffset)
+            var rules = null, saved = 'null', skip = [], report = null, events = [], channels = [], users = [];
+            var open = {};          // league code -> its card is unfolded
+            var teamLists = {};     // league code -> teams from the results source (or an error text)
+            var picked = null;      // the match chosen in "Find a match"
+            var pictureUrl = null;
+            function el(id) { return page.querySelector('#' + id); }
+            function esc(v) { return v == null ? '' : String(v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+            function say(id, kind, text) { var s = el(id); s.className = 'sp-say ' + (kind || ''); s.textContent = text || ''; }
+            function api(method, path, body) {
+                return ApiClient.ajax({ type: method, url: ApiClient.getUrl(path), data: body == null ? undefined : JSON.stringify(body), contentType: 'application/json' })
+                    .then(function (r) {
+                        if (r && typeof r.text === 'function') { return r.text().then(function (t) { return t ? JSON.parse(t) : null; }); }
+                        return r;
+                    });
+            }
+            function problem(err) {
+                if (err && typeof err.text === 'function') { return err.text().then(function (t) { return t || ('error ' + err.status); }); }
+                return Promise.resolve((err && (err.statusText || err.message)) || 'the server didn\u2019t answer');
+            }
+            function getJSON(path) { return ApiClient.getJSON(ApiClient.getUrl(path)); }
+            function parts(date) {
+                var f = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' });
+                var o = {};
+                f.formatToParts(date).forEach(function (p) { o[p.type] = p.value; });
+                return { day: o.year + '-' + o.month + '-' + o.day, hour: +o.hour, minute: +o.minute, weekday: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(o.weekday) };
+            }
+            function when(date) {
+                var p = parts(date), today = parts(new Date());
+                var diff = Math.round((Date.parse(p.day) - Date.parse(today.day)) / 86400000);
+                return P.whenText(diff, p.weekday, p.hour, p.minute);
+            }
+            function shortTime(iso) {
+                var d = new Date(iso);
+                return d.toLocaleString([], { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+            }
+            // datetime-local value (browser's time) <-> Date
+            function localInput(date) {
+                var z = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+                return z.toISOString().slice(0, 16);
+            }
+
+            // ---------- coming events ----------
+            function autoInfo(id) {
+                var map = (report && report.Auto) || {};
+                return map[id] || map[String(id).replace(/-/g, '')] || null;
+            }
+            function renderEvents() {
+                var now = Date.now();
+                var rows = events.filter(function (row) { return Date.parse(row.Event.End) > now; });
+                if (!rows.length) {
+                    el('spEvents').innerHTML = '<p class="sp-muted">No event coming up.</p>';
+                } else {
+                    el('spEvents').innerHTML = '<table><thead><tr><th>When</th><th>Event</th><th>Channel</th><th>Why</th><th>For</th><th></th></tr></thead><tbody>'
+                        + rows.map(function (row) {
+                            var e = row.Event, a = autoInfo(e.Id);
+                            var live = Date.parse(e.Start) <= now;
+                            var why = a ? '<span class="sp-tag sp-auto">Automatic</span> <span class="sp-small">' + esc(a.Why || a.League || '') + '</span>'
+                                : '<span class="sp-tag">By hand</span>';
+                            var notice = e.Notify ? '<div class="sp-small sp-muted">' + (e.Notified ? 'Notice sent' : 'Notice when it starts') + '</div>' : '';
+                            return '<tr data-id="' + esc(e.Id) + '">'
+                                + '<td>' + (live ? '<span class="sp-live">LIVE</span><br>' : '') + esc(shortTime(e.Start)) + (row.ShowingNow && !live ? '<div class="sp-small sp-muted">showing now</div>' : '') + '</td>'
+                                + '<td><b>' + esc(e.Title) + '</b>' + (e.Subtitle ? '<div class="sp-small sp-muted">' + esc(e.Subtitle) + '</div>' : '') + '</td>'
+                                + '<td>' + esc(e.Channel) + '</td>'
+                                + '<td>' + why + notice + '</td>'
+                                + '<td>' + (e.Users && e.Users.length ? esc(e.Users.join(', ')) : '<span class="sp-muted">Everyone</span>') + '</td>'
+                                + '<td><div class="sp-row">'
+                                + '<button type="button" data-act="picture">Picture</button>'
+                                + '<button type="button" data-act="notify" title="Tell those it\u2019s for who aren\u2019t watching anything, now">Notify now</button>'
+                                + '<button type="button" data-act="remove" class="sp-danger">Remove</button>'
+                                + '</div></td></tr>';
+                        }).join('') + '</tbody></table>';
+                }
+                el('spEvents').insertAdjacentHTML('beforeend', '<p class="sp-small sp-muted">Removing an automatic event keeps the script from putting it back.</p>');
+                renderSkips();
+            }
+            function renderSkips() {
+                if (!skip.length) { el('spSkips').innerHTML = ''; return; }
+                el('spSkips').innerHTML = '<div class="sp-box"><b>Removed, not put back</b><div class="sp-chips" style="margin-top:.4rem">'
+                    + skip.map(function (s) {
+                        return '<span class="sp-chip">' + esc(s.Title || s.Key) + (s.Start ? ' <span class="sp-muted sp-small">' + esc(shortTime(s.Start)) + '</span>' : '')
+                            + '<button type="button" data-unskip="' + esc(s.Key) + '" title="Let the script publish it again" aria-label="Allow ' + esc(s.Title || s.Key) + ' again">&#8634;</button></span>';
+                    }).join('') + '</div></div>';
+            }
+            function loadEvents() {
+                return Promise.all([
+                    getJSON('Portalito/Events').then(function (r) { events = r || []; }, function () { events = []; say('spEventsSay', 'error', 'Couldn\u2019t read the events.'); }),
+                    getJSON('Portalito/Sports/Report').then(function (r) { report = r; }, function () { report = null; }),
+                    getJSON('Portalito/Sports/Skip').then(function (r) { skip = r || []; }, function () { skip = []; })
+                ]).then(function () { renderEvents(); renderReport(); });
+            }
+            function showPicture(id) {
+                var url = ApiClient.getUrl('Portalito/Events/' + encodeURIComponent(id) + '/Image');
+                fetch(url, { headers: { Authorization: 'MediaBrowser Token="' + ApiClient.accessToken() + '"' } })
+                    .then(function (r) { if (!r.ok) { throw r; } return r.blob(); })
+                    .then(function (b) {
+                        if (pictureUrl) { URL.revokeObjectURL(pictureUrl); }
+                        pictureUrl = URL.createObjectURL(b);
+                        el('spPicture').src = pictureUrl;
+                        el('spPicture').alt = 'Picture of the event';
+                        el('spPictureBox').hidden = false;
+                        el('spPictureBox').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }, function () { say('spEventsSay', 'error', 'That event has no picture.'); });
+            }
+            el('spEvents').addEventListener('click', function (ev) {
+                var b = ev.target.closest('button[data-act]');
+                if (!b) { return; }
+                var id = b.closest('tr').getAttribute('data-id');
+                var row = events.filter(function (r) { return r.Event.Id === id; })[0];
+                if (!row) { return; }
+                var act = b.getAttribute('data-act');
+                if (act === 'picture') { showPicture(id); return; }
+                if (act === 'notify') {
+                    b.disabled = true;
+                    api('POST', 'Portalito/Events/' + encodeURIComponent(id) + '/Notify?idleOnly=true').then(function (n) {
+                        say('spEventsSay', 'ok', 'Notice sent to ' + (n || 0) + ' app session' + (n === 1 ? '' : 's') + '.');
+                    }, function (err) { problem(err).then(function (t) { say('spEventsSay', 'error', t); }); }).then(function () { b.disabled = false; });
+                    return;
+                }
+                if (act === 'remove') {
+                    // Two steps, no browser dialog: the first click asks.
+                    if (b.getAttribute('data-sure') !== 'yes') {
+                        b.setAttribute('data-sure', 'yes');
+                        b.textContent = 'Sure? Remove';
+                        setTimeout(function () { b.removeAttribute('data-sure'); b.textContent = 'Remove'; }, 4000);
+                        return;
+                    }
+                    b.disabled = true;
+                    var a = autoInfo(id);
+                    var first = a && a.Key ? api('POST', 'Portalito/Sports/Skip', { Key: a.Key, Title: row.Event.Title, Start: row.Event.Start }) : Promise.resolve();
+                    first.then(function () { return api('DELETE', 'Portalito/Events/' + encodeURIComponent(id)); })
+                        .then(function () { say('spEventsSay', 'ok', '\u201c' + row.Event.Title + '\u201d removed' + (a && a.Key ? '; the script won\u2019t put it back.' : '.')); return loadEvents(); },
+                            function (err) { problem(err).then(function (t) { say('spEventsSay', 'error', t); }); b.disabled = false; });
+                }
+            });
+            el('spSkips').addEventListener('click', function (ev) {
+                var b = ev.target.closest('button[data-unskip]');
+                if (!b) { return; }
+                api('DELETE', 'Portalito/Sports/Skip?key=' + encodeURIComponent(b.getAttribute('data-unskip'))).then(function () {
+                    say('spEventsSay', 'ok', 'The script may publish it again on its next run.');
+                    return loadEvents();
+                }, function (err) { problem(err).then(function (t) { say('spEventsSay', 'error', t); }); });
+            });
+            el('spRefresh').addEventListener('click', function () { say('spEventsSay', '', ''); loadEvents(); });
+
+            // ---------- add an event ----------
+            function mode() { return page.querySelector('input[name=spMode]:checked').value; }
+            function showAdd(on) {
+                el('spAdd').hidden = !on;
+                el('spAddToggle').setAttribute('aria-expanded', on ? 'true' : 'false');
+                if (on) { fillLeagueChoices(); applyMode(); }
+            }
+            function applyMode() { el('spFind').hidden = mode() !== 'find'; }
+            function fillLeagueChoices() {
+                var mine = (rules && rules.Leagues || []).map(function (l) { return [l.Code, l.Name]; });
+                var codes = mine.map(function (x) { return x[0]; });
+                var rest = P.catalog.filter(function (c) { return codes.indexOf(c[0]) < 0; });
+                var keep = el('spFindLeague').value;
+                el('spFindLeague').innerHTML = (mine.length ? '<optgroup label="Yours">' + mine.map(opt).join('') + '</optgroup>' : '')
+                    + '<optgroup label="Others">' + rest.map(opt).join('') + '</optgroup>';
+                if (keep) { el('spFindLeague').value = keep; }
+                function opt(c) { return '<option value="' + esc(c[0]) + '">' + esc(c[1]) + '</option>'; }
+                if (!el('spFindDate').value) { el('spFindDate').value = parts(new Date()).day; }
+            }
+            function leagueNameOf(code) {
+                var l = (rules && rules.Leagues || []).filter(function (x) { return x.Code === code; })[0];
+                return l ? l.Name : P.catalogName(code);
+            }
+            el('spFindGo').addEventListener('click', function () {
+                var code = el('spFindLeague').value, day = el('spFindDate').value;
+                if (!code || !day) { return; }
+                el('spFindList').innerHTML = '<span class="sp-muted">Looking&hellip;</span>';
+                picked = null;
+                getJSON('Portalito/Sports/Matches?league=' + encodeURIComponent(code) + '&date=' + encodeURIComponent(day)).then(function (list) {
+                    if (!list || !list.length) { el('spFindList').innerHTML = '<span class="sp-muted">No match that day.</span>'; return; }
+                    el('spFindList').innerHTML = list.map(function (m, i) {
+                        var t = new Date(m.Start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                        var label = m.Home ? (m.Home.Logo ? '<img alt="" src="' + esc(m.Home.Logo) + '">' : '') + esc(m.Home.Name) + ' vs. ' + esc(m.Away && m.Away.Name) + (m.Away && m.Away.Logo ? '<img alt="" src="' + esc(m.Away.Logo) + '">' : '')
+                            : esc(m.Name) + ' · ' + esc(sessionName(m.Session));
+                        return '<div class="sp-match" role="radio" tabindex="0" aria-checked="false" data-i="' + i + '"><b>' + esc(t) + '</b> ' + label
+                            + (m.Stage && /final|round-of/.test(m.Stage) ? ' <span class="sp-tag">' + esc(m.Stage.replace(/^playoffs-+/, '').replace(/-/g, ' ')) + '</span>' : '') + '</div>';
+                    }).join('');
+                    el('spFindList').matches = list;
+                }, function () { el('spFindList').innerHTML = '<span class="sp-muted">The results source didn&rsquo;t answer; try again, or use &ldquo;Something else&rdquo;.</span>'; });
+            });
+            function sessionName(s) { var x = P.sessions.filter(function (p) { return p[0] === s; })[0]; return x ? x[1] : (s || ''); }
+            function pickMatch(node) {
+                var list = el('spFindList').matches || [];
+                var m = list[+node.getAttribute('data-i')];
+                if (!m) { return; }
+                page.querySelectorAll('#spFindList .sp-match').forEach(function (x) { x.setAttribute('aria-checked', x === node ? 'true' : 'false'); });
+                picked = { match: m, code: el('spFindLeague').value };
+                var start = new Date(m.Start);
+                var minutes = m.Session ? (P.sessionMinutes[m.Session] || 120) : 180; // a match: 3 h, extra time and penalties included
+                var code = el('spFindLeague').value;
+                el('spTitle').value = P.matchTitle(m, code === 'racing/f1' ? 'F1' : leagueNameOf(code));
+                el('spStart').value = localInput(start);
+                el('spEnd').value = localInput(new Date(start.getTime() + minutes * 60000));
+                subtitleFromChannel();
+            }
+            el('spFindList').addEventListener('click', function (ev) { var n = ev.target.closest('.sp-match'); if (n) { pickMatch(n); } });
+            el('spFindList').addEventListener('keydown', function (ev) {
+                var n = ev.target.closest('.sp-match');
+                if (n && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); pickMatch(n); }
+            });
+            function channelByText(text) {
+                var t = P.plain(text);
+                return channels.filter(function (c) { return P.plain(c.Name + ' · ' + c.Library) === t; })[0]
+                    || channels.filter(function (c) { return P.plain(c.Name) === t && !c.LiveTv; })[0]
+                    || channels.filter(function (c) { return P.plain(c.Name) === t; })[0] || null;
+            }
+            function subtitleFromChannel() {
+                var c = channelByText(el('spChannel').value);
+                el('spChannelNote').textContent = !el('spChannel').value ? '' : !c ? 'Not a channel of this server.'
+                    : c.LiveTv ? 'Live TV: if it has an \u201cEn vivo\u201d copy the event goes there, else only people with Live TV see it.' : 'In \u201c' + c.Library + '\u201d.';
+                if (picked && !el('spSubtitle').dataset.touched) {
+                    var name = c ? P.channelLabel(c.Name) : '';
+                    el('spSubtitle').value = [leagueNameOf(picked.code), name].filter(function (x) { return x; }).join(' · ');
+                }
+            }
+            el('spChannel').addEventListener('input', subtitleFromChannel);
+            el('spSubtitle').addEventListener('input', function () { el('spSubtitle').dataset.touched = '1'; });
+            function renderUsers() {
+                el('spUsers').innerHTML = users.map(function (u) {
+                    return '<label class="sp-chip" style="padding-right:.6rem"><input type="checkbox" value="' + esc(u.Name) + '"> ' + esc(u.Name) + '</label>';
+                }).join('');
+            }
+            function resetAdd() {
+                picked = null;
+                ['spTitle', 'spSubtitle', 'spStart', 'spEnd', 'spChannel', 'spImage'].forEach(function (id) { el(id).value = ''; });
+                delete el('spSubtitle').dataset.touched;
+                el('spLead').value = 12; el('spNotify').checked = false;
+                el('spFindList').innerHTML = '';
+                el('spChannelNote').textContent = '';
+                page.querySelectorAll('#spUsers input').forEach(function (x) { x.checked = false; });
+            }
+            page.querySelectorAll('input[name=spMode]').forEach(function (r) { r.addEventListener('change', applyMode); });
+            el('spAddToggle').addEventListener('click', function () { showAdd(el('spAdd').hidden); });
+            el('spCancelEvent').addEventListener('click', function () { resetAdd(); say('spAddSay', '', ''); showAdd(false); });
+            el('spSaveEvent').addEventListener('click', function () {
+                var title = el('spTitle').value.trim();
+                var start = el('spStart').value ? new Date(el('spStart').value) : null;
+                var end = el('spEnd').value ? new Date(el('spEnd').value) : null;
+                var c = channelByText(el('spChannel').value);
+                if (!title) { say('spAddSay', 'error', 'Give it a title.'); return; }
+                if (!start || !end || end <= start) { say('spAddSay', 'error', 'It needs a start and an end after it.'); return; }
+                if (!c) { say('spAddSay', 'error', 'Choose a channel from the list.'); return; }
+                var m = picked && mode() === 'find' ? picked.match : null;
+                var body = {
+                    Title: title, Subtitle: el('spSubtitle').value.trim() || null, Channel: c.Name, ChannelId: c.Id,
+                    Start: start.toISOString(), End: end.toISOString(), LeadMinutes: Math.round((+el('spLead').value || 0) * 60),
+                    Users: Array.prototype.map.call(page.querySelectorAll('#spUsers input:checked'), function (x) { return x.value; }),
+                    Notify: el('spNotify').checked,
+                    Art: {
+                        ImageUrl: el('spImage').value.trim() || null, When: when(start),
+                        HomeBadge: m && m.Home ? m.Home.Logo : null, AwayBadge: m && m.Away ? m.Away.Logo : null,
+                        HomeColor: m && m.Home ? m.Home.Color : null, AwayColor: m && m.Away ? m.Away.Color : null,
+                        League: m ? m.LeagueLogo : null
+                    }
+                };
+                el('spSaveEvent').disabled = true;
+                say('spAddSay', '', 'Saving and making its picture\u2026');
+                api('POST', 'Portalito/Events', body).then(function (savedEvent) {
+                    say('spEventsSay', 'ok', '\u201c' + savedEvent.Title + '\u201d saved on ' + savedEvent.Channel + '.');
+                    say('spAddSay', '', '');
+                    resetAdd(); showAdd(false);
+                    return loadEvents().then(function () { showPicture(savedEvent.Id); });
+                }, function (err) { problem(err).then(function (t) { say('spAddSay', 'error', t); }); })
+                    .then(function () { el('spSaveEvent').disabled = false; });
+            });
+
+            // ---------- last run ----------
+            function renderReport() {
+                var r = report;
+                if (!r) { el('spReport').innerHTML = '<p class="sp-muted">The events script hasn&rsquo;t reported yet.</p>'; return; }
+                var at = r.At ? new Date(r.At) : null;
+                var age = at ? Math.round((Date.now() - at.getTime()) / 60000) : null;
+                var list = function (title, items, line) {
+                    if (!items || !items.length) { return ''; }
+                    return '<h4 style="margin:1rem 0 .3rem">' + esc(title) + '</h4><table><tbody>' + items.map(function (x) {
+                        return '<tr><td style="width:11rem">' + esc(x.Start ? shortTime(x.Start) : '') + '</td><td><b>' + esc(x.Title) + '</b>'
+                            + (x.League ? ' <span class="sp-muted sp-small">' + esc(x.League) + '</span>' : '') + '</td><td class="sp-small">' + esc(line(x)) + '</td></tr>';
+                    }).join('') + '</tbody></table>';
+                };
+                var source = r.RulesFrom === 'page' ? 'this page\u2019s leagues' : r.RulesFrom === 'script' ? 'the script\u2019s own built-in list' : '';
+                el('spReport').innerHTML = '<p>' + (at ? esc(at.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })) + ' <span class="sp-muted">(' + age + ' min ago)</span>' : '')
+                    + (source ? ' · following ' + esc(source) : '') + (r.Mode === 'compare' ? ' · <b>comparing</b> this page with the built-in list (publishes from the built-in one)' : '')
+                    + (age != null && age > 40 ? ' <span style="color:var(--warn)">· late: it runs every 15 minutes</span>' : '') + '</p>'
+                    + '<div class="sp-counts">'
+                    + count('Found', r.Found) + count('Published', (r.Published || []).length) + count('No channel', (r.NoChannel || []).length)
+                    + count('Over the limit', (r.OverLimit || []).length) + count('Put by hand', (r.Manual || []).length) + '</div>'
+                    + list('Published', r.Published, function (x) { return (x.Channel ? x.Channel + ': ' : '') + (x.Why || ''); })
+                    + list('No channel found', r.NoChannel, function (x) { return x.Why || ''; })
+                    + list('Left out by the daily limit', r.OverLimit, function () { return ''; })
+                    + list('Already put by hand', r.Manual, function () { return ''; })
+                    + list('Removed here, not put back', r.Skipped, function () { return ''; })
+                    + ((r.Differences || []).length ? '<h4 style="margin:1rem 0 .3rem">Differences with the built-in list</h4><ul class="sp-small">' + r.Differences.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul>' : '')
+                    + ((r.Warnings || []).length ? '<h4 style="margin:1rem 0 .3rem">Warnings</h4><ul class="sp-small">' + r.Warnings.map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul>' : '');
+                function count(label, n) { return '<div class="sp-count"><span class="sp-muted">' + esc(label) + '</span><b>' + esc(n == null ? '–' : n) + '</b></div>'; }
+            }
+
+            // ---------- leagues and teams ----------
+            function dirty() { return rules !== null && JSON.stringify(rules) !== saved; }
+            var barTimer = null;
+            function markDirty() {
+                el('spSaveRules').disabled = !dirty();
+                el('spUndoRules').disabled = !dirty();
+                if (dirty()) { clearTimeout(barTimer); el('spSaveBar').hidden = false; say('spRulesSay', '', 'Unsaved changes.'); }
+                else if (!el('spRulesSay').textContent) { el('spSaveBar').hidden = true; }
+            }
+            // Says something in the bar, which goes away a few seconds later when nothing is left to save.
+            function sayBar(kind, text) {
+                say('spRulesSay', kind, text);
+                el('spSaveBar').hidden = false;
+                clearTimeout(barTimer);
+                barTimer = setTimeout(function () { if (!dirty()) { say('spRulesSay', '', ''); el('spSaveBar').hidden = true; } }, 5000);
+            }
+            function renderRules() {
+                el('spRulesNote').innerHTML = JSON.parse(saved) ? ''
+                    : '<div class="sp-box">No leagues saved here yet: the events script follows its own built-in list. Once you save this list, it follows this one.</div>';
+                el('spMaxPerDay').value = rules.MaxPerDay;
+                el('spHoursAhead').value = rules.HoursAhead;
+                el('spLeagues').innerHTML = rules.Leagues.length ? rules.Leagues.map(renderLeague).join('') : '<p class="sp-muted">No league yet.</p>';
+                var codes = rules.Leagues.map(function (l) { return l.Code; });
+                el('spAddLeague').innerHTML = '<option value="">Choose&hellip;</option>' + P.catalog.filter(function (c) { return codes.indexOf(c[0]) < 0; })
+                    .map(function (c) { return '<option value="' + esc(c[0]) + '">' + esc(c[1]) + '</option>'; }).join('');
+                markDirty();
+            }
+            function renderLeague(l, i) {
+                var n = rules.Leagues.length;
+                var racing = P.isRacing(l.Code);
+                var head = '<div class="sp-league-head">'
+                    + '<span class="sp-rank" aria-label="Priority ' + (i + 1) + '">' + (i + 1) + '</span>'
+                    + '<label><input type="checkbox" data-f="On"' + (l.On ? ' checked' : '') + ' aria-label="Publish ' + esc(l.Name) + '"></label>'
+                    + '<span class="sp-name">' + esc(l.Name) + ' <span class="sp-code">' + esc(l.Code) + '</span></span><span class="sp-grow"></span>'
+                    + '<button type="button" data-a="up"' + (i === 0 ? ' disabled' : '') + ' aria-label="Move ' + esc(l.Name) + ' up">&#9650;</button>'
+                    + '<button type="button" data-a="down"' + (i === n - 1 ? ' disabled' : '') + ' aria-label="Move ' + esc(l.Name) + ' down">&#9660;</button>'
+                    + '<button type="button" data-a="fold" aria-expanded="' + (open[l.Code] ? 'true' : 'false') + '">' + (open[l.Code] ? 'Close' : 'Change') + '</button>'
+                    + '</div>';
+                var body = '';
+                if (open[l.Code]) {
+                    body = '<div class="sp-league-body sp-grid">'
+                        + '<label>Name shown</label><input type="text" data-f="Name" value="' + esc(l.Name) + '" style="max-width:20rem">';
+                    if (racing) {
+                        body += '<span>Sessions</span><div class="sp-chips">' + P.sessions.map(function (s) {
+                            return '<label class="sp-chip" style="padding-right:.6rem"><input type="checkbox" data-session="' + s[0] + '"' + ((l.Sessions || []).indexOf(s[0]) >= 0 ? ' checked' : '') + '> ' + esc(s[1]) + '</label>';
+                        }).join('') + '</div>';
+                    } else {
+                        body += '<label>Which matches</label><div class="sp-row"><select data-f="Show">'
+                            + [['all', 'Every match'], ['mine', 'Only my teams\u2019'], ['mine-and-from', 'My teams\u2019, and every match from\u2026']].map(function (o) {
+                                return '<option value="' + o[0] + '"' + (l.Show === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+                            }).join('') + '</select>'
+                            + (l.Show === 'mine-and-from' ? '<select data-f="From" aria-label="From which round">' + '<option value="">choose the round</option>' + P.rounds.map(function (r) {
+                                return '<option value="' + r[0] + '"' + (l.From === r[0] ? ' selected' : '') + '>' + esc(r[1]) + '</option>';
+                            }).join('') + '</select>' : '') + '</div>';
+                        body += '<span>My teams</span><div><div class="sp-chips">' + (l.Teams || []).map(function (t, ti) {
+                            return '<span class="sp-chip">' + (t.Logo ? '<img alt="" src="' + esc(t.Logo) + '">' : '') + esc(t.Name)
+                                + '<button type="button" data-star="' + ti + '" class="' + (t.Star ? 'sp-star' : 'sp-nostar') + '" aria-pressed="' + (t.Star ? 'true' : 'false') + '" title="Starred: always shows, first, outside the daily limit" aria-label="Star ' + esc(t.Name) + '">&#9733;</button>'
+                                + '<button type="button" data-delteam="' + ti + '" aria-label="Remove ' + esc(t.Name) + '">&times;</button></span>';
+                        }).join('') + '</div><div class="sp-row" style="margin-top:.4rem">' + teamPicker(l) + '</div></div>';
+                    }
+                    body += '<span>Channels</span><div><div class="sp-chips">' + (l.Channels || []).map(function (c, ci) {
+                        return '<span class="sp-chip"><span class="sp-muted">' + (ci + 1) + '.</span> ' + esc(c)
+                            + '<button type="button" data-chup="' + ci + '"' + (ci === 0 ? ' disabled' : '') + ' aria-label="Try ' + esc(c) + ' earlier">&#9664;</button>'
+                            + '<button type="button" data-delch="' + ci + '" aria-label="Remove ' + esc(c) + '">&times;</button></span>';
+                    }).join('') + '</div><div class="sp-row" style="margin-top:.4rem"><input type="text" data-newch list="spBrandList" placeholder="Add a channel: ESPN 2, Win Sports+&hellip;" style="width:18rem"><button type="button" data-a="addch">Add</button></div>'
+                        + '<div class="sp-small sp-muted">The name is enough (&ldquo;ESPN 2&rdquo;): every copy and quality of that channel counts.</div></div>';
+                    var notifyChoices = racing ? [['never', 'Never'], ['always', 'For every session']]
+                        : [['never', 'Never'], ['stars', 'For starred teams\u2019 matches'], ['finals', 'For finals'], ['always', 'For every event']];
+                    body += '<label>Message</label><select data-f="Notify" style="max-width:22rem">'
+                        + notifyChoices.map(function (o) {
+                            return '<option value="' + o[0] + '"' + (l.Notify === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>';
+                        }).join('') + '</select>'
+                        + '<span></span><label><input type="checkbox" data-f="NoDailyLimit"' + (l.NoDailyLimit ? ' checked' : '') + '> Outside the daily limit (a World Cup: every match counts)</label>'
+                        + '<div class="sp-full"><details><summary class="sp-small">Advanced: guide words and event-only channels</summary><div class="sp-grid" style="margin-top:.6rem">'
+                        + '<label>Guide words</label><input type="text" data-list="GuideWords" value="' + esc((l.GuideWords || []).join(', ')) + '" placeholder="champions, liga de campeones">'
+                        + '<label>Event-only channels</label><input type="text" data-list="SignalChannels" value="' + esc((l.SignalChannels || []).join(', ')) + '" placeholder="la liga tv">'
+                        + '<span></span><span class="sp-small sp-muted">Guide words confirm in a TV guide that a channel carries this league. Event-only channels have no guide: from 20 minutes before the start, the one with a signal is used.</span>'
+                        + '</div></details></div>'
+                        + '<div class="sp-full sp-row"><button type="button" data-a="remove" class="sp-danger">Remove this league</button></div>'
+                        + '</div>';
+                }
+                return '<div class="sp-league' + (l.On ? '' : ' off') + '" data-i="' + i + '">' + head + (open[l.Code] ? '' : '<div class="sp-summary">' + esc(P.summary(l)) + '</div>') + body + '</div>';
+            }
+            function teamPicker(l) {
+                var list = teamLists[l.Code];
+                var have = (l.Teams || []).map(function (t) { return t.Id || P.plain(t.Name); });
+                var choose = '';
+                if (Array.isArray(list)) {
+                    var left = list.filter(function (t) { return have.indexOf(t.Id) < 0 && have.indexOf(P.plain(t.Name)) < 0; });
+                    choose = left.length ? '<select data-teamchoice><option value="">Add a team&hellip;</option>' + left.map(function (t) {
+                        return '<option value="' + esc(t.Id) + '">' + esc(t.Name) + '</option>';
+                    }).join('') + '</select>' : '';
+                } else if (typeof list === 'string') {
+                    choose = '<span class="sp-small sp-muted">' + esc(list) + '</span>';
+                } else {
+                    choose = '<span class="sp-small sp-muted">Loading the teams&hellip;</span>';
+                }
+                return choose + '<input type="text" data-teamname placeholder="or a name, as the results list it" style="width:14rem"><button type="button" data-a="addteam">Add</button>';
+            }
+            function loadTeams(code) {
+                if (teamLists[code] !== undefined || P.isRacing(code)) { return; }
+                teamLists[code] = null;
+                getJSON('Portalito/Sports/Teams?league=' + encodeURIComponent(code)).then(function (t) {
+                    teamLists[code] = t && t.length ? t : 'The results source lists no team for this league now: add one by name.';
+                    renderRules();
+                }, function () { teamLists[code] = 'The results source didn\u2019t answer: add a team by name.'; renderRules(); });
+            }
+            function leagueOf(node) { var card = node.closest('.sp-league'); return card ? { i: +card.getAttribute('data-i'), l: rules.Leagues[+card.getAttribute('data-i')] } : null; }
+            el('spLeagues').addEventListener('change', function (ev) {
+                if (!rules) { return; }
+                var t = ev.target, x = leagueOf(t);
+                if (!x) { return; }
+                var f = t.getAttribute('data-f');
+                if (f === 'On' || f === 'NoDailyLimit') { x.l[f] = t.checked; }
+                else if (f === 'Show') { x.l.Show = t.value; if (t.value !== 'mine-and-from') { x.l.From = null; } else if (!x.l.From) { x.l.From = 'semifinals'; } }
+                else if (f === 'From') { x.l.From = t.value || null; }
+                else if (f === 'Notify') { x.l.Notify = t.value; }
+                else if (f === 'Name') { x.l.Name = t.value.trim() || x.l.Name; }
+                else if (t.hasAttribute('data-session')) {
+                    var s = t.getAttribute('data-session');
+                    x.l.Sessions = P.sessions.map(function (p) { return p[0]; }).filter(function (p) { return p === s ? t.checked : (x.l.Sessions || []).indexOf(p) >= 0; });
+                } else if (t.hasAttribute('data-list')) { x.l[t.getAttribute('data-list')] = P.words(t.value); }
+                else if (t.hasAttribute('data-teamchoice')) {
+                    var team = (teamLists[x.l.Code] || []).filter(function (tt) { return tt.Id === t.value; })[0];
+                    if (team) { x.l.Teams = (x.l.Teams || []).concat([{ Id: team.Id, Name: team.Name, Star: false, Logo: team.Logo || null }]); }
+                } else { return; }
+                renderRules();
+            });
+            el('spLeagues').addEventListener('click', function (ev) {
+                if (!rules) { return; }
+                var b = ev.target.closest('button');
+                if (!b) { return; }
+                var x = leagueOf(b);
+                if (!x) { return; }
+                var a = b.getAttribute('data-a');
+                if (a === 'up' || a === 'down') { rules.Leagues = P.move(rules.Leagues, x.i, a === 'up' ? -1 : 1); }
+                else if (a === 'fold') { open[x.l.Code] = !open[x.l.Code]; if (open[x.l.Code]) { loadTeams(x.l.Code); } }
+                else if (a === 'remove') {
+                    if (b.getAttribute('data-sure') !== 'yes') { b.setAttribute('data-sure', 'yes'); b.textContent = 'Sure? Remove ' + x.l.Name; return; }
+                    rules.Leagues.splice(x.i, 1);
+                } else if (a === 'addch') {
+                    var input = b.parentNode.querySelector('[data-newch]');
+                    var v = input.value.trim();
+                    if (!v) { return; }
+                    if ((x.l.Channels || []).map(P.plain).indexOf(P.plain(v)) < 0) { x.l.Channels = (x.l.Channels || []).concat([v]); }
+                } else if (a === 'addteam') {
+                    var name = b.parentNode.querySelector('[data-teamname]').value.trim();
+                    if (!name) { return; }
+                    var hit = (Array.isArray(teamLists[x.l.Code]) ? teamLists[x.l.Code] : []).filter(function (tt) { return P.plain(tt.Name) === P.plain(name) || P.plain(tt.Short) === P.plain(name); })[0];
+                    var add = hit ? { Id: hit.Id, Name: hit.Name, Star: false, Logo: hit.Logo || null } : { Id: null, Name: name, Star: false, Logo: null };
+                    if (!(x.l.Teams || []).some(function (tt) { return (add.Id && tt.Id === add.Id) || P.plain(tt.Name) === P.plain(add.Name); })) { x.l.Teams = (x.l.Teams || []).concat([add]); }
+                } else if (b.hasAttribute('data-star')) { var st = x.l.Teams[+b.getAttribute('data-star')]; st.Star = !st.Star; }
+                else if (b.hasAttribute('data-delteam')) { x.l.Teams.splice(+b.getAttribute('data-delteam'), 1); }
+                else if (b.hasAttribute('data-chup')) { x.l.Channels = P.move(x.l.Channels, +b.getAttribute('data-chup'), -1); }
+                else if (b.hasAttribute('data-delch')) { x.l.Channels.splice(+b.getAttribute('data-delch'), 1); }
+                else { return; }
+                renderRules();
+            });
+            el('spLeagues').addEventListener('keydown', function (ev) {
+                // Enter in a "add" box adds, and never submits anything.
+                if (ev.key !== 'Enter') { return; }
+                var t = ev.target;
+                if (t.hasAttribute('data-newch') || t.hasAttribute('data-teamname')) {
+                    ev.preventDefault();
+                    var b = t.parentNode.querySelector('button[data-a]');
+                    if (b) { b.click(); }
+                }
+            });
+            // An emptied or unreadable box keeps the value it had.
+            function number(id, low, high, current) { var v = parseInt(el(id).value, 10); v = isNaN(v) ? current : Math.max(low, Math.min(high, v)); el(id).value = v; return v; }
+            el('spMaxPerDay').addEventListener('change', function () { if (!rules) { return; } rules.MaxPerDay = number('spMaxPerDay', 0, 20, rules.MaxPerDay); markDirty(); });
+            el('spHoursAhead').addEventListener('change', function () { if (!rules) { return; } rules.HoursAhead = number('spHoursAhead', 6, 72, rules.HoursAhead); markDirty(); });
+            el('spAddLeagueGo').addEventListener('click', function () {
+                if (!rules) { return; }
+                var code = el('spAddCode').value.trim().toLowerCase() || el('spAddLeague').value;
+                if (!code) { return; }
+                if (!P.isCode(code)) { sayBar('error', 'A code reads like soccer/ita.1 or racing/f1.'); return; }
+                if (rules.Leagues.some(function (l) { return l.Code === code; })) { sayBar('error', 'That league is already in the list.'); return; }
+                rules.Leagues.push(P.newLeague(code));
+                open[code] = true;
+                loadTeams(code);
+                el('spAddCode').value = '';
+                renderRules();
+                var card = page.querySelector('.sp-league[data-i="' + (rules.Leagues.length - 1) + '"]');
+                if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+            });
+            el('spSaveRules').addEventListener('click', function () {
+                if (!dirty()) { return; }
+                el('spSaveRules').disabled = true;
+                say('spRulesSay', '', 'Saving\u2026');
+                api('POST', 'Portalito/Sports/Rules', rules).then(function (clean) {
+                    rules = clean; saved = JSON.stringify(clean);
+                    renderRules();
+                    sayBar('ok', 'Saved. The script follows it from its next run.');
+                }, function (err) { problem(err).then(function (t) { markDirty(); say('spRulesSay', 'error', t); }); });
+            });
+            el('spUndoRules').addEventListener('click', function () { if (!rules) { return; } rules = JSON.parse(saved) || P.emptyRules(); say('spRulesSay', '', ''); renderRules(); });
+            function loadRules() {
+                return getJSON('Portalito/Sports/Rules').then(function (r) {
+                    saved = JSON.stringify(r.Rules || null);
+                    rules = r.Rules ? JSON.parse(saved) : P.emptyRules();
+                    renderRules();
+                }, function () {
+                    // Nothing can be changed (or saved over the real list) until they're read.
+                    rules = null;
+                    el('spLeagues').innerHTML = '';
+                    el('spRulesNote').innerHTML = '<div class="sp-box" style="color:var(--err)">Couldn\u2019t read the leagues: reload the page to change them.</div>';
+                    el('spSaveBar').hidden = true;
+                });
+            }
+            function loadChannels() {
+                return getJSON('Portalito/Events/Channels').then(function (list) {
+                    channels = list || [];
+                    el('spChannelList').innerHTML = channels.map(function (c) { return '<option value="' + esc(c.Name + ' · ' + c.Library) + '"></option>'; }).join('');
+                    // For a league's channels: each name once, without quality tags.
+                    var brands = {};
+                    channels.forEach(function (c) { var b = P.channelLabel(c.Name); brands[P.plain(b)] = brands[P.plain(b)] || b; });
+                    el('spBrandList').innerHTML = Object.keys(brands).sort().map(function (k) { return '<option value="' + esc(brands[k]) + '"></option>'; }).join('');
+                }, function () { channels = []; });
+            }
+            page.querySelectorAll('.sp-nav a').forEach(function (a) {
+                a.addEventListener('click', function (ev) { ev.preventDefault(); var t = el(a.getAttribute('data-go')); if (t) { t.scrollIntoView({ behavior: 'smooth' }); } });
+            });
+            page.addEventListener('pageshow', function () {
+                Dashboard.showLoadingMsg();
+                ApiClient.getUsers().then(function (u) { users = (u || []).filter(function (x) { return !x.Policy || !x.Policy.IsDisabled; }); renderUsers(); }, function () { users = []; });
+                Promise.all([loadRules(), loadEvents(), loadChannels()]).then(function () { Dashboard.hideLoadingMsg(); }, function () { Dashboard.hideLoadingMsg(); });
+            });
+        })();
+    </script>
+</div>
+</body>
+</html>

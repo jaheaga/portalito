@@ -47,5 +47,15 @@ public class Plugin : BasePlugin<PluginConfiguration>, IHasWebPages
             EnableInMainMenu = true,
             MenuIcon = "live_tv",
         };
+
+        // "Sports": which leagues and teams the operator's events script publishes, the coming events, and its last run.
+        yield return new PluginPageInfo
+        {
+            Name = "PortalitoDeportes",
+            DisplayName = "Sports",
+            EmbeddedResourcePath = string.Format(CultureInfo.InvariantCulture, "{0}.Configuration.sportsPage.html", GetType().Namespace),
+            EnableInMainMenu = true,
+            MenuIcon = "sports_soccer",
+        };
     }
 }

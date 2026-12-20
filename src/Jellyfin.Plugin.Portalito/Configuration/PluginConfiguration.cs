@@ -610,6 +610,14 @@ public class PluginConfiguration : BasePluginConfiguration
     public string MonitoringUrl { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets which sports, leagues and teams an operator's own events script publishes in "Destacados"
+    /// (<see cref="Sports.SportsRules"/> as JSON). Written by the "Sports" page through <c>POST /Portalito/Sports/Rules</c>,
+    /// read by the script through <c>GET</c>; the plugin itself publishes nothing from it. Not on the settings page,
+    /// whose save leaves it as it is. Empty by default: no league, team or channel ships with the plugin.
+    /// </summary>
+    public string SportsRules { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the built-in home-screen libraries switched off, as their keys (<see cref="Recent.LibraryPresets"/>),
     /// comma-separated. Empty (the default) keeps every one, so a library added in a later version arrives switched on.
     /// A library switched off is removed on save, with its files.

@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.0.0 — 2026-12-19
+
+### Added
+
+- **A "Sports" page** in the main menu, for an operator who publishes match events with their own script:
+  - **Coming events**, automatic or by hand, with their picture, "notify now" and "remove". Removing an automatic one
+    keeps the script from putting it back, and the list of those can be undone.
+  - **Add an event**: find the match in a league on a day (teams, badges, colours and the league's logo filled in), or
+    anything else by title and time; on any live channel, for everyone or some people.
+  - **Last run**: what the script found, published, couldn't find a channel for or left out by the daily limit, and why.
+  - **Leagues and teams**, in priority order: per league, every match or only the followed teams' (and every match from
+    a round on), starred teams, the channels to look on in order, when to send a message, a racing series' sessions,
+    and whether it counts for the daily limit. A generic list of leagues to add, or any results-source code.
+- **`SportsRules`** (empty by default; no league, team or channel ships) and the admin API `/Portalito/Sports`
+  (`Rules`, `Teams`, `Matches`, `Report`, `Skip`), plus `GET /Portalito/Events/Channels`. Teams and matches come from
+  the public results source the script reads; if it fails, only that part of the page does.
+- The settings page's Live tab links to the new page.
+
 ## 1.3.22.0 — 2026-12-19
 
 ### Changed

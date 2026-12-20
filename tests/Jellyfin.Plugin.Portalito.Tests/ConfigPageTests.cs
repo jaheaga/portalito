@@ -16,7 +16,7 @@ namespace Jellyfin.Plugin.Portalito.Tests;
 public class ConfigPageTests
 {
     // Set programmatically (generated on first use / a one-time migration flag / learned), deliberately not on the page.
-    private static readonly string[] NotOnThePage = { nameof(PluginConfiguration.ProxySigningSecret), nameof(PluginConfiguration.FeaturedRowsSeeded), nameof(PluginConfiguration.TrackScanResized), nameof(PluginConfiguration.DiscoveredSeeds), nameof(PluginConfiguration.LiveDeviceSerials) };
+    private static readonly string[] NotOnThePage = { nameof(PluginConfiguration.ProxySigningSecret), nameof(PluginConfiguration.FeaturedRowsSeeded), nameof(PluginConfiguration.TrackScanResized), nameof(PluginConfiguration.DiscoveredSeeds), nameof(PluginConfiguration.LiveDeviceSerials), nameof(PluginConfiguration.SportsRules) };
 
     private static readonly Lazy<string> Html = new(() =>
     {
@@ -83,8 +83,9 @@ public class ConfigPageTests
         var pages = PluginWithoutHost().GetPages().ToList();
 
         Assert.All(pages, page => Assert.NotNull(typeof(Plugin).Assembly.GetManifestResourceStream(page.EmbeddedResourcePath)));
-        Assert.Equal(new[] { "Portalito", "PortalitoEnVivo" }, pages.Select(p => p.Name));
+        Assert.Equal(new[] { "Portalito", "PortalitoEnVivo", "PortalitoDeportes" }, pages.Select(p => p.Name));
         Assert.True(pages[1].EnableInMainMenu);
+        Assert.True(pages[2].EnableInMainMenu);
     }
 
     [Fact]
