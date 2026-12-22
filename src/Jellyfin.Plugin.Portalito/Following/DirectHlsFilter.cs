@@ -74,8 +74,11 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         // read, its subtitles stay files of their own (StreamSubtitlesFilter leaves the profile alone): on the playlist the
         // app's clock is the picture's, so they are in step, and an app that can't pick subtitles sent in the stream
         // (Roku) keeps them.
+        // Only when the takeover is expected (indexed, the first sound track asked for): a refused one keeps the
+        // subtitles in the stream.
         var other = target is null && channel is null ? OtherAppTarget(context) : null;
-        if (other is { } indexed && _keyframes.Get(indexed.ContentId) is not null)
+        if (other is { } indexed && _keyframes.Get(indexed.ContentId) is not null
+            && AsksFirstTrack(RequestedAudio(context.ActionArguments), _library.GetItemById(indexed.ItemId)?.GetMediaStreams()))
         {
             context.HttpContext.Items[Marker] = true;
         }
@@ -254,10 +257,45 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
     /// except the web without the server's hardware encoder).
     /// </summary>
     internal static bool IsOtherApp(string? client, string? device, string? userAgent)
-        => !string.IsNullOrWhiteSpace(client)
-           && !IsWholphin(client)
-           && !TvPlaybackFilter.IsWebPlayer(client)
+        => OtherApps.Contains(client ?? string.Empty, StringComparer.OrdinalIgnoreCase)
            && !TvPlaybackFilter.IsBrowserTv(client, device, userAgent);
+
+    /// <summary>
+    /// The apps that get it: their own players read the playlist's <c>.ts</c> parts (Media3 on Android; Roku's player,
+    /// to be tried). iOS apps copy into fMP4 and never qualify; the rest are untried.
+    /// </summary>
+    internal static readonly string[] OtherApps = ["Jellyfin for Android TV", "Jellyfin for Android", "Jellyfin Roku"];
+
+    /// <summary>The sound track the request asks for: the query's <c>audioStreamIndex</c> or the body's, or null.</summary>
+    internal static int? RequestedAudio(IDictionary<string, object?> arguments)
+    {
+        if (arguments.TryGetValue("audioStreamIndex", out var query) && query is int fromQuery)
+        {
+            return fromQuery;
+        }
+
+        if (!arguments.TryGetValue("playbackInfoDto", out var dto) || dto is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return dto.GetType().GetProperty("AudioStreamIndex", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)?.GetValue(dto) as int?;
+        }
+        catch (Exception e) when (e is System.Reflection.AmbiguousMatchException or System.Reflection.TargetException or MethodAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Whether the request asks for the file's first sound track (or none in particular): the playlist's parts carry every
+    /// track and the app plays the first. Unknown streams with a track asked for is no.
+    /// </summary>
+    internal static bool AsksFirstTrack(int? requested, IReadOnlyList<MediaBrowser.Model.Entities.MediaStream>? streams)
+        => requested is not { } index
+           || streams?.FirstOrDefault(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Audio) is { } first && first.Index == index;
 
     /// <summary>
     /// When Jellyfin's answer only copies the title into <c>.ts</c> HLS parts (<see cref="CopiesIntoTs"/>), its transcoding
@@ -296,7 +334,7 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         // the app reached the server at (signed into it).
         var url = _services.Get().Signer.VodHlsUrl(publicBase, app.ContentId, app.SeriesId);
         source.TranscodingUrl = url[publicBase.Length..];
-        SubtitlesAsFiles(source, app.ItemId);
+        SubtitlesAsFiles(source, app.ItemId, keepFiles: true);
         _logger.LogInformation("Playback: {Item} for {User} as its own playlist cut on its keyframes instead of Jellyfin's copy (no ffmpeg), at {Base}", app.Name, app.User, publicBase);
     }
 
@@ -354,11 +392,19 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             return No("picture not read yet", out why);
         }
 
+        // Jellyfin writes the track it chose both as the answer's default and in the address: compared with the file's
+        // first track, not with the default. Every track is in the file's parts; the app would play the first.
         var first = streams.Where(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Audio).Select(s => (int?)s.Index).FirstOrDefault();
         var wanted = Number("AudioStreamIndex") ?? source.DefaultAudioStreamIndex ?? first;
-        if (wanted != (source.DefaultAudioStreamIndex ?? first))
+        if (wanted != first || (source.TranscodeReasons & MediaBrowser.Model.Session.TranscodeReason.SecondaryAudioNotSupported) != 0)
         {
-            return No("another sound track", out why); // every track is in the file's parts; the app would play the first
+            return No("another sound track", out why);
+        }
+
+        if (string.Equals(Get("allowVideoStreamCopy"), "false", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(Get("allowAudioStreamCopy"), "false", StringComparison.OrdinalIgnoreCase))
+        {
+            return No("copy not allowed", out why);
         }
 
         if (!Lists(Get("VideoCodec"), video.Codec))
@@ -366,9 +412,17 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             return No("picture encoded", out why);
         }
 
-        if (streams.FirstOrDefault(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Audio && s.Index == wanted) is { } audio && !Lists(Get("AudioCodec"), audio.Codec))
+        if (streams.FirstOrDefault(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Audio && s.Index == wanted) is { } audio)
         {
-            return No("sound encoded", out why);
+            // Jellyfin also refuses to copy sound over the app's channel or sample-rate limits (it mixes down 5.1 for an
+            // app that asks for stereo), and when the file's channels aren't known.
+            var channels = new[] { Number("TranscodingMaxAudioChannels"), Number("MaxAudioChannels"), Number(audio.Codec + "-audiochannels") }.Where(n => n is not null).Min();
+            if (!Lists(Get("AudioCodec"), audio.Codec)
+                || (channels is { } maxChannels && (audio.Channels is not { } had || had > maxChannels))
+                || (Number("AudioSampleRate") is { } maxRate && (audio.SampleRate is not { } rate || rate > maxRate)))
+            {
+                return No("sound encoded", out why);
+            }
         }
 
         var inStream = string.Equals(Get("SubtitleMethod"), "Hls", StringComparison.OrdinalIgnoreCase) || string.Equals(Get("EnableSubtitlesInManifest"), "true", StringComparison.OrdinalIgnoreCase);
@@ -378,11 +432,16 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             return No("subtitles burned in or in the stream", out why);
         }
 
-        if ((inStream && !subtitlesInStreamToo)
-            || (string.Equals(Get("RequireAvc"), "true", StringComparison.OrdinalIgnoreCase) && !string.Equals(video.Codec, "h264", StringComparison.OrdinalIgnoreCase))
-            || (Number("MaxWidth") is { } maxWidth && video.Width > maxWidth)
-            || (Number("MaxHeight") is { } maxHeight && video.Height > maxHeight)
-            || (Number("VideoBitrate") is { } bitrate && video.BitRate > bitrate))
+        if (inStream && !subtitlesInStreamToo)
+        {
+            return No("subtitles in the stream", out why);
+        }
+
+        // A limit the file's own value isn't known against makes Jellyfin encode too.
+        if ((string.Equals(Get("RequireAvc"), "true", StringComparison.OrdinalIgnoreCase) && !string.Equals(video.Codec, "h264", StringComparison.OrdinalIgnoreCase))
+            || (Number("MaxWidth") is { } maxWidth && (video.Width is not { } width || width > maxWidth))
+            || (Number("MaxHeight") is { } maxHeight && (video.Height is not { } height || height > maxHeight))
+            || (Number("VideoBitrate") is { } bitrate && (video.BitRate is not { } fileBitrate || fileBitrate > bitrate)))
         {
             return No("over the app's limits", out why);
         }
@@ -474,11 +533,12 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
     /// Every text subtitle that is a file of its own, as the app fetches it beside a direct play: Jellyfin planned the
     /// answer as a transcode, which may have left one to be burned in or sent inside the stream, with no address.
     /// </summary>
-    internal static void SubtitlesAsFiles(MediaSourceInfo source, Guid itemId)
+    internal static void SubtitlesAsFiles(MediaSourceInfo source, Guid itemId, bool keepFiles = false)
     {
         foreach (var stream in source.MediaStreams ?? [])
         {
-            if (stream.Type != MediaBrowser.Model.Entities.MediaStreamType.Subtitle || !stream.IsExternal || !stream.IsTextSubtitleStream)
+            if (stream.Type != MediaBrowser.Model.Entities.MediaStreamType.Subtitle || !stream.IsExternal || !stream.IsTextSubtitleStream
+                || (keepFiles && stream.DeliveryMethod == MediaBrowser.Model.Dlna.SubtitleDeliveryMethod.External && !string.IsNullOrEmpty(stream.DeliveryUrl)))
             {
                 continue;
             }

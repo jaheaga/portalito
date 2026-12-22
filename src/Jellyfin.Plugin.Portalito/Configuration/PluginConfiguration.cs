@@ -476,8 +476,9 @@ public class PluginConfiguration : BasePluginConfiguration
     public string DirectHlsUsers { get; set; } = string.Empty;
 
     /// <summary>
-    /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose other apps
-    /// (the official Android TV app, Roku, the phone apps; not Wholphin, which has <see cref="DirectHlsUsers"/>) get
+    /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose Jellyfin
+    /// apps for Android TV, Android phones and Roku (<see cref="Following.DirectHlsFilter.OtherApps"/>; Wholphin has
+    /// <see cref="DirectHlsUsers"/>; the web, LG, Samsung and iOS apps are left alone) get
     /// Portalito's own keyframe-cut playlist instead of Jellyfin's copy, whenever Jellyfin would only copy a title's
     /// picture and sound into HLS parts (<see cref="Following.DirectHlsFilter"/>). Jellyfin lists its copied parts as
     /// equal 6-second pieces while each really starts on the next keyframe, so after a jump the app's clock runs ahead of

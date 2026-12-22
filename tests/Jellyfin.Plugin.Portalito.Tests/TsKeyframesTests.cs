@@ -252,6 +252,7 @@ public sealed class TsKeyframesTests
         Assert.Null(spliced.Build(back.Count));
     }
 
+    // As Jellyfin answers: the track it chose is both the answer's default and the address's AudioStreamIndex.
     private static MediaBrowser.Model.Dto.MediaSourceInfo Copied(string query, string container = "ts", MediaBrowser.Model.Session.TranscodeReason reasons = 0)
         => new()
         {
@@ -260,12 +261,12 @@ public sealed class TsKeyframesTests
             TranscodingSubProtocol = Jellyfin.Data.Enums.MediaStreamProtocol.hls,
             TranscodingContainer = container,
             TranscodeReasons = reasons,
-            DefaultAudioStreamIndex = 1,
+            DefaultAudioStreamIndex = System.Text.RegularExpressions.Regex.Match(query, "AudioStreamIndex=(\\d+)") is { Success: true } m ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 1,
             MediaStreams =
             [
                 new MediaBrowser.Model.Entities.MediaStream { Type = MediaBrowser.Model.Entities.MediaStreamType.Video, Index = 0, Codec = "hevc", Width = 1920, Height = 1080, BitRate = 4_000_000 },
-                new MediaBrowser.Model.Entities.MediaStream { Type = MediaBrowser.Model.Entities.MediaStreamType.Audio, Index = 1, Codec = "aac" },
-                new MediaBrowser.Model.Entities.MediaStream { Type = MediaBrowser.Model.Entities.MediaStreamType.Audio, Index = 2, Codec = "ac3" },
+                new MediaBrowser.Model.Entities.MediaStream { Type = MediaBrowser.Model.Entities.MediaStreamType.Audio, Index = 1, Codec = "aac", Channels = 6, SampleRate = 48000 },
+                new MediaBrowser.Model.Entities.MediaStream { Type = MediaBrowser.Model.Entities.MediaStreamType.Audio, Index = 2, Codec = "ac3", Channels = 6, SampleRate = 48000 },
             ],
         };
 
@@ -283,6 +284,13 @@ public sealed class TsKeyframesTests
     [InlineData("VideoCodec=hevc&AudioCodec=aac&MaxWidth=1280", false)] // made smaller
     [InlineData("VideoCodec=hevc&AudioCodec=aac&VideoBitrate=2000000", false)] // under the file's bitrate
     [InlineData("VideoCodec=hevc,h264&AudioCodec=aac&RequireAvc=true", false)]
+    [InlineData("VideoCodec=hevc&AudioCodec=aac&TranscodingMaxAudioChannels=2", false)] // 5.1 mixed down (Roku's default)
+    [InlineData("VideoCodec=hevc&AudioCodec=aac&TranscodingMaxAudioChannels=6", true)]
+    [InlineData("VideoCodec=hevc&AudioCodec=aac&MaxAudioChannels=2", false)]
+    [InlineData("VideoCodec=hevc&AudioCodec=aac&aac-audiochannels=2", false)]
+    [InlineData("VideoCodec=hevc&AudioCodec=aac&AudioSampleRate=44100", false)]
+    [InlineData("VideoCodec=hevc&AudioCodec=aac&allowAudioStreamCopy=false", false)] // forced transcoding
+    [InlineData("VideoCodec=hevc&AudioCodec=aac&allowVideoStreamCopy=false", false)]
     public void Another_app_gets_the_keyframe_playlist_only_for_a_plain_copy_into_ts(string query, bool expected)
         => Assert.Equal(expected, DirectHlsFilter.CopiesIntoTs(Copied(query), out _));
 
@@ -290,6 +298,8 @@ public sealed class TsKeyframesTests
     [InlineData("Jellyfin for Android TV", "SHIELD", "", true)]
     [InlineData("Jellyfin Roku", "Roku Ultra", "", true)]
     [InlineData("Jellyfin for Android", "Pixel", "", true)]
+    [InlineData("Jellyfin iOS", "iPhone", "", false)] // copies into fMP4
+    [InlineData("Moonfin for Android", "TV", "", false)] // untried
     [InlineData("Wholphin", "onn", "", false)] // its own direct play
     [InlineData("Jellyfin Web", "Chrome", "Mozilla/5.0", false)]
     [InlineData("Jellyfin Media Player", "PC", "", false)]
@@ -298,6 +308,18 @@ public sealed class TsKeyframesTests
     [InlineData(null, null, null, false)]
     public void The_keyframe_playlist_goes_only_to_apps_with_their_own_player(string? client, string? device, string? userAgent, bool expected)
         => Assert.Equal(expected, DirectHlsFilter.IsOtherApp(client, device, userAgent));
+
+    [Theory]
+    [InlineData(null, true)] // none in particular
+    [InlineData(1, true)] // the first track
+    [InlineData(2, false)]
+    public void The_subtitles_stay_files_only_when_the_first_sound_track_is_asked_for(int? requested, bool expected)
+    {
+        var streams = Copied("VideoCodec=hevc&AudioCodec=aac").MediaStreams;
+        Assert.Equal(expected, DirectHlsFilter.AsksFirstTrack(requested, streams));
+        Assert.Equal(requested is null, DirectHlsFilter.AsksFirstTrack(requested, null)); // streams unknown
+        Assert.Equal(requested, DirectHlsFilter.RequestedAudio(new Dictionary<string, object?> { ["audioStreamIndex"] = requested }));
+    }
 
     [Fact]
     public void A_copy_to_fmp4_an_encode_reason_or_an_unread_title_plays_as_jellyfin_planned()
@@ -313,6 +335,15 @@ public sealed class TsKeyframesTests
         unread.MediaStreams = [];
         Assert.False(DirectHlsFilter.CopiesIntoTs(unread, out why));
         Assert.Equal("picture not read yet", why);
+
+        // A limit the file's own value isn't known against: Jellyfin encodes.
+        var unknown = Copied(Plain + "&VideoBitrate=20000000&TranscodingMaxAudioChannels=6");
+        unknown.MediaStreams[0].BitRate = null;
+        Assert.False(DirectHlsFilter.CopiesIntoTs(unknown, out _));
+        unknown = Copied(Plain + "&TranscodingMaxAudioChannels=6");
+        unknown.MediaStreams[1].Channels = null;
+        Assert.False(DirectHlsFilter.CopiesIntoTs(unknown, out _));
+        Assert.False(DirectHlsFilter.CopiesIntoTs(Copied(Plain, reasons: MediaBrowser.Model.Session.TranscodeReason.SecondaryAudioNotSupported), out _));
 
         var direct = Copied(Plain);
         direct.SupportsTranscoding = false;
