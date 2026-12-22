@@ -48,9 +48,11 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
     private readonly KeyframeIndexes _keyframes;
     private readonly ILogger<DirectHlsFilter> _logger;
     private readonly IPortalitoServicesProvider _services;
+    private readonly IMediaSourceManager? _mediaSources;
 
-    public DirectHlsFilter(ILibraryManager library, IUserManager users, IApplicationPaths paths, KeyframeIndexes keyframes, IPortalitoServicesProvider services, ILogger<DirectHlsFilter> logger)
+    public DirectHlsFilter(ILibraryManager library, IUserManager users, IApplicationPaths paths, KeyframeIndexes keyframes, IPortalitoServicesProvider services, ILogger<DirectHlsFilter> logger, IMediaSourceManager? mediaSources = null)
     {
+        _mediaSources = mediaSources;
         _services = services;
         _library = library;
         _users = users;
@@ -77,8 +79,7 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         // Only when the takeover is expected (indexed, the first sound track asked for): a refused one keeps the
         // subtitles in the stream.
         var other = target is null && channel is null ? OtherAppTarget(context) : null;
-        if (other is { } indexed && _keyframes.Get(indexed.ContentId) is not null
-            && AsksFirstTrack(RequestedAudio(context.ActionArguments), _library.GetItemById(indexed.ItemId)?.GetMediaStreams()))
+        if (other is { } indexed && _keyframes.Get(indexed.ContentId) is not null && TakeoverExpected(context, indexed.ItemId))
         {
             context.HttpContext.Items[Marker] = true;
         }
@@ -231,6 +232,7 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             || Plugin.Instance?.Configuration is not { } config
             || string.IsNullOrWhiteSpace(config.KeyframeHlsUsers)
             || !IsOtherApp(context.HttpContext.User.FindFirst("Jellyfin-Client")?.Value, context.HttpContext.User.FindFirst("Jellyfin-Device")?.Value, context.HttpContext.Request.Headers.UserAgent.ToString())
+            || RefusesDirectPlay(context.ActionArguments) // the app retrying after its player failed: Jellyfin's own copy
             || !context.ActionArguments.TryGetValue("itemId", out var raw) || raw is not Guid itemId
             || FollowPlaybackFilter.Caller(context, _users) is not User user
             || !StreamSubtitlesFilter.Includes(config.KeyframeHlsUsers, user.Username)
@@ -265,6 +267,44 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
     /// to be tried). iOS apps copy into fMP4 and never qualify; the rest are untried.
     /// </summary>
     internal static readonly string[] OtherApps = ["Jellyfin for Android TV", "Jellyfin for Android", "Jellyfin Roku"];
+
+    /// <summary>
+    /// Whether the takeover is expected before Jellyfin answers, so that subtitles-in-the-stream may stand aside: the
+    /// sound track that will play is the file's first (the one asked for, or else the one Jellyfin picks by the person's
+    /// language), and the app's HLS profile takes its channels unmixed. Anything unsure is no: the subtitles then go in the
+    /// stream, as before.
+    /// </summary>
+    private bool TakeoverExpected(ActionExecutingContext context, Guid itemId)
+    {
+        try
+        {
+            if (_library.GetItemById(itemId) is not BaseItem item
+                || item.GetMediaStreams()?.FirstOrDefault(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Audio) is not { } first)
+            {
+                return false;
+            }
+
+            var requested = RequestedAudio(context.ActionArguments);
+            if (requested is null && _mediaSources is not null && FollowPlaybackFilter.Caller(context, _users) is User user)
+            {
+                requested = _mediaSources.GetStaticMediaSources(item, false, user).FirstOrDefault()?.DefaultAudioStreamIndex;
+            }
+
+            var dto = context.ActionArguments.TryGetValue("playbackInfoDto", out var body) ? body : null;
+            var profile = dto?.GetType().GetProperty("DeviceProfile")?.GetValue(dto) as MediaBrowser.Model.Dlna.DeviceProfile;
+            var hls = profile?.TranscodingProfiles?.FirstOrDefault(t => t.Type == MediaBrowser.Model.Dlna.DlnaProfileType.Video && t.Protocol == Jellyfin.Data.Enums.MediaStreamProtocol.hls);
+            return AsksFirstTrack(requested, [first]) && FitsChannels(hls?.MaxAudioChannels, first.Channels);
+        }
+        catch (Exception e) when (e is System.Reflection.AmbiguousMatchException or System.Reflection.TargetException or MethodAccessException or InvalidOperationException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Whether a sound track of <paramref name="channels"/> fits an HLS profile's channel limit unmixed.</summary>
+    internal static bool FitsChannels(string? limit, int? channels)
+        => !int.TryParse(limit, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var max)
+           || (channels is > 0 and var had && had <= max);
 
     /// <summary>The sound track the request asks for: the query's <c>audioStreamIndex</c> or the body's, or null.</summary>
     internal static int? RequestedAudio(IDictionary<string, object?> arguments)
@@ -418,8 +458,9 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             // app that asks for stereo), and when the file's channels aren't known.
             var channels = new[] { Number("TranscodingMaxAudioChannels"), Number("MaxAudioChannels"), Number(audio.Codec + "-audiochannels") }.Where(n => n is not null).Min();
             if (!Lists(Get("AudioCodec"), audio.Codec)
-                || (channels is { } maxChannels && (audio.Channels is not { } had || had > maxChannels))
-                || (Number("AudioSampleRate") is { } maxRate && (audio.SampleRate is not { } rate || rate > maxRate)))
+                || (channels is { } maxChannels && (audio.Channels is not > 0 || audio.Channels > maxChannels))
+                || (Number("AudioSampleRate") is { } maxRate && (audio.SampleRate is not > 0 || audio.SampleRate > maxRate))
+                || (Number("AudioBitrate") is { } maxAudioBitrate && audio.BitRate > maxAudioBitrate))
             {
                 return No("sound encoded", out why);
             }

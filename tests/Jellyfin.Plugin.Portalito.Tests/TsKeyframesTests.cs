@@ -291,6 +291,7 @@ public sealed class TsKeyframesTests
     [InlineData("VideoCodec=hevc&AudioCodec=aac&AudioSampleRate=44100", false)]
     [InlineData("VideoCodec=hevc&AudioCodec=aac&allowAudioStreamCopy=false", false)] // forced transcoding
     [InlineData("VideoCodec=hevc&AudioCodec=aac&allowVideoStreamCopy=false", false)]
+    [InlineData("VideoCodec=hevc&AudioCodec=aac&AudioBitrate=128000", true)] // the track has no known bitrate
     public void Another_app_gets_the_keyframe_playlist_only_for_a_plain_copy_into_ts(string query, bool expected)
         => Assert.Equal(expected, DirectHlsFilter.CopiesIntoTs(Copied(query), out _));
 
@@ -319,6 +320,25 @@ public sealed class TsKeyframesTests
         Assert.Equal(expected, DirectHlsFilter.AsksFirstTrack(requested, streams));
         Assert.Equal(requested is null, DirectHlsFilter.AsksFirstTrack(requested, null)); // streams unknown
         Assert.Equal(requested, DirectHlsFilter.RequestedAudio(new Dictionary<string, object?> { ["audioStreamIndex"] = requested }));
+    }
+
+    [Theory]
+    [InlineData(null, 6, true)] // no limit
+    [InlineData("8", 6, true)]
+    [InlineData("6", 6, true)]
+    [InlineData("2", 6, false)] // Roku on stereo: Jellyfin mixes down
+    [InlineData("2", null, false)] // unknown channels under a limit
+    [InlineData("2", 0, false)]
+    public void Subtitles_stay_files_only_when_the_sound_needs_no_mixing_down(string? limit, int? channels, bool expected)
+        => Assert.Equal(expected, DirectHlsFilter.FitsChannels(limit, channels));
+
+    [Fact]
+    public void A_track_over_the_apps_sound_bitrate_is_encoded()
+    {
+        var source = Copied("VideoCodec=hevc&AudioCodec=aac&AudioBitrate=448000");
+        source.MediaStreams[1].BitRate = 640_000;
+        Assert.False(DirectHlsFilter.CopiesIntoTs(source, out var why));
+        Assert.Equal("sound encoded", why);
     }
 
     [Fact]
