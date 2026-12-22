@@ -284,7 +284,8 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
                 return false;
             }
 
-            var requested = RequestedAudio(context.ActionArguments);
+            // Jellyfin honours a track asked for only with the source named; otherwise it picks by the person's language.
+            var requested = Argument(context.ActionArguments, "mediaSourceId", "MediaSourceId") is string { Length: > 0 } ? RequestedAudio(context.ActionArguments) : null;
             if (requested is null && _mediaSources is not null && FollowPlaybackFilter.Caller(context, _users) is User user)
             {
                 requested = _mediaSources.GetStaticMediaSources(item, false, user).FirstOrDefault()?.DefaultAudioStreamIndex;
@@ -292,10 +293,16 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
 
             var dto = context.ActionArguments.TryGetValue("playbackInfoDto", out var body) ? body : null;
             var profile = dto?.GetType().GetProperty("DeviceProfile")?.GetValue(dto) as MediaBrowser.Model.Dlna.DeviceProfile;
-            var hls = profile?.TranscodingProfiles?.FirstOrDefault(t => t.Type == MediaBrowser.Model.Dlna.DlnaProfileType.Video && t.Protocol == Jellyfin.Data.Enums.MediaStreamProtocol.hls);
-            return AsksFirstTrack(requested, [first]) && FitsChannels(hls?.MaxAudioChannels, first.Channels);
+            // Every HLS video profile Jellyfin may pick, and the request's own channel limit.
+            var limits = (profile?.TranscodingProfiles ?? [])
+                .Where(t => t.Type == MediaBrowser.Model.Dlna.DlnaProfileType.Video && t.Protocol == Jellyfin.Data.Enums.MediaStreamProtocol.hls)
+                .Select(t => t.MaxAudioChannels)
+                .Append(Argument(context.ActionArguments, "maxAudioChannels", "MaxAudioChannels")?.ToString());
+            return AsksFirstTrack(requested, [first]) && limits.All(limit => FitsChannels(limit, first.Channels));
         }
-        catch (Exception e) when (e is System.Reflection.AmbiguousMatchException or System.Reflection.TargetException or MethodAccessException or InvalidOperationException or ArgumentException)
+#pragma warning disable CA1031 // only a prediction: when unsure, the subtitles go in the stream as before
+        catch (Exception)
+#pragma warning restore CA1031
         {
             return false;
         }
@@ -305,6 +312,26 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
     internal static bool FitsChannels(string? limit, int? channels)
         => !int.TryParse(limit, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var max)
            || (channels is > 0 and var had && had <= max);
+
+    /// <summary>A request value: the query's <paramref name="query"/> argument, else the body's <paramref name="property"/>.</summary>
+    internal static object? Argument(IDictionary<string, object?> arguments, string query, string property)
+    {
+        if (arguments.TryGetValue(query, out var fromQuery) && fromQuery is not null)
+        {
+            return fromQuery;
+        }
+
+        try
+        {
+            return arguments.TryGetValue("playbackInfoDto", out var dto) && dto is not null
+                ? dto.GetType().GetProperty(property, System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)?.GetValue(dto)
+                : null;
+        }
+        catch (Exception e) when (e is System.Reflection.AmbiguousMatchException or System.Reflection.TargetException or MethodAccessException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>The sound track the request asks for: the query's <c>audioStreamIndex</c> or the body's, or null.</summary>
     internal static int? RequestedAudio(IDictionary<string, object?> arguments)

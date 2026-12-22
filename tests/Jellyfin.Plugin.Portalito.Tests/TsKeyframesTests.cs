@@ -320,6 +320,8 @@ public sealed class TsKeyframesTests
         Assert.Equal(expected, DirectHlsFilter.AsksFirstTrack(requested, streams));
         Assert.Equal(requested is null, DirectHlsFilter.AsksFirstTrack(requested, null)); // streams unknown
         Assert.Equal(requested, DirectHlsFilter.RequestedAudio(new Dictionary<string, object?> { ["audioStreamIndex"] = requested }));
+        Assert.Equal("ms1", DirectHlsFilter.Argument(new Dictionary<string, object?> { ["mediaSourceId"] = "ms1" }, "mediaSourceId", "MediaSourceId"));
+        Assert.Null(DirectHlsFilter.Argument(new Dictionary<string, object?>(), "mediaSourceId", "MediaSourceId"));
     }
 
     [Theory]
