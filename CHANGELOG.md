@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.4.1.0 — 2026-12-22
+
+### Added
+
+- **Keyframe playback in other apps (to try, per person).** For the people in **Keyframe playback in other apps for**
+  (`KeyframeHlsUsers`, `*` for everyone; empty by default), an app other than Wholphin -- the official Android TV app,
+  Roku, the phone apps -- gets a title as Portalito's own playlist cut on its keyframes, the one Wholphin plays, as its
+  transcoding address, whenever Jellyfin would only copy the title's picture and sound into `.ts` HLS parts. Jellyfin
+  lists those parts as equal 6-second pieces while each starts on the next keyframe, so after a jump the app's clock ran
+  ahead of the picture: subtitles from a file of their own came early, and a scene could repeat. No ffmpeg runs for
+  these plays. Subtitles stay files of their own (the subtitles-in-the-stream setting stands aside for them), so an app
+  that can't pick subtitles sent in the stream, like Roku's, keeps them. Left as before: titles Jellyfin encodes, the web
+  app and the LG and Samsung TV apps (browser players, untried with it), fMP4 copies (iOS), a second sound track, and a
+  title's first play while its keyframes are read.
+
 ## 1.4.0.0 — 2026-12-19
 
 ### Added

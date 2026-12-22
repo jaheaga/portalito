@@ -476,6 +476,19 @@ public class PluginConfiguration : BasePluginConfiguration
     public string DirectHlsUsers { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose other apps
+    /// (the official Android TV app, Roku, the phone apps; not Wholphin, which has <see cref="DirectHlsUsers"/>) get
+    /// Portalito's own keyframe-cut playlist instead of Jellyfin's copy, whenever Jellyfin would only copy a title's
+    /// picture and sound into HLS parts (<see cref="Following.DirectHlsFilter"/>). Jellyfin lists its copied parts as
+    /// equal 6-second pieces while each really starts on the next keyframe, so after a jump the app's clock runs ahead of
+    /// the picture and subtitles drawn from a file of their own come early (measured 2026-12-09); cut on the keyframes,
+    /// every part starts where the playlist says. A title that Jellyfin encodes (the web, LG and Samsung TVs, a picture or
+    /// sound the app can't play) is left alone, and so is one played with another sound track than the first. Empty by
+    /// default: being tried.
+    /// </summary>
+    public string KeyframeHlsUsers { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the people (user names, separated by <c>,</c> or <c>;</c>; <c>*</c> for everyone) whose Wholphin plays
     /// the channels of the IPTV "En vivo" libraries as the channel's own playlist, through the plugin's proxy, with no
     /// ffmpeg and no encoding (<see cref="Following.DirectHlsFilter"/>): the picture is the channel's own, at its own

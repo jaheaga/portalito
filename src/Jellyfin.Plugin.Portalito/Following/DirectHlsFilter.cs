@@ -70,6 +70,16 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         // Or a channel of an IPTV "En vivo" library, for whoever is in DirectLiveUsers.
         var channel = target is null ? LiveTarget(context) : null;
 
+        // Or a title for another app, for whoever is in KeyframeHlsUsers: decided on Jellyfin's answer. With its keyframes
+        // read, its subtitles stay files of their own (StreamSubtitlesFilter leaves the profile alone): on the playlist the
+        // app's clock is the picture's, so they are in step, and an app that can't pick subtitles sent in the stream
+        // (Roku) keeps them.
+        var other = target is null && channel is null ? OtherAppTarget(context) : null;
+        if (other is { } indexed && _keyframes.Get(indexed.ContentId) is not null)
+        {
+            context.HttpContext.Items[Marker] = true;
+        }
+
         var done = await next().ConfigureAwait(false);
         if (done.Result is not ObjectResult { Value: PlaybackInfoResponse { MediaSources.Count: > 0 } answer })
         {
@@ -103,6 +113,12 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             liveSource.Path = live.Signer.XtreamLiveDirectUrl(publicBase, live.StreamId);
             Become(liveSource);
             _logger.LogInformation("Playback: {Channel} for {User} as the channel's own playlist (no ffmpeg), at {Base}", live.Name, live.User, publicBase);
+            return;
+        }
+
+        if (other is { } app)
+        {
+            await OtherAppAsync(context, answer.MediaSources[0], app, publicBase).ConfigureAwait(false);
             return;
         }
 
@@ -200,6 +216,179 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         }
 
         return (ids.ContentId, ids.SeriesId, item.Name, user.Username);
+    }
+
+    /// <summary>
+    /// A Portalito title played in another app (<see cref="IsOtherApp"/>) by someone in <c>KeyframeHlsUsers</c>, or null. Whether it
+    /// gets the keyframe-cut playlist is decided on Jellyfin's answer (<see cref="OtherAppAsync"/>).
+    /// </summary>
+    private (Guid ItemId, string ContentId, string SeriesId, string Name, string User)? OtherAppTarget(ActionExecutingContext context)
+    {
+        if (!FollowPlaybackFilter.IsPlaybackInfo(context.ActionDescriptor as ControllerActionDescriptor)
+            || Plugin.Instance?.Configuration is not { } config
+            || string.IsNullOrWhiteSpace(config.KeyframeHlsUsers)
+            || !IsOtherApp(context.HttpContext.User.FindFirst("Jellyfin-Client")?.Value, context.HttpContext.User.FindFirst("Jellyfin-Device")?.Value, context.HttpContext.Request.Headers.UserAgent.ToString())
+            || !context.ActionArguments.TryGetValue("itemId", out var raw) || raw is not Guid itemId
+            || FollowPlaybackFilter.Caller(context, _users) is not User user
+            || !StreamSubtitlesFilter.Includes(config.KeyframeHlsUsers, user.Username)
+            || _library.GetItemById(itemId) is not BaseItem item)
+        {
+            return null;
+        }
+
+        var mirrored = FollowPlaybackFilter.IsMirrored(config, _paths.DataPath, item.Path);
+        if ((mirrored && FollowPlaybackFilter.IsLive(config, _paths.DataPath, item.Path))
+            || (!mirrored && Configuration.PlaybackSourceModeExtensions.PlaybackSourceMode(config) != Configuration.PlaybackSourceMode.PortalOnly)
+            || PlaybackWarmUp.PortalIds(item, mirrored) is not { } ids)
+        {
+            return null;
+        }
+
+        return (itemId, ids.ContentId, ids.SeriesId, item.Name, user.Username);
+    }
+
+    /// <summary>
+    /// Whether the app is one the keyframe playlist is handed to as its transcoding address: not Wholphin (it has its own
+    /// direct play), and not a browser player -- the web app, Jellyfin Media Player, the LG and Samsung TV apps -- whose HLS
+    /// players haven't been tried with it (they get the title encoded to H.264 anyway, <see cref="TvPlaybackFilter"/>,
+    /// except the web without the server's hardware encoder).
+    /// </summary>
+    internal static bool IsOtherApp(string? client, string? device, string? userAgent)
+        => !string.IsNullOrWhiteSpace(client)
+           && !IsWholphin(client)
+           && !TvPlaybackFilter.IsWebPlayer(client)
+           && !TvPlaybackFilter.IsBrowserTv(client, device, userAgent);
+
+    /// <summary>
+    /// When Jellyfin's answer only copies the title into <c>.ts</c> HLS parts (<see cref="CopiesIntoTs"/>), its transcoding
+    /// address becomes the keyframe-cut playlist -- the app plays it as it would Jellyfin's, and no ffmpeg runs. Jellyfin
+    /// lists its copied parts as equal 6-second pieces while each starts on the next keyframe: after a jump the app's clock
+    /// runs ahead of the picture, and subtitles from a file of their own come early. A title whose keyframes aren't read
+    /// yet plays as before and starts the reading.
+    /// </summary>
+    private async Task OtherAppAsync(ActionExecutingContext context, MediaSourceInfo source, (Guid ItemId, string ContentId, string SeriesId, string Name, string User) app, string publicBase)
+    {
+        // Not indexed yet, the subtitles may have been put in the stream (StreamSubtitlesUsers): that alone doesn't stop the
+        // reading, which is for the next play.
+        var indexed = context.HttpContext.Items.ContainsKey(Marker);
+        if (!CopiesIntoTs(source, out var why, subtitlesInStreamToo: !indexed))
+        {
+            _logger.LogDebug("Playback: {Item} for {User} plays as Jellyfin planned ({Why})", app.Name, app.User, why);
+            return;
+        }
+
+        if (_keyframes.Get(app.ContentId) is { } index
+            && await _keyframes.CurrentSizeAsync(app.ContentId, app.SeriesId, context.HttpContext.RequestAborted).ConfigureAwait(false) is { } size
+            && size != index.Size)
+        {
+            _logger.LogInformation("Keyframes: {Item} is now a file of another length; its index is made again", app.Name);
+            _keyframes.Drop(app.ContentId);
+        }
+
+        if (_keyframes.Get(app.ContentId) is null)
+        {
+            _keyframes.Ensure(app.ContentId, app.SeriesId);
+            _logger.LogInformation("Playback: {Item} for {User} is copied by Jellyfin this time; its keyframes are being indexed", app.Name, app.User);
+            return;
+        }
+
+        // Relative, as Jellyfin's own: the app puts the server's address in front. The playlist's parts carry the address
+        // the app reached the server at (signed into it).
+        var url = _services.Get().Signer.VodHlsUrl(publicBase, app.ContentId, app.SeriesId);
+        source.TranscodingUrl = url[publicBase.Length..];
+        SubtitlesAsFiles(source, app.ItemId);
+        _logger.LogInformation("Playback: {Item} for {User} as its own playlist cut on its keyframes instead of Jellyfin's copy (no ffmpeg), at {Base}", app.Name, app.User, publicBase);
+    }
+
+    // Reasons that make Jellyfin encode the picture or the sound rather than copy them (EncodingHelper refuses a copy over
+    // the same limits): the playlist would hand the app what it can't play.
+    private const MediaBrowser.Model.Session.TranscodeReason EncodesAnyway =
+        MediaBrowser.Model.Session.TranscodeReason.VideoProfileNotSupported | MediaBrowser.Model.Session.TranscodeReason.VideoRangeTypeNotSupported
+        | MediaBrowser.Model.Session.TranscodeReason.VideoLevelNotSupported | MediaBrowser.Model.Session.TranscodeReason.VideoResolutionNotSupported
+        | MediaBrowser.Model.Session.TranscodeReason.VideoBitDepthNotSupported | MediaBrowser.Model.Session.TranscodeReason.VideoFramerateNotSupported
+        | MediaBrowser.Model.Session.TranscodeReason.RefFramesNotSupported | MediaBrowser.Model.Session.TranscodeReason.AnamorphicVideoNotSupported
+        | MediaBrowser.Model.Session.TranscodeReason.InterlacedVideoNotSupported | MediaBrowser.Model.Session.TranscodeReason.VideoBitrateNotSupported
+        | MediaBrowser.Model.Session.TranscodeReason.UnknownVideoStreamInfo | MediaBrowser.Model.Session.TranscodeReason.AudioChannelsNotSupported
+        | MediaBrowser.Model.Session.TranscodeReason.AudioProfileNotSupported | MediaBrowser.Model.Session.TranscodeReason.AudioSampleRateNotSupported
+        | MediaBrowser.Model.Session.TranscodeReason.AudioBitDepthNotSupported | MediaBrowser.Model.Session.TranscodeReason.AudioBitrateNotSupported;
+
+    /// <summary>
+    /// Whether Jellyfin's answer only copies the title's picture and sound into <c>.ts</c> HLS parts: its transcoding address
+    /// asks for codecs the file already has, with no size, bitrate or format limit the file is over, the first sound track,
+    /// and subtitles neither burned in nor sent in the stream. Anything else (an H.264 encode for the web or a TV, an fMP4
+    /// copy for iOS, another sound track) plays as Jellyfin planned. <paramref name="why"/> says which, for the log.
+    /// </summary>
+    internal static bool CopiesIntoTs(MediaSourceInfo source, out string why, bool subtitlesInStreamToo = false)
+    {
+        bool No(string reason, out string said)
+        {
+            said = reason;
+            return false;
+        }
+
+        if (!source.SupportsTranscoding || string.IsNullOrEmpty(source.TranscodingUrl))
+        {
+            return No("not a transcode", out why);
+        }
+
+        if (source.TranscodingSubProtocol != Jellyfin.Data.Enums.MediaStreamProtocol.hls || !string.Equals(source.TranscodingContainer, "ts", StringComparison.OrdinalIgnoreCase))
+        {
+            return No("not .ts HLS parts", out why);
+        }
+
+        if ((source.TranscodeReasons & EncodesAnyway) != 0)
+        {
+            return No("encoded: " + (source.TranscodeReasons & EncodesAnyway), out why);
+        }
+
+        var at = source.TranscodingUrl.IndexOf('?', StringComparison.Ordinal);
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(at < 0 ? string.Empty : source.TranscodingUrl[at..]);
+        string? Get(string name) => query.TryGetValue(name, out var v) ? v.ToString() : null;
+        int? Number(string name) => int.TryParse(Get(name), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : null;
+        static bool Lists(string? list, string? codec)
+            => !string.IsNullOrEmpty(codec) && (list ?? string.Empty).Split(',', StringSplitOptions.TrimEntries).Contains(codec, StringComparer.OrdinalIgnoreCase);
+
+        var streams = source.MediaStreams ?? [];
+        if (streams.FirstOrDefault(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Video) is not { } video)
+        {
+            return No("picture not read yet", out why);
+        }
+
+        var first = streams.Where(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Audio).Select(s => (int?)s.Index).FirstOrDefault();
+        var wanted = Number("AudioStreamIndex") ?? source.DefaultAudioStreamIndex ?? first;
+        if (wanted != (source.DefaultAudioStreamIndex ?? first))
+        {
+            return No("another sound track", out why); // every track is in the file's parts; the app would play the first
+        }
+
+        if (!Lists(Get("VideoCodec"), video.Codec))
+        {
+            return No("picture encoded", out why);
+        }
+
+        if (streams.FirstOrDefault(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Audio && s.Index == wanted) is { } audio && !Lists(Get("AudioCodec"), audio.Codec))
+        {
+            return No("sound encoded", out why);
+        }
+
+        var inStream = string.Equals(Get("SubtitleMethod"), "Hls", StringComparison.OrdinalIgnoreCase) || string.Equals(Get("EnableSubtitlesInManifest"), "true", StringComparison.OrdinalIgnoreCase);
+        if (Get("SubtitleMethod") is { } method && !string.Equals(method, "External", StringComparison.OrdinalIgnoreCase) && !string.Equals(method, "Drop", StringComparison.OrdinalIgnoreCase)
+            && !(subtitlesInStreamToo && inStream))
+        {
+            return No("subtitles burned in or in the stream", out why);
+        }
+
+        if ((inStream && !subtitlesInStreamToo)
+            || (string.Equals(Get("RequireAvc"), "true", StringComparison.OrdinalIgnoreCase) && !string.Equals(video.Codec, "h264", StringComparison.OrdinalIgnoreCase))
+            || (Number("MaxWidth") is { } maxWidth && video.Width > maxWidth)
+            || (Number("MaxHeight") is { } maxHeight && video.Height > maxHeight)
+            || (Number("VideoBitrate") is { } bitrate && video.BitRate > bitrate))
+        {
+            return No("over the app's limits", out why);
+        }
+
+        why = "copied";
+        return true;
     }
 
     /// <summary>
