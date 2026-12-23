@@ -568,6 +568,13 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   public base address it was made for) lists parts from keyframe to the first keyframe 6 s later as byte ranges of
   `/Portalito/vodts/<id>.ts` (the relay with Range), the PAT+PMT as `EXT-X-MAP`. On playback info for a listed person
   on Wholphin with the index built, the answer's source becomes that playlist: remote, `hls`, direct play only.
+  For the Android TV, Android and Roku apps (`KeyframeHlsUsers`; `DirectHlsFilter.OtherApps`) the same
+  playlist replaces the answer's `TranscodingUrl` (relative, as Jellyfin's own), only when the answer is a plain copy into
+  `.ts` HLS (`CopiesIntoTs`: the URL's `VideoCodec`/`AudioCodec` include the file's, first audio track, no size/bitrate
+  limit under the file's, no transcode reason that forces an encode, no channel/sample-rate limit under the sound's, no `allow*StreamCopy=false`,
+  subtitles not burned in). With the index built and the first sound track asked for, the request carries
+  `DirectHlsFilter.Marker`, so `StreamSubtitlesFilter` leaves the profile alone and text subtitles stay
+  external files; an unindexed title's first copy starts the index.
   The filter is added first, so it marks the request before the others (the subtitles filter leaves it) and rewrites
   the answer after them (FollowPlaybackFilter turns direct play off). A title without an index plays as before and
   starts one
