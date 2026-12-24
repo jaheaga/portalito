@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A home for the TV app** (`GET /Portalito/Tv/Home`): each person's coming events, the main channels with their live
+  picture, and a notice from the administrator (**Notice for everyone**, `TvNotice`, empty by default).
+
 ## 1.4.1.0 — 2026-12-22
 
 ### Added

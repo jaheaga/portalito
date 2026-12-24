@@ -603,6 +603,10 @@ setting is filled: **Películas** (movies), **Series** and **Anime** (shows).
   scrape time from what's already kept (`LiveCheckStore`, the identity pool; main feeds as `LiveThumbs.MainFeeds`
   picks them); counters are fed where things are already counted or logged -- `PortalMeter.Add` (also as running totals),
   `LiveActivity.Add`, the IPTV stall switch, the "Playback start" timing. Never reset; a restart starts them at zero.
+- **TV app** (`Tv/TvHome`, `PortalitoTvController`): `GET Portalito/Tv/Home`, for any signed-in person, answers the coming
+  events for them on channels they can see (`EventClock.CanSee`), the main channels (`LiveThumbs.MainFeeds`, those failing
+  their checks left out) with the programme from the public guide file, and the notice (`TvNotice`). Pictures are the
+  items' own, by type and tag. It only reads what's already kept: no stream, no request to a source, no task.
 - **Users** (`Users/UserSetup`, an `IHostedService`; `NewUserConsumer` for Jellyfin's `UserCreatedEventArgs`): each
   step once per user, remembered in `portalito/users.json` so later admin changes stay.
   - **New user** (`NewUserSetup`): 20 s after creation (the dashboard saves its access choices right after creating),

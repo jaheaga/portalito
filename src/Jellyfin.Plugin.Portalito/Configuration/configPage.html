@@ -812,6 +812,20 @@
 
                     <section class="ptl-card">
                         <header class="ptl-card-head">
+                            <span class="material-icons tv" aria-hidden="true"></span>
+                            <div><h3>TV app</h3><p>What the Portalito app for Android TV shows.</p></div>
+                        </header>
+                        <div class="ptl-card-body">
+                            <div class="inputContainer ptl-setting">
+                                <label class="inputLabel inputLabelUnfocused" for="TvNotice">Notice for everyone</label>
+                                <input id="TvNotice" type="text" maxlength="200" is="emby-input" aria-describedby="TvNotice-desc" />
+                                <div class="fieldDescription" id="TvNotice-desc">A short line shown at the top of the TV app until you clear it. <span class="ptl-extra">Everyone with an account sees it. TVs pick it up the next time they ask, within about 15 minutes. Empty: no notice.</span></div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="ptl-card">
+                        <header class="ptl-card-head">
                             <span class="material-icons speed" aria-hidden="true"></span>
                             <div><h3>Playing live TV</h3><p>How a live channel reaches the apps.</p></div>
                         </header>
@@ -1233,7 +1247,7 @@
                 ['PersistDiscoveredSeeds', 'bool'],
                 ['ContentAuthMethod', 'text'], ['ContentAuthSaltHex', 'text'], ['ContentAuthMd5Schedule', 'text'], ['ContentAuthMd5KOverrides', 'text'],
                 ['SkipPortalTlsVerification', 'bool'],
-                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['AdminOnlyLibraries', 'text'], ['RestartAllowedUsers', 'text'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['KeyframeHlsUsers', 'text'], ['DirectLiveUsers', 'text'], ['LiveMaxBitrateMbps', 'number'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['HideWatchedInRows', 'bool'], ['StreamSubtitlesUsers', 'text'], ['TrackScan', 'bool'], ['TrackScanPerRun', 'number'], ['VodCache', 'bool'], ['VodCachePath', 'text'], ['VodCacheMaxGb', 'number'], ['VodCacheActiveDays', 'number'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'], ['IptvEventChannels', 'text'], ['LiveThumbChannels', 'text'],
+                ['LibrariesEnabled', 'bool'], ['CleanHomeRowTitles', 'bool'], ['ArrangeLibraries', 'bool'], ['RotateRows', 'bool'], ['PersonalRowOrder', 'bool'], ['SeasonalLibraries', 'text'], ['LiveFirstUsers', 'text'], ['TitleNames', 'list'], ['AdminOnlyLibraries', 'text'], ['RestartAllowedUsers', 'text'], ['WholphinHome', 'bool'], ['FeaturedRow', 'bool'], ['BecauseYouWatchedRows', 'bool'], ['LogoOnCards', 'bool'], ['TvSafePlayback', 'bool'], ['WebSafePlayback', 'bool'], ['DirectHlsUsers', 'text'], ['KeyframeHlsUsers', 'text'], ['DirectLiveUsers', 'text'], ['LiveMaxBitrateMbps', 'number'], ['LocalFillLibraries', 'text'], ['LocalDuplicateLibraries', 'text'], ['ShareWatchState', 'bool'], ['HideWatchedInRows', 'bool'], ['StreamSubtitlesUsers', 'text'], ['TrackScan', 'bool'], ['TrackScanPerRun', 'number'], ['VodCache', 'bool'], ['VodCachePath', 'text'], ['VodCacheMaxGb', 'number'], ['VodCacheActiveDays', 'number'], ['WarmUpOnOpen', 'bool'], ['NewUserSetup', 'bool'], ['HideUsersFromLogin', 'bool'], ['FollowLibraryEnabled', 'bool'], ['DisabledLibraries', 'text'], ['LiveLibraryFolders', 'text'], ['IptvLiveLibraryFolders', 'text'], ['IptvEventChannels', 'text'], ['LiveThumbChannels', 'text'], ['TvNotice', 'text'],
                 ['RecentSeriesCatalog', 'select'], ['RecentMoviesCatalog', 'select'], ['RecentAnimeCatalog', 'select'],
                 ['CategoryLibraries', 'list'], ['PersonalLibraries', 'list'], ['RecentLibraryPath', 'text'], ['FollowLibraryPath', 'text'],
                 ['TmdbApiKey', 'text'], ['FanartApiKey', 'text'], ['FeaturedRows', 'list'], ['SortFeaturedByRating', 'bool'], ['ChannelImageUrl', 'text'], ['EpgTimeZone', 'text'],

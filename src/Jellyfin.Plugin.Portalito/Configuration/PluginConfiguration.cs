@@ -675,6 +675,12 @@ public class PluginConfiguration : BasePluginConfiguration
     public string LiveThumbChannels { get; set; } = string.Empty;
 
     /// <summary>
+    /// Gets or sets a short notice for everyone's TV app ("Maintenance tonight at 11"), sent on one line with
+    /// <c>GET /Portalito/Tv/Home</c> until it's cleared. Empty by default.
+    /// </summary>
+    public string TvNotice { get; set; } = string.Empty;
+
+    /// <summary>
     /// Gets or sets the catalog (its code or label, from <see cref="Catalogs"/>) whose best-rated recent movies fill the
     /// visible "Novedades · Películas" library, so they reach Jellyfin's "Recently added" home row (which never reads
     /// channels). The library needs one; empty (the default) leaves it out.
