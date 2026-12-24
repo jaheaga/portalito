@@ -112,7 +112,13 @@ public sealed class LiveCheckTask : IScheduledTask
 
         var list = new List<LiveChannelFile>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var folder in Directory.EnumerateDirectories(liveRoot).OrderBy(d => d, StringComparer.Ordinal))
+        // The "En vivo · Eventos" library last: an IPTV feed that's also in a zone library ("DSPORTS · HD", 24/7) takes
+        // that folder, not the events one, which "iptv__eventos" would win A-Z and make it EventsOnly (never a main feed,
+        // never checked, no live picture).
+        var events = RecentLibraries.IptvLiveFolderName(RecentLibraries.IptvEventsCategory);
+        foreach (var folder in Directory.EnumerateDirectories(liveRoot)
+                     .OrderBy(d => Path.GetFileName(d) == events)
+                     .ThenBy(d => d, StringComparer.Ordinal))
         {
             var name = Path.GetFileName(folder);
             if (name == RecentLibraries.TodayFolder)

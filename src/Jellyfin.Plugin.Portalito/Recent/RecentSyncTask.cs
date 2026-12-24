@@ -1755,6 +1755,14 @@ public sealed class RecentSyncTask : IScheduledTask
     /// <paramref name="channels"/> without the ones the live checks hid (<see cref="Live.LiveCheckTask"/>) -- unless that
     /// would empty more than half the library, which says more about the checks than about the channels: then all stay.
     /// </summary>
+    /// <summary>
+    /// The hidden channels a library leaves out: none for "En vivo · Eventos", whose channels are on air only during a
+    /// match -- a 24/7 feed that's also there (DSports, DAZN F1) and keeps failing its checks off-season stays listed
+    /// for its events, and is left out only of its own zone library.
+    /// </summary>
+    internal static IReadOnlySet<string> HiddenFor(bool iptv, string folder, IReadOnlySet<string> hidden)
+        => iptv && folder == RecentLibraries.IptvEventsCategory ? new HashSet<string>(StringComparer.Ordinal) : hidden;
+
     internal IReadOnlyList<LiveChannelEntry> HideFailing(IReadOnlyList<LiveChannelEntry> channels, IReadOnlySet<string> hidden, string library)
     {
         var kept = channels.Where(c => !hidden.Contains(c.Code)).ToList();
@@ -1860,7 +1868,7 @@ public sealed class RecentSyncTask : IScheduledTask
         var wanted = new HashSet<string>(StringComparer.Ordinal);
         var places = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         var changed = false;
-        var listed = HideFailing(channels.Where(c => VodItemId.IsSafePart(c.Code)).ToList(), Live.LiveCheckStore.HiddenIn(_paths.DataPath), target.Spec.Name);
+        var listed = HideFailing(channels.Where(c => VodItemId.IsSafePart(c.Code)).ToList(), HiddenFor(target.Iptv, folder, Live.LiveCheckStore.HiddenIn(_paths.DataPath)), target.Spec.Name);
         IReadOnlyList<LiveChannelEntry> arranged;
         if (iptv is null)
         {

@@ -262,6 +262,44 @@ public sealed class LiveCheckTests
         }
     }
 
+    [Fact]
+    public void A_feed_also_in_a_zone_library_takes_that_folder_not_the_events_one()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "envivo-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            void Write(string folder, string file)
+            {
+                Directory.CreateDirectory(Path.Combine(root, folder));
+                File.WriteAllText(Path.Combine(root, folder, file), "http://127.0.0.1/Portalito/xtv/1.m3u8?s=b\n");
+            }
+
+            Write("iptv__eventos", "DSPORTS · HD [portalito-x1].strm");
+            Write("iptv_zona-ds", "DSPORTS · HD [portalito-x1].strm");
+            Write("iptv__eventos", "LA LIGA TV 4 · FHD [portalito-x2].strm");
+
+            var channels = LiveCheckTask.Channels(root).ToDictionary(c => c.Code);
+
+            Assert.Equal("iptv_zona-ds", channels["x1"].Folder);
+            Assert.False(channels["x1"].EventsOnly);
+            Assert.True(channels["x2"].EventsOnly);
+            Assert.Single(LiveThumbs.MainFeeds(channels.Values.ToList(), "DSports; La Liga TV", new Dictionary<string, LiveCheckEntry>()), m => m.Code == "x1");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void The_events_library_never_leaves_out_a_hidden_channel()
+    {
+        var hidden = new HashSet<string>(StringComparer.Ordinal) { "x1" };
+        Assert.Empty(RecentSyncTask.HiddenFor(true, RecentLibraries.IptvEventsCategory, hidden));
+        Assert.Contains("x1", RecentSyncTask.HiddenFor(true, "zona DS", hidden));
+        Assert.Contains("x1", RecentSyncTask.HiddenFor(false, "deportes", hidden));
+    }
+
     [Theory]
     [InlineData("LA LIGA TV 4 Solo Eventos · FHD", "iptv_zona-laliga", true)]
     [InlineData("DAZN 1", "iptv__eventos", true)]
