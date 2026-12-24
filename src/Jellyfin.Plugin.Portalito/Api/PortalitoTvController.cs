@@ -31,7 +31,8 @@ public class PortalitoTvController : ControllerBase
     /// <summary>How long the main channels are kept: every TV asks for the same ones, and finding them reads the libraries' folders.</summary>
     private static readonly TimeSpan MainsKept = TimeSpan.FromMinutes(1);
 
-    private static (DateTimeOffset At, string Key, IReadOnlyList<Main> Mains) _mains = (DateTimeOffset.MinValue, string.Empty, Array.Empty<Main>());
+    // One reference, swapped whole: a request never reads half of another one's refill.
+    private static volatile Kept? _mains;
 
     private readonly FeaturedEvents _events;
     private readonly LiveCheckStore _checks;
@@ -52,14 +53,18 @@ public class PortalitoTvController : ControllerBase
         _logger = logger;
     }
 
-    /// <summary>A main channel: its file, the name to show, and the programme on now.</summary>
-    private sealed record Main(string File, string Name, string? Program);
+    /// <summary>A main channel: its files (one per "En vivo" library it's in), the name to show, and the programme on now.</summary>
+    private sealed record Main(IReadOnlyList<string> Files, string Name, string? Program);
+
+    /// <summary>The main channels as last read, for the folder and setting in <paramref name="Key"/>.</summary>
+    private sealed record Kept(DateTimeOffset At, string Key, IReadOnlyList<Main> Mains);
 
     /// <summary>The caller's TV home. Only channels they can see (<see cref="EventClock.CanSee"/>).</summary>
     [HttpGet("Home")]
     public ActionResult<TvHomeAnswer> Home()
     {
-        if (!Guid.TryParse(User.FindFirst(UserIdClaim)?.Value, out var userId) || _users.GetUserById(userId) is not { } user)
+        // An API key's claim is the empty id, which GetUserById refuses with an exception.
+        if (!Guid.TryParse(User.FindFirst(UserIdClaim)?.Value, out var userId) || userId == Guid.Empty || _users.GetUserById(userId) is not { } user)
         {
             return StatusCode(StatusCodes.Status401Unauthorized);
         }
@@ -78,7 +83,9 @@ public class PortalitoTvController : ControllerBase
             .Take(TvHome.MaxEvents)
             .ToList();
         var live = Mains(config, now)
-            .Select(m => Seen(user, () => _library.FindByPath(m.File, false)) is { } channel
+
+            // The copy in a library this person has: not everyone has the first one.
+            .Select(m => m.Files.Select(f => Seen(user, () => _library.FindByPath(f, false))).FirstOrDefault(c => c is not null) is { } channel
                 ? new TvLiveChannel(channel.Id, m.Name, m.Program, channel.ImageType, channel.ImageTag)
                 : null)
             .OfType<TvLiveChannel>()
@@ -88,12 +95,12 @@ public class PortalitoTvController : ControllerBase
 
     private IReadOnlyList<Main> Mains(Configuration.PluginConfiguration config, DateTimeOffset now)
     {
+        var root = RecentLibraries.LiveRoot(config, _paths.DataPath);
+        var key = root + '\u001f' + config.LiveThumbChannels;
+        var kept = _mains is { } last && last.Key == key ? last : null;
         try
         {
-            var root = RecentLibraries.LiveRoot(config, _paths.DataPath);
-            var key = root + '\u001f' + config.LiveThumbChannels;
-            var kept = _mains;
-            if (kept.Key == key && now - kept.At < MainsKept)
+            if (kept is not null && now - kept.At < MainsKept)
             {
                 return kept.Mains;
             }
@@ -102,19 +109,19 @@ public class PortalitoTvController : ControllerBase
             var guide = Path.Combine(_paths.DataPath, "portalito", LiveThumbs.PublicGuideFile);
             var files = LiveThumbs.AllFiles(root);
             var mains = TvHome.Working(LiveThumbs.MainFeeds(PortalitoLiveController.CachedChannels(root), config.LiveThumbChannels, checks), checks)
-                .Select(m => files.FirstOrDefault(f => f.Code == m.Code && f.Folder == m.Folder) is { } file
-                    ? new Main(file.Stem + ".strm", LiveThumbs.DisplayName(m.Name), LiveThumbs.OnNow(LiveThumbs.PublicGuide(guide, m.Name), now))
+                .Select(m => files.Where(f => f.Code == m.Code).Select(f => f.Stem + ".strm").ToList() is { Count: > 0 } copies
+                    ? new Main(copies, LiveThumbs.DisplayName(m.Name), LiveThumbs.OnNow(LiveThumbs.PublicGuide(guide, m.Name), now))
                     : null)
                 .OfType<Main>()
                 .ToList();
-            _mains = (now, key, mains);
+            _mains = new Kept(now, key, mains);
             return mains;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // The events still show.
+            // A sync rewriting the folders: the channels last read, if any. The events show either way.
             _logger.LogWarning("TV home: couldn't read the live channels ({Reason})", ex.Message);
-            return Array.Empty<Main>();
+            return kept?.Mains ?? Array.Empty<Main>();
         }
     }
 
