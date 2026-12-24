@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.2.1 — 2026-12-24
+
+### Fixed
+
+- **DSports had no live picture, no live check and no place in the TV app.** Its 24/7 feeds are in its own IPTV zone
+  library and also in "En vivo · Eventos"; the events library came first A-Z, so the channel counted as one that is on
+  air only during matches. A feed in several libraries now takes the other one. Channels that are only in "En vivo ·
+  Eventos" (La Liga TV, Liga de Campeones M+) still never count as main channels. The two DAZN F1 feeds also in the
+  Formula 1 zone library are checked now too: off-season, if they fail twice in a row they leave that zone library
+  until they work again, but "En vivo · Eventos" never leaves out a channel for failing its checks, so events keep
+  them.
+
 ## 1.4.2.0 — 2026-12-24
 
 ### Added

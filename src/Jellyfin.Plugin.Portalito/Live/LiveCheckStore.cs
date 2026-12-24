@@ -9,7 +9,7 @@ public sealed record LiveCheckEntry
     /// <summary>Gets the channel's name, as its "En vivo" file says.</summary>
     public string Name { get; init; } = string.Empty;
 
-    /// <summary>Gets the "En vivo" folder its file is in (the first one, when it's in several).</summary>
+    /// <summary>Gets the "En vivo" folder its file is in (the first one A-Z when it's in several, "En vivo · Eventos" only when it's in no other).</summary>
     public string Folder { get; init; } = string.Empty;
 
     /// <summary>Gets the playlist address its file holds: a hidden channel's file is gone, and it's still checked.</summary>
