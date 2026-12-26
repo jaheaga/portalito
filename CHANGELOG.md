@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.2.2 — 2026-12-25
+
+### Fixed
+
+- **Wholphin: no subtitles with a sound track other than the first.** On the keyframe playlist Wholphin couldn't turn on
+  a title's second or third sound track (English after two Spanish ones): it gave up after a second and asked again
+  with direct play off, and in Jellyfin's copy the subtitles came inside the stream, which Wholphin often never turned
+  on after a resume. Now, on Wholphin, a title whose sound track asked for (or the person's default one) isn't the
+  file's first, one asked again without direct play, and one whose keyframes aren't read yet are served by the server
+  with their subtitles as files of their own, which Wholphin turns on itself. On that path a jump can leave them a
+  little out of step, as before the subtitles-in-the-stream setting. A live channel asked again without direct play
+  still gets the server's encoding.
+
 ## 1.4.2.1 — 2026-12-24
 
 ### Fixed
