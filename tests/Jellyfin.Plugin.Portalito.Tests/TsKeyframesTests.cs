@@ -202,6 +202,27 @@ public sealed class TsKeyframesTests
     }
 
     [Fact]
+    public void Only_the_first_sound_track_or_none_in_particular_gets_the_playlist()
+    {
+        MediaBrowser.Model.Entities.MediaStream Stream(int index, MediaBrowser.Model.Entities.MediaStreamType type) => new() { Index = index, Type = type };
+        var streams = new[]
+        {
+            Stream(0, MediaBrowser.Model.Entities.MediaStreamType.Subtitle),
+            Stream(1, MediaBrowser.Model.Entities.MediaStreamType.Subtitle),
+            Stream(2, MediaBrowser.Model.Entities.MediaStreamType.Video),
+            Stream(3, MediaBrowser.Model.Entities.MediaStreamType.Audio),
+            Stream(4, MediaBrowser.Model.Entities.MediaStreamType.Audio),
+            Stream(5, MediaBrowser.Model.Entities.MediaStreamType.Audio),
+        };
+
+        Assert.True(DirectHlsFilter.FirstAudioAsked(null, streams));
+        Assert.True(DirectHlsFilter.FirstAudioAsked(3, streams));
+        Assert.False(DirectHlsFilter.FirstAudioAsked(5, streams));
+        Assert.True(DirectHlsFilter.FirstAudioAsked(5, null)); // tracks not known: as before
+        Assert.True(DirectHlsFilter.FirstAudioAsked(5, streams.Take(3)));
+    }
+
+    [Fact]
     public void An_app_falling_back_from_direct_play_is_not_sent_the_playlist_again()
     {
         Assert.False(DirectHlsFilter.RefusesDirectPlay(new Dictionary<string, object?>()));

@@ -132,6 +132,13 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         }
 
         var source = answer.MediaSources[0];
+        if (!FirstAudioAsked(RequestedAudio(context.ActionArguments) ?? source.DefaultAudioStreamIndex, source.MediaStreams))
+        {
+            // Jellyfin's own stream, as planned with the app's own profile (the Marker kept the subtitles files of their own).
+            _logger.LogInformation("Playback: {Item} for {User} is served by the server with its subtitles as files (a sound track other than the first, or the person's default)", chosen.Name, chosen.User);
+            return;
+        }
+
         source.Path = _services.Get().Signer.VodHlsUrl(publicBase, chosen.ContentId, chosen.SeriesId);
         Become(source);
         if (context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId)
@@ -187,7 +194,6 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             || Plugin.Instance?.Configuration is not { } config
             || string.IsNullOrWhiteSpace(config.DirectHlsUsers)
             || !IsWholphin(context.HttpContext.User.FindFirst("Jellyfin-Client")?.Value)
-            || RefusesDirectPlay(context.ActionArguments)
             || !context.ActionArguments.TryGetValue("itemId", out var raw) || raw is not Guid itemId
             || FollowPlaybackFilter.Caller(context, _users) is not User user
             || !StreamSubtitlesFilter.Includes(config.DirectHlsUsers, user.Username)
@@ -204,6 +210,19 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             return null;
         }
 
+        // Wholphin turns on the track asked for itself, and on the playlist it couldn't turn on a sound track other than
+        // the file's first (2026-12-25: English, the third, on a title with two Spanish ones): each time it gave up after
+        // a second and asked again with direct play off -- its fallback. Then Jellyfin copies the title, and the
+        // subtitles stay files of their own (StreamSubtitlesFilter stands aside, see Marker): sent inside that stream,
+        // Wholphin often never turned them on (five resumes, none fetched them), while a file it turns on and checks.
+        // The sound track is weighed on Jellyfin's answer (OnActionExecutionAsync), whose source has the tracks.
+        if (RefusesDirectPlay(context.ActionArguments))
+        {
+            context.HttpContext.Items[Marker] = true;
+            _logger.LogInformation("Playback: {Item} for {User} is served by the server with its subtitles as files (the app asked again without direct play)", item.Name, user.Username);
+            return null;
+        }
+
         if (_keyframes.Get(ids.ContentId) is { } index
             && await _keyframes.CurrentSizeAsync(ids.ContentId, ids.SeriesId, context.HttpContext.RequestAborted).ConfigureAwait(false) is { } size
             && size != index.Size)
@@ -215,7 +234,8 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         if (_keyframes.Get(ids.ContentId) is null)
         {
             _keyframes.Ensure(ids.ContentId, ids.SeriesId);
-            _logger.LogInformation("Playback: {Item} for {User} plays as before this time; its keyframes are being indexed", item.Name, user.Username);
+            context.HttpContext.Items[Marker] = true; // served by the server: subtitles as files, as above
+            _logger.LogInformation("Playback: {Item} for {User} is served by the server this time, with its subtitles as files; its keyframes are being indexed", item.Name, user.Username);
             return null;
         }
 
@@ -332,6 +352,12 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
             return null;
         }
     }
+
+    /// <summary>Whether <paramref name="requested"/> is none in particular or the first sound track of <paramref name="streams"/>.</summary>
+    internal static bool FirstAudioAsked(int? requested, IEnumerable<MediaBrowser.Model.Entities.MediaStream>? streams)
+        => requested is not { } index
+           || (streams ?? []).FirstOrDefault(s => s.Type == MediaBrowser.Model.Entities.MediaStreamType.Audio) is not { } first
+           || first.Index == index;
 
     /// <summary>The sound track the request asks for: the query's <c>audioStreamIndex</c> or the body's, or null.</summary>
     internal static int? RequestedAudio(IDictionary<string, object?> arguments)
