@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.4.2.2",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.2/Portalito_1.4.2.2.zip",
+        "checksum": "52dc987d076fee1f76f4b562d88668d8",
+        "changelog": "### Fixed Wholphin: no subtitles with a sound track other than the first. On the keyframe playlist Wholphin couldn't turn on a title's second or third sound track (English after two Spanish ones): it gave up after a second and asked again with direct play off, and in Jellyfin's copy the subtitles\u2026",
+        "timestamp": "2026-12-26T02:15:58Z"
+      },
+      {
         "version": "1.4.2.1",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.1/Portalito_1.4.2.1.zip",
