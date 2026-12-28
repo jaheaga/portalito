@@ -110,4 +110,35 @@ public sealed class StreamSubtitlesFilterTests
     [Fact]
     public void An_app_without_subtitle_profiles_gets_the_one()
         => Assert.Equal(SubtitleDeliveryMethod.Hls, Assert.Single(StreamSubtitlesFilter.InStream(null)).Method);
+
+    [Fact]
+    public void Web_cues_are_raised_to_the_third_line_counting_their_extra_lines()
+    {
+        const string piece = "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n00:01:10.237 --> 00:01:11.906\n¿Duke?\n\n00:01:14.449 --> 00:01:16.535\nBueno, lamento molestarte,\npero Sam Verdreaux llamó.\n";
+
+        var lifted = StreamSubtitlesFilter.Lift(piece);
+
+        Assert.Equal(
+            "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n00:01:10.237 --> 00:01:11.906 line:-3\n¿Duke?\n\n00:01:14.449 --> 00:01:16.535 line:-4\nBueno, lamento molestarte,\npero Sam Verdreaux llamó.\n",
+            lifted);
+    }
+
+    [Fact]
+    public void A_cue_that_already_has_a_line_or_a_piece_without_cues_is_left_alone()
+    {
+        Assert.Null(StreamSubtitlesFilter.Lift("WEBVTT\n\n00:00:01.000 --> 00:00:02.000 line:0\nArriba\n"));
+        Assert.Null(StreamSubtitlesFilter.Lift("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n"));
+    }
+
+    [Fact]
+    public void Windows_line_ends_and_other_cue_settings_are_kept()
+        => Assert.Equal(
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000 align:center line:-3\nHola\n",
+            StreamSubtitlesFilter.Lift("WEBVTT\r\n\r\n00:00:01.000 --> 00:00:02.000 align:center\r\nHola\r\n"));
+
+    [Fact]
+    public void Cue_ids_positions_and_empty_cues_are_handled()
+        => Assert.Equal(
+            "WEBVTT\n\n7\n00:00:01.000 --> 00:00:02.000 position:20% line:-3\nHola\n\n00:00:03.000 --> 00:00:04.000 line:-3\n\n00:00:05.000 --> 00:00:06.000 line:-3\nAdiós\n",
+            StreamSubtitlesFilter.Lift("WEBVTT\n\n7\n00:00:01.000 --> 00:00:02.000 position:20%\nHola\n\n00:00:03.000 --> 00:00:04.000\n\n00:00:05.000 --> 00:00:06.000\nAdiós\n"));
 }

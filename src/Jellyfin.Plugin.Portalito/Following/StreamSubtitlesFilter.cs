@@ -161,8 +161,52 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
                 var joined = format is "srt" or "vtt" or "SRT" or "VTT"
                     && SubtitleOverlap.Join(System.Text.Encoding.UTF8.GetString(body), format, PieceWindow(query)) is { } text
                     ? System.Text.Encoding.UTF8.GetBytes(text) : null;
-                return query.ContainsKey(Fmp4Marker) ? Replace(joined ?? body, "X-TIMESTAMP-MAP=MPEGTS:900000,", "X-TIMESTAMP-MAP=MPEGTS:0,") ?? joined : joined;
+                var timed = query.ContainsKey(Fmp4Marker) ? Replace(joined ?? body, "X-TIMESTAMP-MAP=MPEGTS:900000,", "X-TIMESTAMP-MAP=MPEGTS:0,") ?? joined : joined;
+                if (format is "vtt" or "VTT"
+                    && PieceWindow(query) is not null
+                    && TvPlaybackFilter.IsWebPlayer(context.HttpContext.User.FindFirst("Jellyfin-Client")?.Value)
+                    && Lift(System.Text.Encoding.UTF8.GetString(timed ?? body)) is { } lifted)
+                {
+                    return System.Text.Encoding.UTF8.GetBytes(lifted);
+                }
+
+                return timed;
         }
+    }
+
+    /// <summary>The line the web app puts the subtitles it draws itself on by default: the third from the bottom.</summary>
+    internal const int WebLine = -3;
+
+    /// <summary>
+    /// The WebVTT piece of a stream with every cue raised to <see cref="WebLine"/>, or null when nothing changed. The web
+    /// app (and Jellyfin Media Player) raises the subtitles it draws itself by its "vertical position" setting, but leaves
+    /// the ones inside a stream to the browser, which puts them on the very last line (seen 2026-12-28 in Firefox). A cue
+    /// with several lines is raised by its extra lines too, as the web app does, so its last line stays on
+    /// <see cref="WebLine"/>. A cue that already says where it goes keeps it.
+    /// </summary>
+    internal static string? Lift(string vtt)
+    {
+        var lines = vtt.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var changed = false;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var arrow = lines[i].IndexOf("-->", StringComparison.Ordinal);
+            if (arrow < 0 || lines[i].Contains("line:", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var extra = -1;
+            for (var j = i + 1; j < lines.Length && lines[j].Length > 0; j++)
+            {
+                extra++;
+            }
+
+            lines[i] = lines[i].TrimEnd() + " line:" + (WebLine - Math.Max(extra, 0)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            changed = true;
+        }
+
+        return changed ? string.Join('\n', lines) : null;
     }
 
     /// <summary>
