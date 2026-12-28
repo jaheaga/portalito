@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.2.5 — 2026-12-28
+
+### Fixed
+
+- **Web app: subtitles stuck to the bottom edge.** Subtitles that come inside the stream were drawn by the browser on
+  the very last line, because the web app's "vertical position" setting only moves the subtitles it draws itself. Now
+  the server raises them to the third line from the bottom, where the web app puts its own by default. This applies to
+  the web app and Jellyfin Media Player only; other apps get them as before.
+
 ## 1.4.2.4 — 2026-12-27
 
 ### Fixed
