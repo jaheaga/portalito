@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.4.2.3",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.3/Portalito_1.4.2.3.zip",
+        "checksum": "210c4c7871fca1bc2c164b80be3d0bf1",
+        "changelog": "### Fixed Subtitles drawn on top of each other. A sign shown while someone speaks, or two people talking at once, come as subtitle lines on screen at the same time with no position, and Wholphin drew both at the bottom, one over the other. Now the server joins lines that are on screen together\u2026",
+        "timestamp": "2026-12-28T03:33:18Z"
+      },
+      {
         "version": "1.4.2.2",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.2/Portalito_1.4.2.2.zip",
