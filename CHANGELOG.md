@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.2.3 — 2026-12-27
+
+### Fixed
+
+- **Subtitles drawn on top of each other.** A sign shown while someone speaks, or two people talking at once, come as
+  subtitle lines on screen at the same time with no position, and Wholphin drew both at the bottom, one over the other.
+  Now the server joins lines that are on screen together into one, one under the other, in every app and whether the
+  subtitles come as a file or inside the stream. A line that only runs a moment into the next one ends where that one
+  starts instead. Files with positions, styles or notes are served as they are.
+
 ## 1.4.2.2 — 2026-12-25
 
 ### Fixed
