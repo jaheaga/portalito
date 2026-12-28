@@ -67,6 +67,19 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
             {
                 done.Result = new FileContentResult(rewritten, file.ContentType);
             }
+            else if (fix == TimeMapStep.Piece && done.Result is FileStreamResult whole)
+            {
+                // A whole subtitle file (Stream.srt) comes as a stream: read here, it's text of a few hundred KB at most.
+                byte[] body;
+                await using (var stream = whole.FileStream)
+                {
+                    using var copy = new MemoryStream();
+                    await stream.CopyToAsync(copy, context.HttpContext.RequestAborted).ConfigureAwait(false);
+                    body = copy.ToArray();
+                }
+
+                done.Result = new FileContentResult(Rewrite(fix, context, body) ?? body, whole.ContentType);
+            }
 
             return;
         }
@@ -142,7 +155,13 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
             case TimeMapStep.SubtitlePlaylist:
                 return query.ContainsKey(Fmp4Marker) ? Replace(body, "stream.vtt?", "stream.vtt?" + Fmp4Marker + "=1&") : null;
             default:
-                return query.ContainsKey(Fmp4Marker) ? Replace(body, "X-TIMESTAMP-MAP=MPEGTS:900000,", "X-TIMESTAMP-MAP=MPEGTS:0,") : null;
+                // Lines on screen at the same time become one cue (SubtitleOverlap), for every title and app.
+                var format = (context.ActionArguments.TryGetValue("routeFormat", out var f) ? f as string : null)
+                    ?? System.IO.Path.GetExtension(context.HttpContext.Request.Path.Value)?.TrimStart('.');
+                var joined = format is "srt" or "vtt" or "SRT" or "VTT"
+                    && SubtitleOverlap.Join(System.Text.Encoding.UTF8.GetString(body), format, PieceWindow(query)) is { } text
+                    ? System.Text.Encoding.UTF8.GetBytes(text) : null;
+                return query.ContainsKey(Fmp4Marker) ? Replace(joined ?? body, "X-TIMESTAMP-MAP=MPEGTS:900000,", "X-TIMESTAMP-MAP=MPEGTS:0,") ?? joined : joined;
         }
     }
 
@@ -156,6 +175,19 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
         => listed && ours
            && string.Equals(segmentContainer, "mp4", StringComparison.OrdinalIgnoreCase)
            && int.TryParse(subtitleIndex, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var index) && index >= 0;
+
+    /// <summary>
+    /// The time a piece of a stream's subtitles covers, or null for a whole file. Jellyfin's subtitle playlist asks for
+    /// each piece with <c>CopyTimestamps=true</c>, so its cues carry the title's own times, and includes every cue that
+    /// touches the piece (one running across two comes in both).
+    /// </summary>
+    internal static (TimeSpan From, TimeSpan To)? PieceWindow(Microsoft.AspNetCore.Http.IQueryCollection query)
+        => string.Equals(query["CopyTimestamps"], "true", StringComparison.OrdinalIgnoreCase)
+           && long.TryParse(query["StartPositionTicks"], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var start)
+           && long.TryParse(query["EndPositionTicks"], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var end)
+           && end > start
+            ? (TimeSpan.FromTicks(start), TimeSpan.FromTicks(end))
+            : null;
 
     /// <summary>The UTF-8 text with every <paramref name="from"/> replaced; null when there was none.</summary>
     internal static byte[]? Replace(byte[] body, string from, string to)
