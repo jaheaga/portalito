@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.4.2.4",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.4/Portalito_1.4.2.4.zip",
+        "checksum": "5081e6e7a049d76f687e876cde5e7ca3",
+        "changelog": "### Fixed Some SRT files still had lines on top of each other. A line whose text has blank lines in it (a menu on screen, one option a line) made the whole file be served as it came. Those lines are now read as part of that line, as Jellyfin reads them, and the file's overlapping lines are joined.",
+        "timestamp": "2026-12-28T04:51:14Z"
+      },
+      {
         "version": "1.4.2.3",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.3/Portalito_1.4.2.3.zip",
