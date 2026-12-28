@@ -62,6 +62,9 @@ public sealed class SubtitleOverlapTests
     [InlineData("1\n00:00:01,000 --> 00:00:03,000\nA\n\n2\n00:00:02,000 --> 00:00:04,000\nB\n", "ass")]
     [InlineData("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n", "vtt")]
     [InlineData("1\n00:00:01,000 --> 00:00:03,000\n<i>A</i>\n\n2\n00:00:02,000 --> 00:00:04,000\n{\\an8}Sign\n", "srt")]
+    [InlineData("1\n00:00:01,000 --> 00:00:03,000\nA\n\n2\n00:00:02,000 --> 00:00:04,000\nB\n\n3\n", "srt")]
+    [InlineData("1\n00:00:01,000 --> 00:00:03,000\nA\n\n2\n00:00:02,000 --> 00:00:04,000\nB\n\n3\n00:00:05,000 -> 00:00:06,000\nC\n", "srt")]
+    [InlineData("1\n00:00:01,000 --> 00:00:03,000\nMenu\n\n{\\an8}Top\n\n2\n00:00:02,000 --> 00:00:04,000\nB\n", "srt")]
     [InlineData("1\n99999999999:00:00,000 --> 99999999999:00:03,000\nA\n\n2\n00:00:02,000 --> 00:00:04,000\nB\n", "srt")]
     public void Files_without_overlaps_or_with_anything_else_are_left_as_they_are(string body, string format)
         => Assert.Null(SubtitleOverlap.Join(body, format));
@@ -187,4 +190,27 @@ public sealed class SubtitleOverlapTests
     [Fact]
     public void Several_blank_lines_between_cues_are_one_separator()
         => Assert.NotNull(SubtitleOverlap.Join("1\n00:00:01,000 --> 00:00:03,000\nA\n \n \n2\n00:00:02,000 --> 00:00:04,000\nB\n", "srt"));
+
+    [Fact]
+    public void Blank_lines_inside_an_srt_cue_keep_its_text_together()
+    {
+        const string srt = "1\r\n00:00:01,000 --> 00:00:03,000\r\nGet ingredients\r\n\r\n"
+            + "2\r\n00:00:02,000 --> 00:00:04,000\r\nSave as\r\n\r\nPrint\r\n\r\nOpen\r\n\r\n"
+            + "3\r\n00:00:05,000 --> 00:00:06,000\r\nDone\r\n";
+
+        Assert.Equal(
+            "1\r\n00:00:01,000 --> 00:00:02,000\r\nGet ingredients\r\n\r\n"
+            + "2\r\n00:00:02,000 --> 00:00:03,000\r\nGet ingredients\r\nSave as\r\nPrint\r\nOpen\r\n\r\n"
+            + "3\r\n00:00:03,000 --> 00:00:04,000\r\nSave as\r\nPrint\r\nOpen\r\n\r\n"
+            + "4\r\n00:00:05,000 --> 00:00:06,000\r\nDone\r\n\r\n",
+            SubtitleOverlap.Join(srt, "srt"));
+    }
+
+    [Fact]
+    public void A_cue_whose_text_starts_after_a_blank_line_has_no_empty_first_line()
+    {
+        const string srt = "1\n00:00:01,000 --> 00:00:03,000\n\nText\n\n2\n00:00:02,000 --> 00:00:04,000\nB\n";
+
+        Assert.Contains("00:00:02,000 --> 00:00:03,000\nText\nB\n", SubtitleOverlap.Join(srt, "srt"), System.StringComparison.Ordinal);
+    }
 }

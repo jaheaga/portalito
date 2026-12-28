@@ -76,6 +76,15 @@ internal static partial class SubtitleOverlap
                     continue;
                 }
 
+                // An SRT cue's text may hold blank lines (a menu on screen, one option a line): what follows them is
+                // still that cue's, as Jellyfin reads it -- not a damaged file.
+                // A lone number, a broken timing or a position tag isn't such text: the file is served as it came.
+                if (!vtt && cues.Count > 0 && !LooksLikeCueStart(lines) && !block.Contains("{\\", StringComparison.Ordinal))
+                {
+                    cues[^1] = cues[^1] with { Text = cues[^1].Text.Length == 0 ? block : cues[^1].Text + "\n" + block };
+                    continue;
+                }
+
                 return null;
             }
 
@@ -262,6 +271,12 @@ internal static partial class SubtitleOverlap
 
         return changed ? (string.Join("\n\n", kept) + "\n\n").Replace("\n", newline, StringComparison.Ordinal) : null;
     }
+
+    [GeneratedRegex(@"^[ \t]*[0-9]+[ \t]*$|^[ \t]*[0-9]+:[0-9]+:[0-9]+")]
+    private static partial Regex CueStartLike();
+
+    // An index alone, or a line that starts like a timing (one with a broken arrow), in the block's first two lines.
+    private static bool LooksLikeCueStart(string[] lines) => lines.Take(2).Any(l => CueStartLike().IsMatch(l));
 
     private static TimeSpan Time(Match m, int group)
     {
