@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.2.4 — 2026-12-27
+
+### Fixed
+
+- **Some SRT files still had lines on top of each other.** A line whose text has blank lines in it (a menu on screen,
+  one option a line) made the whole file be served as it came. Those lines are now read as part of that line, as
+  Jellyfin reads them, and the file's overlapping lines are joined.
+
 ## 1.4.2.3 — 2026-12-27
 
 ### Fixed
