@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.4.2.5",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.5/Portalito_1.4.2.5.zip",
+        "checksum": "3cb7cffe88cab8ad2c2e944fc1016398",
+        "changelog": "### Fixed Web app: subtitles stuck to the bottom edge. Subtitles that come inside the stream were drawn by the browser on the very last line, because the web app's \"vertical position\" setting only moves the subtitles it draws itself. Now the server raises them to the third line from the bottom,\u2026",
+        "timestamp": "2026-12-28T20:23:32Z"
+      },
+      {
         "version": "1.4.2.4",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.4/Portalito_1.4.2.4.zip",
