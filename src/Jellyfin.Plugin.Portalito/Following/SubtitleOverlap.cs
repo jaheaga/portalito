@@ -55,6 +55,64 @@ internal static partial class SubtitleOverlap
         }
     }
 
+    /// <summary>
+    /// Jellyfin's JSON subtitle track (<c>Stream.js</c>: <c>{"TrackEvents":[{"Id","Text","StartPositionTicks",
+    /// "EndPositionTicks"}]}</c>) with overlapping lines joined, as <see cref="Join"/> does for a file; null when there is
+    /// nothing to change or it holds anything this can't keep (another field, a time that isn't a number). A position tag
+    /// (<c>{\an8}</c>) is kept in its line: the web client strips every such tag before drawing, so it never placed a
+    /// line anywhere there, and a track with one sign is still joined. The web client asks for it
+    /// where it draws subtitles itself (TV apps on a browser engine), and shows only the first line on screen at a time:
+    /// a sign or a second speaker over another line was never shown (jellyfin-web <c>updateSubtitleText</c>, 2026-12-30).
+    /// </summary>
+    internal static string? JoinEvents(string body)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(body);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object
+                || document.RootElement.EnumerateObject().Count() != 1
+                || !document.RootElement.TryGetProperty("TrackEvents", out var events)
+                || events.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var cues = new List<Cue>();
+            foreach (var e in events.EnumerateArray())
+            {
+                if (e.ValueKind != System.Text.Json.JsonValueKind.Object
+                    || e.EnumerateObject().Any(f => f.Name is not ("Id" or "Text" or "StartPositionTicks" or "EndPositionTicks"))
+                    || !e.TryGetProperty("Text", out var text) || text.ValueKind != System.Text.Json.JsonValueKind.String
+                    || !e.TryGetProperty("StartPositionTicks", out var start) || start.ValueKind != System.Text.Json.JsonValueKind.Number || !start.TryGetInt64(out var from)
+                    || !e.TryGetProperty("EndPositionTicks", out var end) || end.ValueKind != System.Text.Json.JsonValueKind.Number || !end.TryGetInt64(out var to))
+                {
+                    return null;
+                }
+
+                cues.Add(new Cue(TimeSpan.FromTicks(from), TimeSpan.FromTicks(to), text.GetString()!, cues.Count));
+            }
+
+            var spans = Spans(cues, null, out var changed);
+            if (!changed)
+            {
+                return null;
+            }
+
+            var result = new { TrackEvents = spans.Select((span, i) => new
+            {
+                Id = (i + 1).ToString(CultureInfo.InvariantCulture),
+                Text = Text(span),
+                StartPositionTicks = span.Start.Ticks,
+                EndPositionTicks = span.End.Ticks,
+            }) };
+            return System.Text.Json.JsonSerializer.Serialize(result);
+        }
+        catch (Exception ex) when (ex is System.Text.Json.JsonException or ArgumentException or OverflowException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     private static string? JoinText(string body, bool vtt, (TimeSpan From, TimeSpan To)? window)
     {
         var newline = body.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";

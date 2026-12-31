@@ -438,13 +438,16 @@ public class FollowingTests : IDisposable
     {
         var response = new MediaBrowser.Model.MediaInfo.PlaybackInfoResponse
         {
-            MediaSources = new[] { new MediaBrowser.Model.Dto.MediaSourceInfo { SupportsDirectPlay = true, SupportsDirectStream = true, SupportsTranscoding = true } },
+            MediaSources = new[] { new MediaBrowser.Model.Dto.MediaSourceInfo { SupportsDirectPlay = true, SupportsDirectStream = true, SupportsTranscoding = true, IsRemote = true } },
         };
 
         FollowPlaybackFilter.ForceServerStreaming(response);
 
         Assert.All(response.MediaSources, m => Assert.False(m.SupportsDirectPlay || m.SupportsDirectStream));
         Assert.True(response.MediaSources[0].SupportsTranscoding);
+
+        // Not remote: the Roku app opens a remote video file's path itself, and the path is this server's proxy.
+        Assert.False(response.MediaSources[0].IsRemote);
     }
 
     [Fact]
