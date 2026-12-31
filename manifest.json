@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.4.2.7",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.7/Portalito_1.4.2.7.zip",
+        "checksum": "1c045981f6343b5f095d31eb39684b5c",
+        "changelog": "### Fixed Roku: Portalito titles never started. The Roku app opened the title's internal address on the server, which it can't reach, instead of the stream the server prepared, and waited forever. Portalito titles are no longer offered to apps as remote sources, so the Roku plays the server's\u2026",
+        "timestamp": "2026-12-31T05:04:29Z"
+      },
+      {
         "version": "1.4.2.6",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.6/Portalito_1.4.2.6.zip",
