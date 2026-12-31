@@ -300,9 +300,16 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
     /// chosen subtitles never showed). Those TVs keep their subtitles as files of their own: the web client draws them,
     /// and with <c>TvSafePlayback</c> on their video is encoded (<see cref="TvPlaybackFilter"/>), so its parts start where
     /// the app expects.
+    /// The Roku app shows only the subtitle it adds itself from a subtitle's own address, never the stream's track
+    /// (measured 2026-12-31: it fetched the stream's pieces, and nothing showed), so it keeps its subtitles as files too.
     /// </summary>
     internal static bool TakesStreamSubtitles(string? client, string? device, string? userAgent)
-        => !TvPlaybackFilter.IsBrowserTv(client, device, userAgent);
+        => !TvPlaybackFilter.IsBrowserTv(client, device, userAgent) && !IsRoku(client, userAgent);
+
+    /// <summary>The Roku app: client "Jellyfin Roku", and a player that names itself Roku.</summary>
+    internal static bool IsRoku(string? client, string? userAgent)
+        => client?.Contains("Roku", StringComparison.OrdinalIgnoreCase) == true
+           || userAgent?.StartsWith("Roku/", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>Whether the app plays what it can't play as it comes as HLS: only a playlist can carry a subtitle track.</summary>
     internal static bool PlaysAsHls(DeviceProfile profile)

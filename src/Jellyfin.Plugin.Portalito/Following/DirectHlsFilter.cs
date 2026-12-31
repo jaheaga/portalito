@@ -76,8 +76,8 @@ public sealed class DirectHlsFilter : IAsyncActionFilter
         // read, its subtitles stay files of their own (StreamSubtitlesFilter leaves the profile alone): on the playlist the
         // app's clock is the picture's, so they are in step, and an app that can't pick subtitles sent in the stream
         // (Roku) keeps them.
-        // Only when the takeover is expected (indexed, the first sound track asked for): a refused one keeps the
-        // subtitles in the stream.
+        // Only when the takeover is expected (indexed, the first sound track asked for): a refused one leaves the
+        // subtitles to StreamSubtitlesFilter (in the stream, or files of their own for apps that can't show those).
         var other = target is null && channel is null ? OtherAppTarget(context) : null;
         if (other is { } indexed && _keyframes.Get(indexed.ContentId) is not null && TakeoverExpected(context, indexed.ItemId))
         {

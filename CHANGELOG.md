@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.2.8 — 2026-12-31
+
+### Fixed
+
+- **Roku: chosen subtitles didn't show on Portalito titles.** The Roku app shows only subtitles it fetches as a file of
+  their own, and ignores the ones carried inside the stream. It now gets them as a file again, like the LG and Samsung
+  TVs. Other apps are unchanged.
+
 ## 1.4.2.7 — 2026-12-31
 
 ### Fixed
