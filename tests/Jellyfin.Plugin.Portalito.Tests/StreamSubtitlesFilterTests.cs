@@ -107,6 +107,15 @@ public sealed class StreamSubtitlesFilterTests
     public void The_steps_of_the_subtitles_way_are_known(string controller, string action, StreamSubtitlesFilter.TimeMapStep? expected)
         => Assert.Equal(expected, StreamSubtitlesFilter.TimeMapFix(new Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor { ControllerName = controller, ActionName = action }));
 
+    [Theory]
+    [InlineData("Jellyfin Web", "LG Smart TV", "Mozilla/5.0 (Web0S; Linux/SmartTV) AppleWebKit/537.36", false)]
+    [InlineData("Jellyfin for WebOS", "TV", null, false)]
+    [InlineData("Jellyfin Web", "Samsung TV", "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0)", false)]
+    [InlineData("Jellyfin Web", "Firefox", "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", true)]
+    [InlineData("Wholphin", "Living room", "okhttp/4.12.0", true)]
+    public void A_tv_app_on_a_browser_engine_keeps_its_subtitles_as_files(string client, string device, string? userAgent, bool expected)
+        => Assert.Equal(expected, StreamSubtitlesFilter.TakesStreamSubtitles(client, device, userAgent));
+
     [Fact]
     public void An_app_without_subtitle_profiles_gets_the_one()
         => Assert.Equal(SubtitleDeliveryMethod.Hls, Assert.Single(StreamSubtitlesFilter.InStream(null)).Method);
