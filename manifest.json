@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/jaheaga/portalito/main/assets/branding/portalito-banner.png",
     "versions": [
       {
+        "version": "1.4.2.8",
+        "targetAbi": "12.0.0.0",
+        "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.8/Portalito_1.4.2.8.zip",
+        "checksum": "f2268899414dfcf50060d52e7cedd8bc",
+        "changelog": "### Fixed Roku: chosen subtitles didn't show on Portalito titles. The Roku app shows only subtitles it fetches as a file of their own, and ignores the ones carried inside the stream. It now gets them as a file again, like the LG and Samsung TVs. Other apps are unchanged.",
+        "timestamp": "2026-12-31T20:38:49Z"
+      },
+      {
         "version": "1.4.2.7",
         "targetAbi": "12.0.0.0",
         "sourceUrl": "https://github.com/jaheaga/portalito/releases/download/v1.4.2.7/Portalito_1.4.2.7.zip",
