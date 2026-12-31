@@ -113,6 +113,8 @@ public sealed class StreamSubtitlesFilterTests
     [InlineData("Jellyfin Web", "Samsung TV", "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0)", false)]
     [InlineData("Jellyfin Web", "Firefox", "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", true)]
     [InlineData("Wholphin", "Living room", "okhttp/4.12.0", true)]
+    [InlineData("Jellyfin Roku", "Roku Streaming Stick  (3810X)", "Roku/DVP-16.0 (16.0.4.853-50)", false)]
+    [InlineData("Jellyfin Roku", "Living room", null, false)]
     public void A_tv_app_on_a_browser_engine_keeps_its_subtitles_as_files(string client, string device, string? userAgent, bool expected)
         => Assert.Equal(expected, StreamSubtitlesFilter.TakesStreamSubtitles(client, device, userAgent));
 
