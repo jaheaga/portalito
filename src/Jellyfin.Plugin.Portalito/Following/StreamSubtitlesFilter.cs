@@ -164,7 +164,10 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
                     ?? System.IO.Path.GetExtension(context.HttpContext.Request.Path.Value)?.TrimStart('.');
                 var joined = format is "srt" or "vtt" or "SRT" or "VTT"
                     && SubtitleOverlap.Join(System.Text.Encoding.UTF8.GetString(body), format, PieceWindow(query)) is { } text
-                    ? System.Text.Encoding.UTF8.GetBytes(text) : null;
+                    ? System.Text.Encoding.UTF8.GetBytes(text)
+                    : (string.Equals(format, "js", StringComparison.OrdinalIgnoreCase) || string.Equals(format, "json", StringComparison.OrdinalIgnoreCase))
+                      && SubtitleOverlap.JoinEvents(System.Text.Encoding.UTF8.GetString(body)) is { } events
+                        ? System.Text.Encoding.UTF8.GetBytes(events) : null;
                 var timed = query.ContainsKey(Fmp4Marker) ? Replace(joined ?? body, "X-TIMESTAMP-MAP=MPEGTS:900000,", "X-TIMESTAMP-MAP=MPEGTS:0,") ?? joined : joined;
                 if (format is "vtt" or "VTT"
                     && PieceWindow(query) is not null

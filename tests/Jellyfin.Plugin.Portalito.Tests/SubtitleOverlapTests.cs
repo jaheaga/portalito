@@ -213,4 +213,47 @@ public sealed class SubtitleOverlapTests
 
         Assert.Contains("00:00:02,000 --> 00:00:03,000\nText\nB\n", SubtitleOverlap.Join(srt, "srt"), System.StringComparison.Ordinal);
     }
+
+    private static string Events(params (long From, long To, string Text)[] cues)
+        => System.Text.Json.JsonSerializer.Serialize(new { TrackEvents = cues.Select((c, i) => new { Id = (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), c.Text, StartPositionTicks = c.From * 10_000_000, EndPositionTicks = c.To * 10_000_000 }) });
+
+    private static List<(long From, long To, string Text)> Read(string json)
+        => System.Text.Json.JsonDocument.Parse(json).RootElement.GetProperty("TrackEvents").EnumerateArray()
+            .Select(e => (e.GetProperty("StartPositionTicks").GetInt64() / 10_000_000, e.GetProperty("EndPositionTicks").GetInt64() / 10_000_000, e.GetProperty("Text").GetString()!))
+            .ToList();
+
+    [Fact]
+    public void A_json_track_with_lines_on_screen_together_shows_both()
+    {
+        var joined = SubtitleOverlap.JoinEvents(Events((1, 5, "HOTEL"), (2, 4, "Bienvenidos")));
+
+        Assert.NotNull(joined);
+        Assert.Equal(new List<(long, long, string)> { (1, 2, "HOTEL"), (2, 4, "HOTEL\nBienvenidos"), (4, 5, "HOTEL") }, Read(joined!));
+    }
+
+    [Fact]
+    public void A_json_track_without_overlaps_or_one_it_cant_keep_is_left_alone()
+    {
+        Assert.Null(SubtitleOverlap.JoinEvents(Events((1, 2, "Uno"), (3, 4, "Dos"))));
+        Assert.Null(SubtitleOverlap.JoinEvents("{\"TrackEvents\":[{\"Id\":\"1\",\"Text\":\"a\",\"StartPositionTicks\":\"1\",\"EndPositionTicks\":5}]}"));
+        Assert.Null(SubtitleOverlap.JoinEvents("{\"TrackEvents\":[],\"Other\":1}"));
+        Assert.Null(SubtitleOverlap.JoinEvents("not json"));
+        Assert.Null(SubtitleOverlap.JoinEvents("{\"TrackEvents\":[{\"Id\":\"1\",\"Text\":\"a\",\"StartPositionTicks\":1,\"EndPositionTicks\":5,\"Style\":\"x\"},{\"Id\":\"2\",\"Text\":\"b\",\"StartPositionTicks\":2,\"EndPositionTicks\":4}]}"));
+    }
+
+    [Fact]
+    public void A_json_track_with_a_position_tag_is_still_joined()
+    {
+        var joined = SubtitleOverlap.JoinEvents(Events((1, 5, "{\\an8}HOTEL"), (2, 4, "Abajo")));
+
+        Assert.Equal("{\\an8}HOTEL\nAbajo", Read(joined!)[1].Text);
+    }
+
+    [Fact]
+    public void The_same_line_twice_at_once_in_a_json_track_shows_once()
+    {
+        var joined = SubtitleOverlap.JoinEvents(Events((10, 14, "¡Theo!"), (12, 16, "¡Theo!")));
+
+        Assert.Equal(new List<(long, long, string)> { (10, 12, "¡Theo!"), (12, 14, "¡Theo!"), (14, 16, "¡Theo!") }, Read(joined!));
+    }
 }

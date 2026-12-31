@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.4.2.7 — 2026-12-31
+
+### Fixed
+
+- **Roku: Portalito titles never started.** The Roku app opened the title's internal address on the server, which it
+  can't reach, instead of the stream the server prepared, and waited forever. Portalito titles are no longer offered to
+  apps as remote sources, so the Roku plays the server's stream like the other apps.
+- **LG and Samsung TVs: a line hidden when two were on screen together.** These TV apps draw subtitles themselves and
+  show only one line at a time, so a sign or a second speaker over another line never appeared. Lines on screen at the
+  same time are now joined into one, as already done for the other apps.
+
 ## 1.4.2.6 — 2026-12-30
 
 ### Fixed

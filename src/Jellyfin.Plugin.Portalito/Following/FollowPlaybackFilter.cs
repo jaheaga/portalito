@@ -131,6 +131,15 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
             ForceServerStreaming(response);
             ServeSubtitlesFromServer(response, item.Id, context.HttpContext.User.FindFirst(TokenClaim)?.Value);
         }
+        else if (executed.Result is ObjectResult { Value: PlaybackInfoResponse channelResponse }
+                 && context.ActionArguments.TryGetValue("itemId", out var channelRaw) && channelRaw is Guid channelItemId
+                 && !channelItemId.Equals(Guid.Empty)
+                 && _library.GetItemById(channelItemId) is { } channelItem
+                 && channelItem.ChannelId.Equals(Channels.FeaturedSortFilter.ChannelId(_library)))
+        {
+            // The channel's own titles: their sources point at this server's proxy too (Catalog.MediaSources).
+            ForceServerStreaming(channelResponse);
+        }
     }
 
     /// <summary>
@@ -162,13 +171,21 @@ public sealed class FollowPlaybackFilter : IAsyncActionFilter
         }
     }
 
-    /// <summary>Marks every source not direct-playable or direct-streamable; Jellyfin's ffmpeg opens the URL instead.</summary>
+    /// <summary>
+    /// Marks every source not direct-playable or direct-streamable; Jellyfin's ffmpeg opens the URL instead. It is no
+    /// longer called remote either: the Roku app plays a remote video file's path itself whatever the flags say
+    /// (jellyfin-roku <c>LoadVideoContentTask.isHTTPStream</c>: IsRemote and VideoType "VideoFile"), and the path is this
+    /// server's proxy as ffmpeg reaches it (default <c>127.0.0.1</c>) -- the Roku asked its own address and never started
+    /// (2026-12-30: no Roku play ever recorded). Only the answer to the app changes; a direct HLS source
+    /// (<see cref="DirectHlsFilter"/>) is made remote again after this, being one the app does open itself.
+    /// </summary>
     internal static void ForceServerStreaming(PlaybackInfoResponse response)
     {
         foreach (var source in response.MediaSources)
         {
             source.SupportsDirectPlay = false;
             source.SupportsDirectStream = false;
+            source.IsRemote = false;
         }
     }
 
