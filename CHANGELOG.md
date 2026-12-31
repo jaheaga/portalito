@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.2.6 — 2026-12-30
+
+### Fixed
+
+- **LG and Samsung TVs: chosen subtitles didn't show on Portalito titles.** These TV apps play the stream with the TV's
+  own player, which ignores subtitles carried inside the stream. They now get the subtitles as a file of their own again,
+  drawn by the app, as before subtitles went inside the stream. Other apps are unchanged.
+
 ## 1.4.2.5 — 2026-12-28
 
 ### Fixed

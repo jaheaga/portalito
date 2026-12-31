@@ -86,6 +86,10 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
 
         if (FollowPlaybackFilter.IsPlaybackInfo(context.ActionDescriptor as ControllerActionDescriptor)
             && !context.HttpContext.Items.ContainsKey(DirectHlsFilter.Marker) // played directly: subtitles stay files of their own
+            && TakesStreamSubtitles(
+                context.HttpContext.User.FindFirst("Jellyfin-Client")?.Value,
+                context.HttpContext.User.FindFirst("Jellyfin-Device")?.Value,
+                context.HttpContext.Request.Headers.UserAgent.ToString())
             && Plugin.Instance?.Configuration is { } config
             && !string.IsNullOrWhiteSpace(config.StreamSubtitlesUsers)
             && context.ActionArguments.TryGetValue("itemId", out var raw) && raw is Guid itemId && !itemId.Equals(Guid.Empty)
@@ -285,6 +289,17 @@ public sealed class StreamSubtitlesFilter : IAsyncActionFilter
                 _ => null,
             }
             : null;
+
+    /// <summary>
+    /// Whether the app shows subtitles that come inside the stream. A TV app on a browser engine (LG webOS, Samsung
+    /// Tizen) plays the stream with the TV's own player, which never asks for the playlist's subtitle track (measured
+    /// 2026-12-30 on an LG: the master playlist listed it, and no subtitle playlist or piece was ever requested, so the
+    /// chosen subtitles never showed). Those TVs keep their subtitles as files of their own: the web client draws them,
+    /// and with <c>TvSafePlayback</c> on their video is encoded (<see cref="TvPlaybackFilter"/>), so its parts start where
+    /// the app expects.
+    /// </summary>
+    internal static bool TakesStreamSubtitles(string? client, string? device, string? userAgent)
+        => !TvPlaybackFilter.IsBrowserTv(client, device, userAgent);
 
     /// <summary>Whether the app plays what it can't play as it comes as HLS: only a playlist can carry a subtitle track.</summary>
     internal static bool PlaysAsHls(DeviceProfile profile)
